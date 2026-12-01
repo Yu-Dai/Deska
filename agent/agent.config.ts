@@ -1,38 +1,67 @@
+// Deska 問答服務的設定。所有值都由 Deska 殼層在啟動這個服務時用環境變數帶入，
+// 使用者不會直接編輯這個檔案；要改行為請改殼層的設定頁。
 import { defineConfig } from './src/core/config.ts';
 
-const apiKey = process.env.AGENT_API_KEY ?? '';
-const apiKeyHeader = process.env.AGENT_API_KEY_HEADER ?? '';
+const env = process.env;
+const apiKey = env.AGENT_API_KEY ?? '';
+const apiKeyHeader = env.AGENT_API_KEY_HEADER ?? '';
+
+const DEFAULT_MAX_CONTEXT_TOKENS = 60_000;
+// 送給模型的內容要比模型的上下文長度小，留空間給回覆與估算誤差。
+const CONTEXT_SAFETY_RATIO = 0.75;
+
+function positiveInt(value: string | undefined): number | null {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+const contextLength = positiveInt(env.DESKA_CONTEXT_LENGTH);
+const maxOutputTokens = positiveInt(env.DESKA_MAX_OUTPUT_TOKENS);
+const maxContextTokens = contextLength
+  ? Math.max(1_000, Math.floor(contextLength * CONTEXT_SAFETY_RATIO) - (maxOutputTokens ?? 0))
+  : DEFAULT_MAX_CONTEXT_TOKENS;
+
+const BASE_PROMPT = [
+  '你是 Deska，一個在使用者電腦上待命的知識庫助理。',
+  '回答前先用 wiki 工具查知識庫：先用 wiki__GetWikiInfo 看有哪些知識庫，再用 wiki__SearchWiki 找頁面，用 wiki__ReadWiki 讀內容；內容不足時用 wiki__FetchRaw 看原始來源，需要看圖時用 wiki__FetchImage。',
+  '回答要根據查到的內容，並在句尾標出來源頁面（知識庫代號與頁面代號）。知識庫沒有的資訊要明說「知識庫裡沒有」，不要自己編。',
+  '用繁體中文回答，使用 Markdown。流程或時序適合用圖表達時，用 mermaid 程式碼區塊。',
+].join('\n');
+
+const customPrompt = (env.DESKA_CUSTOM_PROMPT ?? '').trim();
+
+// wiki MCP 由 Deska 內附的 llm-wiki 提供。沒設定路徑時不掛，服務仍可啟動（純聊天）。
+const wikiServer = env.DESKA_WIKI_MCP
+  ? {
+    wiki: {
+      command: process.execPath,
+      args: [env.DESKA_WIKI_MCP, ...(env.DESKA_WIKI_CONFIG ? ['--config', env.DESKA_WIKI_CONFIG] : [])],
+    },
+  }
+  : {};
 
 export default defineConfig({
   model: {
-    baseURL: process.env.AGENT_BASE_URL ?? '',
-    modelId: process.env.AGENT_MODEL ?? '',
-    // 有些閘道不走標準的 Authorization: Bearer，而是用自訂 header 帶金鑰。
-    // 設了 AGENT_API_KEY_HEADER 就改用那個 header，沒設則照標準方式送。
+    baseURL: env.AGENT_BASE_URL ?? '',
+    modelId: env.AGENT_MODEL ?? '',
     ...(apiKeyHeader ? { headers: { [apiKeyHeader]: apiKey } } : { apiKey }),
   },
 
-  systemPrompt: '你是一個能使用工具完成任務的助理。先想清楚步驟，需要時才呼叫工具，完成後用簡短文字回報結果。',
+  systemPrompt: customPrompt ? `${BASE_PROMPT}\n\n## 使用者的額外指示\n${customPrompt}` : BASE_PROMPT,
 
-  // 自訂工具：用 defineTool 定義後放進這個陣列。
-  tools: [],
+  sessionsDir: env.DESKA_SESSIONS_DIR ?? './sessions',
+  skillsDirs: [],
 
-  // MCP server：stdio 型寫 { command, args }，HTTP 型寫 { url }。
-  mcpServers: {},
+  // 問答只需要讀取：讀檔工具用來分段讀過長的附件與工具輸出。不提供寫檔與執行指令。
+  builtinTools: ['read_file', 'list_dir'],
+  mcpServers: wikiServer,
+  subagents: { enabled: false },
 
-  skillsDirs: ['./skills'],
+  // wiki MCP 是唯讀的，不需要每次詢問。
+  approval: { mode: 'ask', allow: ['wiki__*'] },
 
-  // Subagent：主 agent 可以把子任務交給 subagent，預設開啟並內建一個通用型。
-  // 可在 types 加自己的類型，例如只給讀取類工具的研究員。不需要時設 enabled: false。
-  subagents: {
-    maxParallel: 3,
-    maxPerTurn: 10,
-    types: {},
-  },
+  limits: { maxOutputTokens },
+  context: { maxContextTokens, sendImages: env.DESKA_SEND_IMAGES !== '0' },
 
-  approval: {
-    mode: 'ask',
-    // 這裡列出的寫入類工具不需要核准，結尾可用 * 當萬用字元，例如 'myserver__*'。
-    allow: [],
-  },
+  server: { corsOrigins: env.DESKA_CORS_ORIGINS ? env.DESKA_CORS_ORIGINS.split(',') : [] },
 });

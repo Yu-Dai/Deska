@@ -1,6 +1,8 @@
 import type { ModelMessage } from '#deps';
 import type { ContextLimits } from './config.ts';
 import type { AgentEvent, ApprovalDecision, EventOf, ToolCallRecord } from './events.ts';
+import { IMAGE_TOKEN_ESTIMATE } from './images.ts';
+import type { ImageRef } from './images.ts';
 
 // 粗估用：中英文混合時一個 token 約 3 個字元。只用來判斷要不要壓縮，不需要精準。
 const CHARS_PER_TOKEN = 3;
@@ -63,10 +65,29 @@ function trimmedPlaceholder(event: EventOf<'tool.result'>): string {
     : '[較早的工具輸出已省略]';
 }
 
-export function buildMessages(
-  events: readonly AgentEvent[],
-  options: { trimOldToolResults: boolean; keepRecentToolResults: number },
-): ModelMessage[] {
+export type BuildOptions = {
+  trimOldToolResults: boolean;
+  keepRecentToolResults: number;
+  // 讀出圖片內容。沒給（或讀不到檔案）時，圖片改用一行文字說明，不送給模型。
+  loadImage?: (ref: ImageRef) => Uint8Array | null;
+};
+
+function imageParts(refs: readonly ImageRef[] | undefined, options: BuildOptions): { parts: any[]; skipped: number } {
+  const parts: any[] = [];
+  let skipped = 0;
+  for (const ref of refs ?? []) {
+    const data = options.loadImage?.(ref) ?? null;
+    if (data) parts.push({ type: 'image', image: data, mediaType: ref.mediaType });
+    else skipped += 1;
+  }
+  return { parts, skipped };
+}
+
+function skippedNote(count: number): string {
+  return count > 0 ? `\n[另有 ${count} 張圖片沒有送給模型：目前的設定不傳送圖片，或圖片檔已不存在]` : '';
+}
+
+export function buildMessages(events: readonly AgentEvent[], options: BuildOptions): ModelMessage[] {
   const compaction = lastCompaction(events);
   const visible = events.filter((e) => e.seq > (compaction?.uptoSeq ?? 0));
   const resultCount = visible.filter((e) => e.type === 'tool.result').length;
@@ -75,11 +96,23 @@ export function buildMessages(
   const messages: ModelMessage[] = [];
   if (compaction) messages.push({ role: 'user', content: SUMMARY_HEADER + compaction.summary });
 
+  // OpenAI 相容格式的工具結果只能放文字，所以工具回傳的圖片改用緊接在後的一則 user 訊息帶給模型。
+  // 要等同一批工具結果都排完才能插入，否則會把工具結果和它所屬的 assistant 訊息拆開。
+  const toolImages: any[] = [];
+  const flushToolImages = () => {
+    if (toolImages.length === 0) return;
+    messages.push({ role: 'user', content: [{ type: 'text', text: '[以上工具回傳的圖片]' }, ...toolImages.splice(0)] });
+  };
+
   let resultIndex = 0;
   for (const event of visible) {
     if (event.type === 'user.message') {
-      messages.push({ role: 'user', content: event.text });
+      flushToolImages();
+      const { parts, skipped } = imageParts(event.images, options);
+      const text = event.text + skippedNote(skipped);
+      messages.push({ role: 'user', content: parts.length > 0 ? [{ type: 'text', text }, ...parts] : text });
     } else if (event.type === 'assistant.message') {
+      flushToolImages();
       const parts: any[] = [];
       if (event.text) parts.push({ type: 'text', text: event.text });
       for (const call of event.toolCalls) {
@@ -88,8 +121,14 @@ export function buildMessages(
       }
       if (parts.length > 0) messages.push({ role: 'assistant', content: parts });
     } else if (event.type === 'tool.result') {
-      const value = resultIndex < trimBelow ? trimmedPlaceholder(event) : event.output;
+      const trimmed = resultIndex < trimBelow;
       resultIndex += 1;
+      let value = trimmed ? trimmedPlaceholder(event) : event.output;
+      if (!trimmed && event.images?.length) {
+        const { parts, skipped } = imageParts(event.images, options);
+        toolImages.push(...parts);
+        value += skippedNote(skipped);
+      }
       const part = {
         type: 'tool-result' as const,
         toolCallId: event.callId,
@@ -101,11 +140,19 @@ export function buildMessages(
       else messages.push({ role: 'tool', content: [part] });
     }
   }
+  flushToolImages();
   return messages;
 }
 
+// 圖片的位元組不算進字元數（否則一張圖就會被當成幾十萬 token），改成每張算固定的估計值。
 export function estimateTokens(systemPrompt: string, messages: ModelMessage[]): number {
-  return Math.ceil((systemPrompt.length + JSON.stringify(messages).length) / CHARS_PER_TOKEN);
+  let images = 0;
+  const text = JSON.stringify(messages, (key, value) => {
+    if (key !== 'image') return value;
+    images += 1;
+    return undefined;
+  });
+  return Math.ceil((systemPrompt.length + text.length) / CHARS_PER_TOKEN) + images * IMAGE_TOKEN_ESTIMATE;
 }
 
 export type CompactionPlan = { uptoSeq: number; transcript: string };
@@ -123,13 +170,13 @@ export function planCompaction(events: readonly AgentEvent[], limits: ContextLim
   if (compaction) lines.push(`先前的摘要：\n${compaction.summary}\n`);
   for (const event of visible) {
     if (event.seq > uptoSeq) break;
-    if (event.type === 'user.message') lines.push(`使用者：${event.text}`);
+    if (event.type === 'user.message') lines.push(`使用者：${event.text}${event.images?.length ? `（附了 ${event.images.length} 張圖片）` : ''}`);
     else if (event.type === 'assistant.message') {
       if (event.text) lines.push(`助理：${event.text}`);
       for (const call of event.toolCalls) lines.push(`助理呼叫工具 ${call.name}：${JSON.stringify(call.input)}`);
     } else if (event.type === 'tool.result') {
       const status = event.ok ? '成功' : '失敗';
-      lines.push(`工具 ${event.name} ${status}：${event.output.slice(0, TRANSCRIPT_TOOL_OUTPUT_CHARS)}`);
+      lines.push(`工具 ${event.name} ${status}：${event.output.slice(0, TRANSCRIPT_TOOL_OUTPUT_CHARS)}${event.images?.length ? `（回傳了 ${event.images.length} 張圖片）` : ''}`);
     }
   }
   if (lines.length === 0) return null;

@@ -1,5 +1,7 @@
 import { createMCPClient, StdioMCPTransport } from '#deps';
 import type { McpServerConfig } from './config.ts';
+import { extensionFor, withImages } from './images.ts';
+import type { ImageInput } from './images.ts';
 import type { AgentTool, ToolRegistry } from './tools/registry.ts';
 
 const NAME_SEPARATOR = '__';
@@ -16,13 +18,23 @@ function transportFor(server: McpServerConfig): unknown {
   return { type: server.type ?? 'http', url: server.url, headers: server.headers };
 }
 
-function textOfResult(result: unknown): { text: string; isError: boolean } {
+type McpPart = { type?: string; text?: string; data?: string; mimeType?: string };
+
+function partsOfResult(result: unknown): { text: string; images: ImageInput[]; isError: boolean } {
   const content = (result as { content?: unknown })?.content;
-  if (!Array.isArray(content)) return { text: JSON.stringify(result, null, 2), isError: false };
+  if (!Array.isArray(content)) return { text: JSON.stringify(result, null, 2), images: [], isError: false };
+  const images: ImageInput[] = [];
   const text = content
-    .map((part: { type?: string; text?: string }) => (part.type === 'text' ? part.text ?? '' : `[${part.type ?? '未知'} 內容，未顯示]`))
+    .map((part: McpPart) => {
+      if (part.type === 'text') return part.text ?? '';
+      if (part.type === 'image' && typeof part.data === 'string' && extensionFor(part.mimeType ?? '')) {
+        images.push({ mediaType: part.mimeType as string, data: part.data });
+        return `[圖片 ${images.length}]`;
+      }
+      return `[${part.type ?? '未知'} 內容，未顯示]`;
+    })
     .join('\n');
-  return { text, isError: (result as { isError?: boolean }).isError === true };
+  return { text, images, isError: (result as { isError?: boolean }).isError === true };
 }
 
 // 單一 MCP server 連不上不該讓整個 agent 起不來，所以失敗會被收集起來回報，其餘 server 照常註冊。
@@ -46,9 +58,9 @@ export async function connectMcpServers(
           risk: 'write',
           async execute(input, ctx) {
             const result = await remote.execute(input, { toolCallId: ctx.callId, messages: [], abortSignal: ctx.signal });
-            const { text, isError } = textOfResult(result);
+            const { text, images, isError } = partsOfResult(result);
             if (isError) throw new Error(text);
-            return text;
+            return images.length > 0 ? withImages(text, images) : text;
           },
         };
         registry.register(definition);

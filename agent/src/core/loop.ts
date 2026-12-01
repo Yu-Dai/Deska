@@ -6,10 +6,12 @@ import type { ResolvedConfig } from './config.ts';
 import {
   COMPACTION_INSTRUCTIONS, buildMessages, estimateTokens, lastConversationEvent, pendingToolCalls, planCompaction,
 } from './context.ts';
-import type { PendingCall } from './context.ts';
+import type { BuildOptions, PendingCall } from './context.ts';
 import type {
   AgentEvent, ApprovalDecision, EphemeralEvent, EventBody, EventOf, ToolCallRecord, TurnEndReason, Usage,
 } from './events.ts';
+import { isImageOutput } from './images.ts';
+import type { ImageInput } from './images.ts';
 import type { SessionStore } from './store.ts';
 import { needsApproval } from './tools/approval.ts';
 import type { SubagentRequest, ToolRegistry } from './tools/registry.ts';
@@ -78,12 +80,14 @@ function storeOutput(deps: LoopDeps, callKey: string, output: string): { output:
   return { output: head + note, outputPath };
 }
 
-function emitResult(deps: LoopDeps, pending: PendingCall, ok: boolean, output: string, startedAt: number, extra: { unknownOutcome?: true } = {}): void {
+function emitResult(deps: LoopDeps, pending: PendingCall, ok: boolean, output: string, startedAt: number, extra: { unknownOutcome?: true; images?: ImageInput[] } = {}): void {
   const { call } = pending;
   const stored = storeOutput(deps, pending.callKey, output);
+  const { images: rawImages, ...flags } = extra;
+  const images = deps.store.saveImages(`tool-${pending.callKey}`, rawImages ?? []);
   deps.emit({
-    type: 'tool.result', callId: call.id, name: call.name, ok, ...stored,
-    durationMs: Date.now() - startedAt, ...extra,
+    type: 'tool.result', callId: call.id, name: call.name, ok, ...stored, ...(images.length > 0 ? { images } : {}),
+    durationMs: Date.now() - startedAt, ...flags,
   });
 }
 
@@ -141,7 +145,8 @@ async function settleToolCall(deps: LoopDeps, pending: PendingCall): Promise<voi
         return deps.runSubagent(request);
       },
     });
-    emitResult(deps, pending, true, stringifyOutput(output), startedAt);
+    if (isImageOutput(output)) emitResult(deps, pending, true, output.text, startedAt, { images: output.images });
+    else emitResult(deps, pending, true, stringifyOutput(output), startedAt);
   } catch (err) {
     // 可接續的工具被中斷時不記結果，保持「已開始、未完成」，續跑時才能接著做。
     if (definition.resumable && deps.signal.aborted) return;
@@ -162,11 +167,20 @@ async function settleConcurrently(deps: LoopDeps, calls: PendingCall[]): Promise
   if (failed) throw failed.reason;
 }
 
+function buildOptions(deps: LoopDeps, trimOldToolResults: boolean): BuildOptions {
+  const { context } = deps.config;
+  return {
+    trimOldToolResults,
+    keepRecentToolResults: context.keepRecentToolResults,
+    ...(context.sendImages ? { loadImage: (ref) => deps.store.readImage(ref) } : {}),
+  };
+}
+
 async function compactIfNeeded(deps: LoopDeps): Promise<void> {
   const { context } = deps.config;
-  const full = buildMessages(deps.store.events, { trimOldToolResults: false, keepRecentToolResults: context.keepRecentToolResults });
+  const full = buildMessages(deps.store.events, buildOptions(deps, false));
   if (estimateTokens(deps.systemPrompt, full) <= context.maxContextTokens) return;
-  const trimmed = buildMessages(deps.store.events, { trimOldToolResults: true, keepRecentToolResults: context.keepRecentToolResults });
+  const trimmed = buildMessages(deps.store.events, buildOptions(deps, true));
   if (estimateTokens(deps.systemPrompt, trimmed) <= context.maxContextTokens) return;
 
   const plan = planCompaction(deps.store.events, context);
@@ -183,9 +197,9 @@ async function compactIfNeeded(deps: LoopDeps): Promise<void> {
 
 function contextForModel(deps: LoopDeps) {
   const { context } = deps.config;
-  const full = buildMessages(deps.store.events, { trimOldToolResults: false, keepRecentToolResults: context.keepRecentToolResults });
+  const full = buildMessages(deps.store.events, buildOptions(deps, false));
   if (estimateTokens(deps.systemPrompt, full) <= context.maxContextTokens) return full;
-  return buildMessages(deps.store.events, { trimOldToolResults: true, keepRecentToolResults: context.keepRecentToolResults });
+  return buildMessages(deps.store.events, buildOptions(deps, true));
 }
 
 function toUsage(usage: { inputTokens?: number; outputTokens?: number } | undefined): Usage {
@@ -202,6 +216,7 @@ async function callModel(deps: LoopDeps): Promise<void> {
     tools: deps.registry.toModelTools(),
     abortSignal: deps.signal,
     maxRetries: deps.config.limits.modelRetries,
+    ...(deps.config.limits.maxOutputTokens ? { maxOutputTokens: deps.config.limits.maxOutputTokens } : {}),
     // SDK 預設會把錯誤印到 console。core 不直接輸出，錯誤改由下方的 error 片段進入事件紀錄。
     onError: () => {},
   });

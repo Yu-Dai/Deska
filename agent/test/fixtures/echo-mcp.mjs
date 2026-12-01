@@ -2,6 +2,8 @@
 import { createInterface } from 'node:readline';
 
 const METHOD_NOT_FOUND = -32601;
+// 1x1 的透明 PNG
+const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
 function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -25,8 +27,14 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         name: 'echo',
         description: '原樣回傳文字',
         inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+      }, {
+        name: 'picture',
+        description: '回傳一張圖片',
+        inputSchema: { type: 'object', properties: {} },
       }],
     });
+  } else if (request.method === 'tools/call' && request.params.name === 'picture') {
+    reply({ content: [{ type: 'text', text: '這是圖' }, { type: 'image', data: TINY_PNG, mimeType: 'image/png' }] });
   } else if (request.method === 'tools/call') {
     reply({ content: [{ type: 'text', text: `echo: ${request.params.arguments.text}` }] });
   } else {

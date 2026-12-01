@@ -26,6 +26,8 @@ export type Limits = {
   maxTurnTokens: number;
   modelRetries: number;
   commandTimeoutMs: number;
+  // 模型單次回覆的輸出上限。null 表示不指定，由端點決定。
+  maxOutputTokens: number | null;
 };
 
 export type ContextLimits = {
@@ -33,6 +35,8 @@ export type ContextLimits = {
   keepRecentToolResults: number;
   keepRecentMessages: number;
   maxInlineToolOutputChars: number;
+  // 模型不支援圖片輸入時設為 false：圖片不會送給模型，改用一行文字說明。
+  sendImages: boolean;
 };
 
 export type SubagentType = {
@@ -62,6 +66,8 @@ export type AgentConfig = {
   sessionsDir?: string;
   skillsDirs?: string[];
   tools?: AgentTool[];
+  // 內建工具（read_file、write_file、list_dir、run_command）。true 全部提供，false 全部不提供，陣列只提供列出的。
+  builtinTools?: boolean | string[];
   mcpServers?: Record<string, McpServerConfig>;
   approval?: Partial<ApprovalPolicy>;
   limits?: Partial<Limits>;
@@ -76,6 +82,7 @@ export type ResolvedConfig = {
   sessionsDir: string;
   skillsDirs: string[];
   tools: AgentTool[];
+  builtinTools: boolean | string[];
   mcpServers: Record<string, McpServerConfig>;
   approval: ApprovalPolicy;
   limits: Limits;
@@ -94,6 +101,7 @@ export const DEFAULT_LIMITS: Limits = {
   maxTurnTokens: 400_000,
   modelRetries: 2,
   commandTimeoutMs: 120_000,
+  maxOutputTokens: null,
 };
 
 export const DEFAULT_CONTEXT_LIMITS: ContextLimits = {
@@ -101,6 +109,7 @@ export const DEFAULT_CONTEXT_LIMITS: ContextLimits = {
   keepRecentToolResults: 6,
   keepRecentMessages: 8,
   maxInlineToolOutputChars: 8_000,
+  sendImages: true,
 };
 
 export const DEFAULT_SERVER: ServerConfig = { port: 4317, corsOrigins: [] };
@@ -131,6 +140,7 @@ export function resolveConfig(config: AgentConfig, baseDir: string): ResolvedCon
     sessionsDir: fromBase(config.sessionsDir ?? DEFAULT_SESSIONS_DIR),
     skillsDirs: (config.skillsDirs ?? [DEFAULT_SKILLS_DIR]).map(fromBase),
     tools: config.tools ?? [],
+    builtinTools: config.builtinTools ?? true,
     mcpServers: config.mcpServers ?? {},
     approval: { mode: config.approval?.mode ?? 'ask', allow: config.approval?.allow ?? [] },
     limits: { ...DEFAULT_LIMITS, ...config.limits },

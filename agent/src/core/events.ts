@@ -1,3 +1,5 @@
+import type { ImageRef } from './images.ts';
+
 export type ToolCallRecord = {
   id: string;
   name: string;
@@ -13,13 +15,13 @@ export type TurnEndReason = 'done' | 'max_steps' | 'token_budget' | 'timeout' | 
 
 export type EventBody =
   | { type: 'session.created'; title: string; modelId: string }
-  | { type: 'user.message'; text: string }
+  | { type: 'user.message'; text: string; images?: ImageRef[] }
   | { type: 'turn.started' }
   | { type: 'assistant.message'; text: string; toolCalls: ToolCallRecord[]; usage: Usage; finishReason: string }
   | { type: 'tool.approval_requested'; callId: string; name: string; input: unknown; subagentId?: string }
   | { type: 'tool.approval_resolved'; callId: string; decision: ApprovalDecision; subagentId?: string }
   | { type: 'tool.started'; callId: string; name: string }
-  | { type: 'tool.result'; callId: string; name: string; ok: boolean; output: string; outputPath?: string; durationMs: number; unknownOutcome?: true }
+  | { type: 'tool.result'; callId: string; name: string; ok: boolean; output: string; outputPath?: string; images?: ImageRef[]; durationMs: number; unknownOutcome?: true }
   | { type: 'subagent.started'; callId: string; subagentId: string; agentType: string; goal: string; resumed: boolean }
   | { type: 'subagent.finished'; callId: string; subagentId: string; reason: TurnEndReason; tokens: number }
   | { type: 'context.compacted'; summary: string; uptoSeq: number }

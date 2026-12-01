@@ -17,13 +17,16 @@ import { ToolRegistry } from './tools/registry.ts';
 
 const TITLE_MAX_CHARS = 60;
 
-function environmentSection(store: SessionStore): string {
+function environmentSection(store: SessionStore, registry: ToolRegistry): string {
+  const has = (name: string) => registry.get(name) !== undefined;
+  const hasFileTools = has('read_file') || has('write_file') || has('list_dir');
+  if (!hasFileTools && !has('run_command')) return '';
   const shell = process.platform === 'win32' ? 'PowerShell' : 'sh';
   return [
     '## 執行環境',
-    `- 作業系統：${process.platform}，run_command 使用 ${shell}`,
+    `- 作業系統：${process.platform}${has('run_command') ? `，run_command 使用 ${shell}` : ''}`,
     `- workspace：${store.workspaceDir}`,
-    '- 檔案工具的相對路徑以 workspace 為基準，寫檔只能寫在 workspace 內。',
+    ...(hasFileTools ? [`- 檔案工具的相對路徑以 workspace 為基準${has('write_file') ? '，寫檔只能寫在 workspace 內' : ''}。`] : []),
   ].join('\n');
 }
 
@@ -48,7 +51,7 @@ function resolveSubagents(config: ResolvedConfig, mainModel: LanguageModel, regi
       registry: childRegistry,
       maxSteps: definition.maxSteps ?? config.subagents.maxSteps,
       promptFor: (store) => composePrompt([
-        definition.systemPrompt, SUBAGENT_RULES, environmentSection(store), canLoadSkills ? renderSkillIndex(skills) : '',
+        definition.systemPrompt, SUBAGENT_RULES, environmentSection(store, childRegistry), canLoadSkills ? renderSkillIndex(skills) : '',
       ]),
     });
   }
@@ -84,7 +87,16 @@ export class Agent {
       readableRoots: config.skillsDirs,
       commandTimeoutMs: config.limits.commandTimeoutMs,
     });
-    for (const definition of builtin) registry.register(definition);
+    const wanted = config.builtinTools;
+    if (Array.isArray(wanted)) {
+      const unknown = wanted.filter((name) => !builtin.some((t) => t.name === name));
+      if (unknown.length > 0) {
+        throw new ConfigError(`builtinTools 列了不存在的內建工具：${unknown.join('、')}。可用：${builtin.map((t) => t.name).join('、')}`);
+      }
+    }
+    for (const definition of builtin) {
+      if (wanted === true || (Array.isArray(wanted) && wanted.includes(definition.name))) registry.register(definition);
+    }
     if (skills.length > 0) registry.register(createLoadSkillTool(skills));
     for (const definition of config.tools) registry.register(definition);
     const mcp = await connectMcpServers(config.mcpServers, registry);
@@ -105,7 +117,7 @@ export class Agent {
   systemPromptFor(store: SessionStore): string {
     return composePrompt([
       this.config.systemPrompt,
-      environmentSection(store),
+      environmentSection(store, this.registry),
       renderSkillIndex(this.skills),
       this.#subagents ? delegationGuide(this.config.subagents) : '',
     ]);

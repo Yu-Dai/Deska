@@ -1,5 +1,6 @@
 import { lastConversationEvent, pendingToolCalls } from './context.ts';
 import type { AgentEvent, ApprovalDecision, EphemeralEvent, EventBody, SessionStatus, StreamEvent, ToolCallRecord } from './events.ts';
+import type { ImageInput } from './images.ts';
 import { runTurn } from './loop.ts';
 import type { LoopDeps } from './loop.ts';
 import { SessionStore } from './store.ts';
@@ -80,7 +81,7 @@ export class SessionRunner {
     return () => this.#listeners.delete(listener);
   }
 
-  sendMessage(text: string): void {
+  sendMessage(text: string, images: readonly ImageInput[] = []): void {
     if (this.#turn || this.store.lockOwnerPid() !== null) throw new SessionRunningError(this.id);
     for (const pending of pendingToolCalls(this.store.events)) {
       this.#emit({
@@ -88,7 +89,9 @@ export class SessionRunner {
         output: '未執行：使用者送出了新訊息，這個工具呼叫已取消。', durationMs: 0,
       });
     }
-    this.#emit({ type: 'user.message', text });
+    const nextSeq = (this.store.events[this.store.events.length - 1]?.seq ?? 0) + 1;
+    const saved = this.store.saveImages(`msg-${nextSeq}`, images);
+    this.#emit({ type: 'user.message', text, ...(saved.length > 0 ? { images: saved } : {}) });
     this.#startTurn();
   }
 

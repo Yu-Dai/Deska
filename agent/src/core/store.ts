@@ -5,6 +5,8 @@ import {
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import type { AgentEvent, EventBody, SessionStatus, TurnEndReason } from './events.ts';
+import { extensionFor } from './images.ts';
+import type { ImageInput, ImageRef } from './images.ts';
 
 const EVENTS_FILE = 'events.jsonl';
 const META_FILE = 'meta.json';
@@ -12,6 +14,8 @@ const LOCK_FILE = 'run.lock';
 const WORKSPACE_DIR = 'workspace';
 const TOOL_RESULTS_DIR = 'tool-results';
 const SUBAGENTS_DIR = 'subagents';
+const IMAGES_DIR = 'images';
+const IMAGE_FILE_PATTERN = /^[A-Za-z0-9_.-]+$/;
 const NEWLINE_BYTE = 0x0a;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 const SESSION_ID_RANDOM_BYTES = 3;
@@ -184,6 +188,32 @@ export class SessionStore {
     appendFileSync(file, `${JSON.stringify(event)}\n`);
     this.#events.push(event);
     return event;
+  }
+
+  get imagesDir(): string {
+    return join(this.dir, IMAGES_DIR);
+  }
+
+  // key 用來區分來源（哪一則訊息、哪一次工具呼叫），同一個 key 重存會覆寫，所以續跑時不會留下重複的檔案。
+  saveImages(key: string, images: readonly ImageInput[]): ImageRef[] {
+    if (images.length === 0) return [];
+    mkdirSync(this.imagesDir, { recursive: true });
+    return images.map((image, index) => {
+      const file = `${key}-${index + 1}.${extensionFor(image.mediaType) ?? 'bin'}`;
+      writeFileSync(join(this.imagesDir, file), Buffer.from(image.data, 'base64'));
+      return { file, mediaType: image.mediaType };
+    });
+  }
+
+  imagePath(file: string): string | null {
+    if (!IMAGE_FILE_PATTERN.test(file) || file.startsWith('.')) return null;
+    const target = join(this.imagesDir, file);
+    return existsSync(target) ? target : null;
+  }
+
+  readImage(ref: ImageRef): Uint8Array | null {
+    const target = this.imagePath(ref.file);
+    return target ? readFileSync(target) : null;
   }
 
   readMeta(): SessionMeta {
