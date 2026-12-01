@@ -103,9 +103,9 @@ const server = http.createServer((req, res) => {
   await a.click('#submit'); await a.waitForTimeout(100);
   if (!(await a.locator('#submit-alert-text').innerText()).includes('選擇要加入哪個知識庫')) problems.push('沒選知識庫時沒有提示');
   if (!(await a.locator('#target-2').isDisabled())) problems.push('共享知識庫應該不能選');
-  await a.locator('#target-0').evaluate((n) => n.click()); await a.click('#submit'); await a.waitForTimeout(100);
-  if (!(await a.locator('#submit-alert-text').innerText()).includes('選擇轉檔方式')) problems.push('沒選轉檔方式時沒有提示（不能替使用者決定）');
-  await a.locator('#mode-fast').evaluate((n) => n.click()); await a.click('#submit'); await a.waitForTimeout(300);
+  await a.locator('#target-0').evaluate((n) => n.click()); await a.click('#submit'); await a.waitForTimeout(300);
+  if (!(await a.locator('#mode-fast').isChecked())) problems.push('轉檔方式應該預設選快速');
+  await a.waitForTimeout(200);
   if (await a.locator('#form').isVisible()) problems.push('送出後表單應該收起');
   if (await a.locator('#jobs .panel').count() !== 2) problems.push('送出後應該多一筆入庫工作');
   await a.click('text=合併到知識庫'); await a.waitForTimeout(300);

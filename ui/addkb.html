@@ -82,7 +82,7 @@ body{overflow-y:auto}
     <div class="panel" id="mode-panel" hidden>
       <div class="panel-head"><h3>轉檔方式</h3></div>
       <div class="panel-body stack">
-        <p class="muted">清單裡有 PDF 或 Office 檔，要先轉成 Markdown。轉檔在暫存資料夾進行，不會動到原檔。</p>
+        <p class="muted">清單裡有 PDF 或 Office 檔，要先轉成 Markdown。預設用快速；文件以圖為主時改選精準。轉檔在暫存資料夾進行，不會動到原檔。</p>
         <label class="radio choice"><input type="radio" name="mode" id="mode-fast" value="fast"><span class="box"></span><span class="choice-text"><b>快速</b><small>只抽文字、表格、圖片，幾秒內完成。適合以文字與表格為主的文件：register table、protocol、規格書。</small></span></label>
         <label class="radio choice" id="mode-precise-label"><input type="radio" name="mode" id="mode-precise" value="precise"><span class="box"></span><span class="choice-text"><b>精準</b><small id="mode-precise-note">另外請模型描述每張圖、補上抽不到的表格，圖多時要幾分鐘。適合以圖為主的文件：含方塊圖或時序圖的 datasheet、含流程圖的簡報、掃描的 PDF。</small></span></label>
         <div class="alert bad" id="converter-alert" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="converter-alert-text"></div></div>

@@ -8,7 +8,9 @@
     merged: ['ok', '已合併'], discarded: ['', '已捨棄'], failed: ['bad', '沒有完成'],
   };
   let selectedTarget = null;
-  let selectedMode = null;
+  // 轉檔方式預設快速；需要模型描述圖片時再改選精準。
+  const DEFAULT_MODE = 'fast';
+  let selectedMode = DEFAULT_MODE;
   const openLogs = new Set();
 
   function node(tag, className, text) {
@@ -85,7 +87,7 @@
     el('mode-precise-label').classList.toggle('is-disabled', !state.precise.available);
     if (!state.precise.available) {
       el('mode-precise-note').textContent = `目前不能用：${state.precise.reason}。`;
-      if (selectedMode === 'precise') selectedMode = null;
+      if (selectedMode === 'precise') selectedMode = DEFAULT_MODE;
     }
     el('mode-fast').checked = selectedMode === 'fast';
     precise.checked = selectedMode === 'precise';
@@ -180,18 +182,15 @@
   el('pick-folder').addEventListener('click', async () => render(await Deska.call('add_pick', true)));
   el('clear').addEventListener('click', async () => { fail(''); render(await Deska.call('add_clear')); });
   el('submit').addEventListener('click', async () => {
-    const needsConversion = el('form').dataset.needsConversion === 'true';
     if (!selectedTarget) { fail('請先選擇要加入哪個知識庫。'); return; }
-    // 轉檔方式一定要由使用者自己選，不替使用者決定。
-    if (needsConversion && !selectedMode) { fail('清單裡有需要轉檔的檔案，請先選擇轉檔方式：快速或精準。'); return; }
     const button = el('submit');
     if (button.getAttribute('aria-disabled') === 'true') return;
     button.setAttribute('aria-disabled', 'true');
     try {
-      const result = await Deska.call('add_submit', selectedTarget, selectedMode || 'fast');
+      const result = await Deska.call('add_submit', selectedTarget, selectedMode);
       if (!result.ok) { fail(result.error); return; }
       fail('');
-      selectedMode = null;
+      selectedMode = DEFAULT_MODE;
       render(result.state);
       SAM.toast('已開始在背景加入，可以關閉這個視窗。完成後會再開啟請你確認。', 7000);
     } finally {
