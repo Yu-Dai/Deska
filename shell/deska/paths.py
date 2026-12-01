@@ -55,6 +55,17 @@ def kb_cli_script() -> Path:
     return wiki_dir() / "src" / "cli" / "kb.js"
 
 
+def wiki_skills_dir() -> Path:
+    """llm-wiki 內附的 skill（wiki-maintain），入庫服務會載入。"""
+    return wiki_dir() / "skills"
+
+
+def tomd_dir() -> Path:
+    """to-markdown 轉檔技能的位置（MySkill_Repo 的 to-markdown 資料夾）。"""
+    override = os.environ.get("DESKA_TOMD")
+    return Path(override) if override else resource_root() / "runtime" / "to-markdown"
+
+
 def data_dir() -> Path:
     override = os.environ.get("DESKA_DATA_DIR")
     if override:
@@ -78,6 +89,13 @@ def sessions_dir() -> Path:
 def wiki_config_file() -> Path:
     """Deska 自己的知識庫掛載設定，不與其他工具共用 ~/.llm-wiki/config.json。"""
     return data_dir() / "wiki-config.json"
+
+
+def ingest_dir() -> Path:
+    """入庫用的暫存區：轉檔輸出、git worktree、入庫服務的對話紀錄。"""
+    target = data_dir() / "ingest"
+    target.mkdir(parents=True, exist_ok=True)
+    return target
 
 
 def log_file() -> Path:

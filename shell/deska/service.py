@@ -54,9 +54,24 @@ def build_env(settings: Settings, token: str) -> dict[str, str]:
     return env
 
 
+def build_ingest_env(settings: Settings, token: str, workspace: str) -> dict[str, str]:
+    """入庫服務的環境變數：同一組模型設定，加上這一次入庫的工作區。"""
+    env = build_env(settings, token)
+    for name in ("DESKA_WIKI_MCP", "DESKA_WIKI_CONFIG", "DESKA_KB_SUMMARY", "DESKA_CUSTOM_PROMPT"):
+        env.pop(name, None)
+    env.update({
+        "DESKA_INGEST_WORKSPACE": workspace,
+        "DESKA_KB_CLI": str(paths.kb_cli_script()),
+        "DESKA_SKILLS_DIR": str(paths.wiki_skills_dir()),
+        "DESKA_SESSIONS_DIR": str(paths.ingest_dir() / "sessions"),
+    })
+    return env
+
+
 class AgentService:
-    def __init__(self, on_log: Callable[[str], None] | None = None) -> None:
+    def __init__(self, on_log: Callable[[str], None] | None = None, config: str = "agent.config.ts") -> None:
         self._on_log = on_log or (lambda line: None)
+        self._config = config
         self._process: subprocess.Popen[str] | None = None
         self._lock = threading.RLock()
         self._tail: collections.deque[str] = collections.deque(maxlen=LOG_TAIL_LINES)
@@ -70,7 +85,8 @@ class AgentService:
     def running(self) -> bool:
         return self._process is not None and self._process.poll() is None and self.url is not None
 
-    def start(self, settings: Settings) -> None:
+    def start(self, settings: Settings, env: dict[str, str] | None = None) -> None:
+        """啟動服務。env 沒給時用問答服務的環境變數；有給時必須用和這次相同的 token（見 new_token）。"""
         with self._lock:
             self.stop()
             node = paths.node_exe()
@@ -82,15 +98,19 @@ class AgentService:
             if not cli.exists():
                 raise ServiceError(f"找不到 Agent 服務的程式：{cli}")
 
-            self.token = secrets.token_hex(24)
+            if env is None:
+                self.token = secrets.token_hex(24)
+                env = build_env(settings, self.token)
+            else:
+                self.token = env["AGENT_SERVER_TOKEN"]
             self.warnings = []
             self._tail.clear()
             ready = threading.Event()
             found: dict[str, str] = {}
             process = subprocess.Popen(  # noqa: S603 - 執行的是內附的 node 與固定的腳本
-                [node, str(cli), "serve", "--port", "0"],
+                [node, str(cli), "serve", "--port", "0", "--config", str(paths.agent_dir() / self._config)],
                 cwd=str(paths.agent_dir()),
-                env=build_env(settings, self.token),
+                env=env,
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, encoding="utf-8", errors="replace",
                 creationflags=_CREATE_NO_WINDOW if os.name == "nt" else 0,

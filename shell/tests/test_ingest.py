@@ -1,0 +1,232 @@
+"""入庫流程的端到端測試：真的 kb 指令、真的 git worktree、真的入庫服務，模型用假端點照劇本呼叫工具。"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import threading
+from pathlib import Path
+
+import pytest
+
+from conftest import llm_wiki_dir
+from fake_openai import FakeOpenAI
+
+from deska import ingest, kbmanager, paths
+from deska.ingest import STATE_DISCARDED, STATE_FAILED, STATE_MERGED, STATE_READY, IngestError, IngestManager
+from deska.settings import Settings, apply_update
+
+WIKI = llm_wiki_dir()
+pytestmark = pytest.mark.skipif(not shutil.which("node") or not shutil.which("git") or WIKI is None, reason="需要 node、git 與 DESKA_LLM_WIKI")
+WAIT_SECONDS = 60
+PAGE = """---
+title: 鮑率設定
+type: concept
+summary: 鮑率由 BAUD 暫存器設定
+keywords: [鮑率, baud, BAUD]
+aliases: [baud rate]
+sources:
+  - raw/{stem}.md#1. 鮑率
+---
+
+## 內容
+
+鮑率由 BAUD 暫存器設定，位址 0x0C。
+
+## 相關頁面
+
+## 來源
+
+- raw/{stem}.md#1. 鮑率
+"""
+
+
+def tool_results(body) -> int:
+    return sum(1 for message in body["messages"] if message["role"] == "tool")
+
+
+def first_user_text(body) -> str:
+    message = next(m for m in body["messages"] if m["role"] == "user")
+    return message["content"] if isinstance(message["content"], str) else message["content"][0]["text"]
+
+
+def good_model(body, index):
+    """照 wiki-maintain 的流程走：作者 start → 寫頁面 → commit → 回報；檢查者 resolve → 回報。"""
+    task, done = first_user_text(body), tool_results(body)
+    stem = task.split("`raw/")[1].split(".md`")[0]
+    if "你是作者" in task:
+        script = [
+            {"tool_calls": [{"name": "kb", "arguments": {"args": f"ingest start raw/{stem}.md"}}]},
+            {"tool_calls": [{"name": "write_page", "arguments": {"path": f"wiki/uart/{stem}.md", "content": PAGE.format(stem=stem)}}]},
+            {"tool_calls": [{"name": "kb", "arguments": {"args": "kb ingest commit"}}]},
+            {"text": f"來源檔 raw/{stem}.md，新增 uart/{stem}，成功。"},
+        ]
+    else:
+        script = [
+            {"tool_calls": [{"name": "kb", "arguments": {"args": f'resolve "raw/{stem}.md#1. 鮑率"'}}]},
+            {"text": f"檢查了 uart/{stem}，沒有需要修正的地方。"},
+        ]
+    return script[min(done, len(script) - 1)]
+
+
+def lazy_model(body, index):
+    return {"text": "我做完了。"}
+
+
+@pytest.fixture
+def lab(tmp_path):
+    kb_root = tmp_path / "kb"
+    node = shutil.which("node")
+    subprocess.run([node, str(WIKI / "src" / "cli" / "kb.js"), "init", str(kb_root), "--name", "lab", "--title", "實驗知識庫", "--description", "測試用",
+                    "--owner", "me", "--category", "test", "--confidentiality", "internal"], check=True, capture_output=True)
+    for key, value in (("user.name", "Tester"), ("user.email", "tester@example.invalid")):
+        subprocess.run(["git", "-C", str(kb_root), "config", key, value], check=True)
+    assert kbmanager.add(str(kb_root)).ok
+    source = tmp_path / "in" / "baud.md"
+    source.parent.mkdir()
+    source.write_text("# UART 規格\n\n## 1. 鮑率\n\n鮑率由 BAUD 暫存器設定，位址 0x0C。\n", encoding="utf-8")
+
+    fakes, managers = [], []
+
+    def make(responder):
+        fake = FakeOpenAI(responder)
+        settings = apply_update(Settings(), {"model": {"base_url": fake.base_url, "model": "fake", "api_key": "k", "api_key_header": "api-key"}})
+        changed = threading.Event()
+        states: list[str] = []
+        manager = IngestManager(lambda: settings, lambda job: (states.append(f"{job.state}:{job.step}"), changed.set()))
+        fakes.append(fake); managers.append(manager)
+        return manager, fake, states
+
+    yield kb_root, source, make
+    for manager in managers:
+        manager.stop()
+    for fake in fakes:
+        fake.close()
+
+
+def wait_for(manager, job_id, states=(STATE_READY, STATE_FAILED)):
+    pause = threading.Event()
+    for _ in range(WAIT_SECONDS * 10):
+        job = next(item for item in manager.jobs() if item["id"] == job_id)
+        if job["state"] in states:
+            return job
+        pause.wait(0.1)
+    raise AssertionError(f"等待入庫逾時，目前狀態：{job}")
+
+
+def head(root) -> str:
+    return subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def test_targets_mark_shared_and_broken_knowledge_bases(lab, tmp_path):
+    kb_root, _, _ = lab
+    listed = ingest.targets()
+    assert [(item["name"], item["writable"]) for item in listed] == [("lab", True)]
+    subprocess.run(["git", "-C", str(kb_root), "config", "user.email", ""], check=True)
+    env_backup = {key: os.environ.pop(key) for key in list(os.environ) if key.startswith("GIT_AUTHOR") or key.startswith("GIT_COMMITTER")}
+    try:
+        global_email = subprocess.run(["git", "config", "--global", "user.email"], capture_output=True, text=True).stdout.strip()
+        if not global_email:
+            assert "user.name" in ingest.targets()[0]["reason"]
+    finally:
+        os.environ.update(env_backup)
+
+
+def test_ingest_in_worktree_then_merge(lab):
+    kb_root, source, make = lab
+    manager, fake, states = make(good_model)
+    start = head(kb_root)
+
+    job_id = manager.submit([str(source)], str(kb_root), "fast").id
+    job = wait_for(manager, job_id)
+    assert job["state"] == STATE_READY, job
+    assert [(item["name"], item["ok"], item["pages_added"]) for item in job["sources"]] == [("baud.md", True, ["uart/baud"])]
+    assert "沒有需要修正" in job["sources"][0]["checker_report"]
+    assert any(state.startswith("converting") for state in states) and any("對照原文檢查" in state for state in states)
+
+    # 入庫完成、還沒合併：主工作區完全沒變
+    assert head(kb_root) == start
+    assert not (kb_root / "wiki" / "uart").exists() and not (kb_root / "raw" / "baud.md").exists()
+    assert Path(job["worktree"]).exists()
+    assert manager.ready_count() == 1
+
+    # 工具只會被問答以外的入庫服務使用：確認模型拿到的是受限的工具
+    names = [tool["function"]["name"] for tool in fake.requests[0]["body"]["tools"]]
+    assert set(names) == {"kb", "write_page", "read_page", "list_pages", "read_file", "load_skill"}
+
+    ok, message = manager.merge(job_id)
+    assert ok, message
+    assert (kb_root / "wiki" / "uart" / "baud.md").exists() and (kb_root / "raw" / "baud.md").exists()
+    assert head(kb_root) != start
+    assert not Path(job["worktree"]).exists()
+    branches = subprocess.run(["git", "-C", str(kb_root), "branch", "--list", "deska/*"], capture_output=True, text=True).stdout
+    assert branches.strip() == ""
+    assert next(item for item in manager.jobs() if item["id"] == job_id)["state"] == STATE_MERGED
+    assert kbmanager.list_knowledge_bases()[0][0].name == "lab"
+
+
+def test_ready_job_survives_restart_and_can_be_discarded(lab):
+    kb_root, source, make = lab
+    manager, _, _ = make(good_model)
+    start = head(kb_root)
+    job_id = manager.submit([str(source)], str(kb_root), "fast").id
+    assert wait_for(manager, job_id)["state"] == STATE_READY
+    manager.stop()
+
+    reopened, _, _ = make(good_model)
+    restored = reopened.jobs()
+    assert [item["id"] for item in restored] == [job_id] and restored[0]["sources"][0]["ok"]
+    ok, _ = reopened.discard(job_id)
+    assert ok and head(kb_root) == start
+    assert not Path(restored[0]["worktree"]).exists()
+    assert reopened.jobs()[0]["state"] == STATE_DISCARDED
+
+
+def test_second_ingest_stacks_on_the_pending_one(lab, tmp_path):
+    kb_root, source, make = lab
+    second = tmp_path / "in" / "parity.md"
+    second.write_text("# 規格二\n\n## 1. 鮑率\n\n同位元檢查的鮑率沿用 BAUD。\n", encoding="utf-8")
+    manager, _, _ = make(good_model)
+    first_id = manager.submit([str(source)], str(kb_root), "fast").id
+    assert wait_for(manager, first_id)["state"] == STATE_READY
+    second_id = manager.submit([str(second)], str(kb_root), "fast").id
+    job = wait_for(manager, second_id)
+    assert job["state"] == STATE_READY, job
+    assert [item["name"] for item in job["sources"]] == ["baud.md", "parity.md"], "兩次入庫合成一個，一次合併"
+    assert [item["id"] for item in manager.jobs()] == [second_id]
+    assert manager.merge(second_id)[0]
+    assert (kb_root / "wiki" / "uart" / "baud.md").exists() and (kb_root / "wiki" / "uart" / "parity.md").exists()
+
+
+def test_model_that_does_not_finish_leaves_knowledge_base_untouched(lab):
+    kb_root, source, make = lab
+    manager, _, _ = make(lazy_model)
+    start = head(kb_root)
+    job = wait_for(manager, manager.submit([str(source)], str(kb_root), "fast").id)
+    assert job["state"] == STATE_FAILED
+    assert "沒有完成 kb ingest commit" in job["error"]
+    assert head(kb_root) == start and not Path(job["worktree"]).exists()
+    worktrees = subprocess.run(["git", "-C", str(kb_root), "worktree", "list"], capture_output=True, text=True).stdout
+    assert len(worktrees.strip().splitlines()) == 1
+
+
+def test_merge_refuses_when_main_moved(lab):
+    kb_root, source, make = lab
+    manager, _, _ = make(good_model)
+    job_id = manager.submit([str(source)], str(kb_root), "fast").id
+    assert wait_for(manager, job_id)["state"] == STATE_READY
+    (kb_root / "SCHEMA.md").write_text("改過了\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(kb_root), "commit", "-qam", "其他變更"], check=True)
+    ok, message = manager.merge(job_id)
+    assert ok is False and "無法自動合併" in message
+    assert manager.jobs()[0]["state"] == STATE_READY, "合併不了時保留工作，讓使用者決定"
+
+
+def test_submit_rejects_bad_requests(lab, tmp_path):
+    kb_root, source, make = lab
+    manager, _, _ = make(good_model)
+    with pytest.raises(IngestError, match="找不到這個知識庫"):
+        manager.submit([str(source)], str(tmp_path / "nope"), "fast")
+    job = wait_for(manager, manager.submit([str(tmp_path / "missing.bin")], str(kb_root), "fast").id)
+    assert job["state"] == STATE_FAILED and "沒有可以加入的檔案" in job["error"]
+    assert any("找不到這個檔案" in line for line in job["messages"])
