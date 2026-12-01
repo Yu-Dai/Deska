@@ -1,0 +1,176 @@
+"""端到端：真的啟動 Agent 服務（Node）與 wiki MCP，模型用假端點。
+
+需要 Node 22.18 以上，以及用 DESKA_LLM_WIKI 指到已安裝相依套件的 llm-wiki；缺任何一項就略過。
+"""
+from __future__ import annotations
+
+import shutil
+import threading
+from pathlib import Path
+
+import pytest
+
+from conftest import llm_wiki_dir
+from fake_openai import FakeOpenAI
+
+from deska import kbmanager
+from deska.client import ApiError
+from deska.service import AgentService, ServiceError
+from deska.settings import Settings, apply_update
+from deska.tasks import STATUS_DONE, STATUS_RUNNING, STATUS_STOPPED, Coordinator
+
+WIKI = llm_wiki_dir()
+pytestmark = pytest.mark.skipif(not shutil.which("node") or WIKI is None, reason="需要 node 與 DESKA_LLM_WIKI")
+TINY_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+WAIT_SECONDS = 30
+
+
+class Rig:
+    def __init__(self, responder, **model):
+        self.fake = FakeOpenAI(responder)
+        self.settings = apply_update(Settings(), {"model": {
+            "base_url": self.fake.base_url, "model": "fake-model", "api_key": "key-xyz", "api_key_header": "api-key", **model}})
+        self.logs: list[str] = []
+        self.service = AgentService(on_log=self.logs.append)
+        self.coordinator = Coordinator(self.service, lambda: self.settings)
+        self.finished: list[tuple[str, str, str]] = []
+        self.activity: list[int] = []
+        self.events: list[dict] = []
+        self.done = threading.Event()
+        self.coordinator.on_event = lambda session_id, event: self.events.append(event)
+        self.coordinator.on_activity = self.activity.append
+        self.coordinator.on_finished = self._finished
+
+    def _finished(self, task, message):
+        self.finished.append((task.session_id, task.status, message))
+        self.done.set()
+
+    def wait(self):
+        assert self.done.wait(WAIT_SECONDS), "等待任務完成逾時\n" + "\n".join(self.logs[-20:])
+        self.done.clear()
+
+    def close(self):
+        self.coordinator.stop()
+        self.fake.close()
+
+
+@pytest.fixture
+def rig_factory():
+    rigs: list[Rig] = []
+
+    def make(responder, **model):
+        rig = Rig(responder, **model)
+        rigs.append(rig)
+        return rig
+
+    yield make
+    for rig in rigs:
+        rig.close()
+
+
+def test_question_is_answered_from_mounted_knowledge_base(rig_factory):
+    added = kbmanager.add(str(WIKI / "examples" / "sample-kb"))
+    assert added.ok, added.message
+    listed, error = kbmanager.list_knowledge_bases()
+    assert error == "" and [kb.name for kb in listed] == ["sample-uart"] and listed[0].enabled
+
+    def responder(body, index):
+        if index == 0:
+            return {"tool_calls": [{"name": "wiki__SearchWiki", "arguments": {"terms": "baud rate"}}]}
+        return {"text": "鮑率由 **BAUD** 暫存器設定（sample-uart: uart/baud-rate）。"}
+
+    rig = rig_factory(responder, context_length=32000, max_output_tokens=1500)
+    session_id = rig.coordinator.submit("UART 的鮑率怎麼設定？", images=[{"mediaType": "image/png", "data": TINY_PNG}])
+    assert rig.coordinator.running_count() == 1
+    rig.wait()
+
+    assert rig.service.warnings == []
+    assert rig.finished == [(session_id, STATUS_DONE, "鮑率由 BAUD 暫存器設定（sample-uart: uart/baud-rate）。")]
+    assert rig.activity[0] == 1 and rig.activity[-1] == 0
+
+    first, second = rig.fake.requests[0], rig.fake.requests[1]
+    assert first["headers"].get("api-key") == "key-xyz", "金鑰要放在設定的 header"
+    assert first["body"]["max_tokens"] == 1500
+    tool_names = [tool["function"]["name"] for tool in first["body"]["tools"]]
+    assert "wiki__SearchWiki" in tool_names and "read_file" in tool_names
+    assert "write_file" not in tool_names and "run_command" not in tool_names
+    assert any(part.get("type") == "image_url" for part in first["body"]["messages"][-1]["content"])
+    tool_message = next(m for m in second["body"]["messages"] if m["role"] == "tool")
+    assert "baud" in tool_message["content"].lower(), "wiki MCP 的搜尋結果要回到模型"
+
+    snapshot = rig.coordinator.snapshot(session_id)
+    kinds = [event["type"] for event in snapshot["events"]]
+    assert kinds[0] == "session.created" and kinds[-1] == "turn.finished" and "tool.result" in kinds
+    assert snapshot["draft"] == ""
+    assert any(event["type"] == "text.delta" for event in rig.events), "串流文字要即時轉給介面"
+
+    task = rig.coordinator.task(session_id)
+    assert task.unread
+    rig.coordinator.mark_read(session_id)
+    assert [item["id"] for item in rig.coordinator.sessions()] == [session_id]
+
+    # 追問：同一個 session，再跑一輪
+    rig.coordinator.submit("謝謝", session_id=session_id)
+    rig.wait()
+    assert len(rig.fake.requests) == 3
+    assert rig.finished[-1][1] == STATUS_DONE
+
+
+def test_disabling_knowledge_base_and_restart_removes_it(rig_factory):
+    target = str(WIKI / "examples" / "sample-kb")
+    assert kbmanager.add(target).ok
+    rig = rig_factory(lambda body, index: {"text": "好"})
+    rig.coordinator.submit("x")
+    rig.wait()
+    assert any("已掛載 1 個知識庫" in line for line in rig.logs)
+
+    assert kbmanager.set_enabled(target, False).ok
+    rig.logs.clear()
+    rig.coordinator.restart_service()
+    assert any("已掛載 0 個知識庫" in line for line in rig.logs)
+    listed, _ = kbmanager.list_knowledge_bases()
+    assert listed[0].enabled is False
+    assert kbmanager.remove(target).ok
+    assert kbmanager.list_knowledge_bases() == ([], "")
+
+
+def test_running_task_survives_service_restart(rig_factory):
+    release = threading.Event()
+
+    def responder(body, index):
+        if index == 0:
+            release.wait(10)
+            return {"text": "這個回覆不會被收到"}
+        return {"text": "重啟後完成"}
+
+    rig = rig_factory(responder)
+    session_id = rig.coordinator.submit("慢慢來")
+    while not rig.fake.requests:
+        threading.Event().wait(0.05)
+    rig.coordinator.restart_service()
+    release.set()
+    rig.wait()
+    assert rig.finished[-1] == (session_id, STATUS_DONE, "重啟後完成")
+
+
+def test_interrupt_stops_task(rig_factory):
+    rig = rig_factory(lambda body, index: {"text": "太慢", "delay": 5})
+    session_id = rig.coordinator.submit("x")
+    while not rig.fake.requests:
+        threading.Event().wait(0.05)
+    assert rig.coordinator.interrupt(session_id) is True
+    rig.wait()
+    assert rig.finished[-1][1] == STATUS_STOPPED
+    assert rig.coordinator.task(session_id).status != STATUS_RUNNING
+
+
+def test_unconfigured_model_gives_actionable_error():
+    coordinator = Coordinator(AgentService(), Settings)
+    with pytest.raises(ServiceError, match="設定頁"):
+        coordinator.submit("x")
+
+
+def test_bad_request_is_reported(rig_factory):
+    rig = rig_factory(lambda body, index: {"text": "好"})
+    with pytest.raises(ApiError):
+        rig.coordinator.submit("   ")

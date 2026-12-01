@@ -1,0 +1,25 @@
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+SHELL_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SHELL_DIR))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+@pytest.fixture(autouse=True)
+def isolated_data_dir(tmp_path, monkeypatch):
+    """每個測試用自己的資料夾，不碰到真正的使用者設定。"""
+    monkeypatch.setenv("DESKA_DATA_DIR", str(tmp_path / "data"))
+    yield
+
+
+def llm_wiki_dir() -> Path | None:
+    """端到端測試需要 llm-wiki（含已安裝的相依套件）。用環境變數 DESKA_LLM_WIKI 指定位置。"""
+    value = os.environ.get("DESKA_LLM_WIKI")
+    if not value:
+        return None
+    root = Path(value)
+    return root if (root / "node_modules").exists() and (root / "src" / "mcp" / "server.js").exists() else None

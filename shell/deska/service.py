@@ -1,0 +1,133 @@
+"""背景的 Agent 服務（AgentCreator 骨幹，Node 行程）：啟動、取得網址、停止。"""
+from __future__ import annotations
+
+import collections
+import os
+import re
+import secrets
+import subprocess
+import threading
+from typing import Callable
+
+from . import paths
+from .settings import Settings
+
+STARTUP_TIMEOUT_SECONDS = 40
+STOP_TIMEOUT_SECONDS = 5
+LOG_TAIL_LINES = 40
+_URL_LINE = re.compile(r"HTTP server 已啟動：(http://127\.0\.0\.1:\d+)")
+_MCP_WARNING = re.compile(r"MCP server (\S+) 連線失敗：(.+)")
+_CREATE_NO_WINDOW = 0x08000000
+
+
+class ServiceError(Exception):
+    """服務起不來。訊息已經寫成可以直接給使用者看的文字。"""
+
+
+def build_env(settings: Settings, token: str) -> dict[str, str]:
+    """把設定頁的值轉成骨幹認得的環境變數。金鑰只存在於子行程的環境，不寫進任何檔案。"""
+    model = settings.model
+    env = dict(os.environ)
+    env.update({
+        "AGENT_BASE_URL": model.base_url,
+        "AGENT_MODEL": model.model,
+        "AGENT_API_KEY": model.api_key,
+        "AGENT_API_KEY_HEADER": model.api_key_header,
+        "AGENT_SERVER_TOKEN": token,
+        "DESKA_CONTEXT_LENGTH": str(model.context_length or ""),
+        "DESKA_MAX_OUTPUT_TOKENS": str(model.max_output_tokens or ""),
+        "DESKA_CUSTOM_PROMPT": model.custom_prompt,
+        "DESKA_SEND_IMAGES": "1" if model.supports_images else "0",
+        "DESKA_SESSIONS_DIR": str(paths.sessions_dir()),
+        "LLM_WIKI_CONFIG": str(paths.wiki_config_file()),
+        # 服務只連本機與公司內的模型閘道；避免 Node 把 127.0.0.1 也送進系統代理。
+        "NO_PROXY": ",".join(filter(None, [os.environ.get("NO_PROXY", ""), "127.0.0.1,localhost"])),
+    })
+    if paths.wiki_mcp_script().exists():
+        env["DESKA_WIKI_MCP"] = str(paths.wiki_mcp_script())
+        env["DESKA_WIKI_CONFIG"] = str(paths.wiki_config_file())
+    else:
+        env.pop("DESKA_WIKI_MCP", None)
+    return env
+
+
+class AgentService:
+    def __init__(self, on_log: Callable[[str], None] | None = None) -> None:
+        self._on_log = on_log or (lambda line: None)
+        self._process: subprocess.Popen[str] | None = None
+        self._lock = threading.RLock()
+        self._tail: collections.deque[str] = collections.deque(maxlen=LOG_TAIL_LINES)
+        self.url: str | None = None
+        self.token: str = ""
+        self.warnings: list[str] = []
+        # 每次成功啟動加一，讓事件訂閱知道服務換過了、要重新連線。
+        self.generation = 0
+
+    @property
+    def running(self) -> bool:
+        return self._process is not None and self._process.poll() is None and self.url is not None
+
+    def start(self, settings: Settings) -> None:
+        with self._lock:
+            self.stop()
+            node = paths.node_exe()
+            if not node:
+                raise ServiceError("找不到 Node.js。安裝包應該內附 runtime/node；開發環境請安裝 Node 22.18 以上")
+            if not settings.model.is_configured:
+                raise ServiceError("還沒設定模型。請到設定頁填入模型 URL 與模型名稱")
+            cli = paths.agent_dir() / "src" / "cli.ts"
+            if not cli.exists():
+                raise ServiceError(f"找不到 Agent 服務的程式：{cli}")
+
+            self.token = secrets.token_hex(24)
+            self.warnings = []
+            self._tail.clear()
+            ready = threading.Event()
+            found: dict[str, str] = {}
+            process = subprocess.Popen(  # noqa: S603 - 執行的是內附的 node 與固定的腳本
+                [node, str(cli), "serve", "--port", "0"],
+                cwd=str(paths.agent_dir()),
+                env=build_env(settings, self.token),
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="replace",
+                creationflags=_CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
+            self._process = process
+
+            def pump() -> None:
+                assert process.stdout is not None
+                for raw in process.stdout:
+                    line = raw.rstrip()
+                    if not line:
+                        continue
+                    self._tail.append(line)
+                    self._on_log(line)
+                    warning = _MCP_WARNING.search(line)
+                    if warning:
+                        self.warnings.append(f"知識庫服務（{warning.group(1)}）連線失敗：{warning.group(2)}")
+                    match = _URL_LINE.search(line)
+                    if match:
+                        found["url"] = match.group(1)
+                        ready.set()
+                ready.set()
+
+            threading.Thread(target=pump, name="deska-service-log", daemon=True).start()
+            ready.wait(timeout=STARTUP_TIMEOUT_SECONDS)
+            if "url" not in found:
+                tail = "\n".join(self._tail) or "（沒有任何輸出）"
+                self.stop()
+                raise ServiceError(f"Agent 服務沒有啟動成功。最後的輸出：\n{tail}")
+            self.url = found["url"]
+            self.generation += 1
+
+    def stop(self) -> None:
+        with self._lock:
+            process, self._process, self.url = self._process, None, None
+            if process is None or process.poll() is not None:
+                return
+            process.terminate()
+            try:
+                process.wait(timeout=STOP_TIMEOUT_SECONDS)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=STOP_TIMEOUT_SECONDS)
