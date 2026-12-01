@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deska 工作中</title>
+<link rel="stylesheet" href="assets/sam-brand.css">
+<link rel="stylesheet" href="assets/sam-ui.css">
+<link rel="stylesheet" href="css/deska.css">
+<style>
+/* 一顆小圓鈕。工作中時外圈像呼吸一樣緩慢擴散；完成後停下來並顯示未讀數。 */
+.orb-wrap{position:absolute;inset:0;display:grid;place-items:center}
+.orb{position:relative;display:grid;place-items:center;width:52px;height:52px;padding:0;border:1px solid var(--line-strong);border-radius:50%;background:var(--surface);box-shadow:var(--shadow);cursor:pointer}
+.orb .logo-slot{width:30px;height:30px;border:0}
+.orb::before,.orb::after{content:"";position:absolute;inset:-2px;border-radius:50%;border:2px solid var(--blue);opacity:0;pointer-events:none}
+.orb.is-working{animation:orb-breathe 2.8s ease-in-out infinite}
+.orb.is-working::before{animation:orb-ring 2.8s ease-out infinite}
+.orb.is-working::after{animation:orb-ring 2.8s ease-out 1.4s infinite}
+.orb .count{position:absolute;top:-4px;right:-4px}
+.orb.is-failed{border-color:var(--bad)}
+@keyframes orb-breathe{0%,100%{transform:scale(.94)}50%{transform:scale(1.04)}}
+@keyframes orb-ring{0%{transform:scale(1);opacity:.7}100%{transform:scale(1.42);opacity:0}}
+@media (prefers-reduced-motion:reduce){
+  .orb.is-working{animation:none}
+  .orb.is-working::before{animation:none;opacity:.7}
+  .orb.is-working::after{animation:none}
+}
+</style>
+</head>
+<body class="floating">
+<!-- 圖示集：assets/icons.html 的內容，不要刪 -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-chevron" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
+<symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></symbol>
+<symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+<symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 5"/></symbol>
+<symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+<symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/></symbol>
+<symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 7.2v3.6M8 5v.2"/></symbol>
+<symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 2.2l6.2 11H1.8z"/><path d="M8 6.5v3M8 11.4v.2"/></symbol>
+<symbol id="i-upload" viewBox="0 0 16 16"><path d="M8 10.5V2.5M4.8 5.5L8 2.5l3.2 3M2.5 10.5v3h11v-3"/></symbol>
+<symbol id="i-file" viewBox="0 0 16 16"><path d="M4 1.8h5l3 3v9.4H4z"/><path d="M9 1.8v3h3"/></symbol>
+<symbol id="i-book" viewBox="0 0 16 16"><path d="M2.5 3h4a1.5 1.5 0 011.5 1.5V13a1.2 1.2 0 00-1.2-1.2H2.5zM13.5 3h-4A1.5 1.5 0 008 4.5V13a1.2 1.2 0 011.2-1.2h4.3z"/></symbol>
+<symbol id="i-grid" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></symbol>
+<symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2 9l2-5.5h8L14 9v3.5H2z"/><path d="M2 9h3.5l1 1.8h3l1-1.8H14"/></symbol>
+<symbol id="i-pulse" viewBox="0 0 16 16"><path d="M1.5 8h3l1.8-4.5 3 9L11.2 8h3.3"/></symbol>
+<symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4L5 11M11 5l1.4-1.4"/></symbol>
+<symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.2l7 4.8-7 4.8z"/></symbol>
+<symbol id="i-calendar" viewBox="0 0 16 16"><rect x="2.2" y="3.2" width="11.6" height="10.6" rx="1.6"/><path d="M2.2 6.6h11.6M5.3 1.8v2.6M10.7 1.8v2.6"/></symbol>
+</svg>
+<div class="orb-wrap pywebview-drag-region">
+  <button type="button" class="orb is-working" id="orb" aria-label="Deska 正在處理，點擊開啟對話">
+    <span class="logo-slot"><img src="assets/logo.png" alt=""></span>
+    <span class="count" id="unread" hidden>1</span>
+  </button>
+</div>
+<span class="sr" id="status" role="status">工作中</span>
+
+<script src="assets/sam-ui.js"></script>
+<script src="js/deska.js"></script>
+<script>
+(function () {
+  const orb = document.getElementById('orb');
+  const unread = document.getElementById('unread');
+  const status = document.getElementById('status');
+
+  // 狀態一定同時有文字（給螢幕閱讀器）與外觀。
+  function show(activity) {
+    const working = activity.running > 0;
+    orb.classList.toggle('is-working', working);
+    orb.classList.toggle('is-failed', !working && activity.failed === true);
+    unread.hidden = !(activity.unread > 0);
+    unread.textContent = String(activity.unread || '');
+    const label = working ? `正在處理 ${activity.running} 個問題` : (activity.unread > 0 ? `有 ${activity.unread} 個回覆還沒看` : '沒有進行中的工作');
+    status.textContent = label;
+    orb.setAttribute('aria-label', `Deska：${label}，點擊開啟對話`);
+  }
+
+  orb.addEventListener('click', () => Deska.call('orb_click'));
+  Deska.on('activity', show);
+  Deska.ready.then(() => Deska.call('get_activity')).then(show).catch(() => {});
+})();
+</script>
+</body>
+</html>

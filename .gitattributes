@@ -1,1 +1,3 @@
 agent/vendor/deps.mjs -diff -text
+ui/vendor/*.js -diff
+ui/assets/vendor/*.js -diff

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deska 提問</title>
+<link rel="stylesheet" href="assets/sam-brand.css">
+<link rel="stylesheet" href="assets/sam-ui.css">
+<link rel="stylesheet" href="css/deska.css">
+<style>
+/* 整個視窗就是一條浮在螢幕底部的輸入列。視窗本身透明，外圍留白給陰影。 */
+.bar{position:absolute;left:12px;right:12px;bottom:12px;padding:10px 12px 8px;border:1px solid var(--line-strong);border-radius:14px;background:var(--surface);box-shadow:var(--shadow)}
+.bar::before{content:"";position:absolute;left:14px;right:14px;top:-1px;height:3px;border-radius:0 0 3px 3px;background:linear-gradient(90deg,var(--red) 0 56px,var(--blue) 56px)}
+.bar-row{display:flex;align-items:flex-end;gap:10px}
+.bar .logo-chip{margin-bottom:1px}
+.bar .logo-slot{width:28px;height:28px;border:0}
+.bar .composer{flex:1;min-width:0}
+.bar-foot{display:flex;justify-content:space-between;gap:12px;margin-top:4px;padding-left:46px;font-size:12px;color:var(--ink-3)}
+.bar-foot button{padding:0;border:0;background:none;color:var(--blue-strong);font-size:12px;cursor:pointer}
+.bar-foot button:hover{text-decoration:underline}
+</style>
+</head>
+<body class="floating">
+<!-- 圖示集：assets/icons.html 的內容，不要刪 -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-chevron" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
+<symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></symbol>
+<symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+<symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 5"/></symbol>
+<symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+<symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/></symbol>
+<symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 7.2v3.6M8 5v.2"/></symbol>
+<symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 2.2l6.2 11H1.8z"/><path d="M8 6.5v3M8 11.4v.2"/></symbol>
+<symbol id="i-upload" viewBox="0 0 16 16"><path d="M8 10.5V2.5M4.8 5.5L8 2.5l3.2 3M2.5 10.5v3h11v-3"/></symbol>
+<symbol id="i-file" viewBox="0 0 16 16"><path d="M4 1.8h5l3 3v9.4H4z"/><path d="M9 1.8v3h3"/></symbol>
+<symbol id="i-book" viewBox="0 0 16 16"><path d="M2.5 3h4a1.5 1.5 0 011.5 1.5V13a1.2 1.2 0 00-1.2-1.2H2.5zM13.5 3h-4A1.5 1.5 0 008 4.5V13a1.2 1.2 0 011.2-1.2h4.3z"/></symbol>
+<symbol id="i-grid" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></symbol>
+<symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2 9l2-5.5h8L14 9v3.5H2z"/><path d="M2 9h3.5l1 1.8h3l1-1.8H14"/></symbol>
+<symbol id="i-pulse" viewBox="0 0 16 16"><path d="M1.5 8h3l1.8-4.5 3 9L11.2 8h3.3"/></symbol>
+<symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4L5 11M11 5l1.4-1.4"/></symbol>
+<symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.2l7 4.8-7 4.8z"/></symbol>
+<symbol id="i-calendar" viewBox="0 0 16 16"><rect x="2.2" y="3.2" width="11.6" height="10.6" rx="1.6"/><path d="M2.2 6.6h11.6M5.3 1.8v2.6M10.7 1.8v2.6"/></symbol>
+</svg>
+<div class="bar pywebview-drag-region" id="bar">
+  <div class="bar-row">
+    <div class="logo-chip"><div class="logo-slot"><img src="assets/logo.png" alt=""></div></div>
+    <form class="composer" id="composer">
+      <div class="chips" data-role="chips" hidden></div>
+      <div class="composer-row">
+        <button type="button" class="btn btn-ghost btn-icon" data-role="attach" aria-label="附加文字檔或圖片" data-tip="附加文字檔或圖片"><svg class="icon"><use href="#i-upload"/></svg></button>
+        <textarea class="composer-text" data-role="text" id="question" rows="1" placeholder="問知識庫任何問題" aria-label="問題"></textarea>
+        <button type="submit" class="btn btn-primary btn-icon" data-role="send" aria-label="送出問題" data-tip="送出問題"><svg class="icon"><use href="#i-play"/></svg></button>
+      </div>
+      <div class="composer-notice" data-role="notice" hidden></div>
+      <input type="file" class="sr" data-role="picker" id="picker" multiple tabindex="-1" aria-hidden="true">
+    </form>
+  </div>
+  <div class="bar-foot">
+    <span>Enter 送出，Shift+Enter 換行，Esc 關閉</span>
+    <button type="button" id="open-chat">開啟對話紀錄</button>
+  </div>
+</div>
+
+<script src="assets/sam-ui.js"></script>
+<script src="js/deska.js"></script>
+<script src="js/composer.js"></script>
+<script>
+(function () {
+  const bar = document.getElementById('bar');
+  const WINDOW_MARGIN_PX = 24;
+  let lastHeight = 0;
+
+  // 輸入列長高時請殼層把視窗跟著加高（視窗貼著螢幕底部往上長）。
+  function reportHeight() {
+    const height = Math.ceil(bar.getBoundingClientRect().height) + WINDOW_MARGIN_PX;
+    if (height === lastHeight) return;
+    lastHeight = height;
+    Deska.call('resize_input', height).catch(() => {});
+  }
+
+  const composer = DeskaComposer.create(document.getElementById('composer'), {
+    onResize: reportHeight,
+    onEscape: () => Deska.call('hide_window', 'input'),
+    onSubmit: async (payload) => {
+      const result = await Deska.call('submit', payload);
+      if (!result.ok) throw new Error(result.error);
+    },
+  });
+
+  document.getElementById('open-chat').addEventListener('click', () => Deska.call('open_chat', null));
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') Deska.call('hide_window', 'input'); });
+  Deska.on('shown', () => { composer.focus(); reportHeight(); });
+  Deska.ready.then(() => { composer.focus(); reportHeight(); });
+})();
+</script>
+</body>
+</html>

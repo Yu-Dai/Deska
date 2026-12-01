@@ -1,0 +1,69 @@
+/* Deska 各視窗共用的樣式。顏色只用 sam-brand.css 的代號。 */
+html,body{height:100%}
+/* 靠近視窗邊緣的提示文字不應該讓頁面出現橫向捲軸 */
+html{overflow-x:clip}
+body{margin:0;font-family:var(--font-sans);font-size:14px;line-height:1.6;color:var(--ink);background:var(--paper)}
+*{box-sizing:border-box}
+button{font-family:inherit}
+
+/* 浮動視窗（輸入框、呼吸圖示、通知）本身透明，只畫出裡面的面板 */
+body.floating{background:transparent;overflow:hidden}
+
+/* ---------- 輸入框 ---------- */
+.composer{display:flex;flex-direction:column;gap:8px;margin:0}
+.composer-row{display:flex;align-items:flex-end;gap:8px}
+.composer-text{flex:1;min-width:0;min-height:36px;padding:7px 4px;border:0;outline:0;resize:none;background:transparent;color:var(--ink);font:inherit;line-height:1.55;overflow-y:auto}
+.composer-text::placeholder{color:var(--ink-3)}
+.composer-notice{font-size:12px;color:var(--bad)}
+.composer.is-drop{outline:2px dashed var(--blue);outline-offset:4px;border-radius:var(--r-box)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:6px;max-width:220px;height:26px;padding:0 4px 0 8px;border:1px solid var(--line);border-radius:var(--r-control);background:var(--sunken);font-size:12px;color:var(--ink-2)}
+.chip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip-x{display:grid;place-items:center;width:20px;height:20px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--ink-3);cursor:pointer}
+.chip-x:hover{background:var(--line);color:var(--ink)}
+.chip-x .icon{width:12px;height:12px}
+
+/* ---------- 對話內容 ---------- */
+.msg{display:flex;flex-direction:column;gap:6px;min-width:0}
+.msg-user{align-self:flex-end;max-width:86%;padding:9px 13px;border-radius:12px 12px 2px 12px;background:var(--blue-tint);color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.msg-user .msg-images{margin-top:6px}
+.msg-images{display:flex;flex-wrap:wrap;gap:6px}
+.msg-images img{max-width:180px;max-height:140px;border:1px solid var(--line);border-radius:var(--r-control);background:var(--surface);cursor:zoom-in}
+.msg-images img.is-large{max-width:100%;max-height:none;cursor:zoom-out}
+.step{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-3);min-width:0}
+.step .icon{width:13px;height:13px}
+.step-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.step.is-failed{color:var(--bad)}
+.md{min-width:0;overflow-wrap:anywhere}
+.md>:first-child{margin-top:0}
+.md>:last-child{margin-bottom:0}
+.md h1,.md h2,.md h3,.md h4{margin:1.1em 0 .4em;line-height:1.35;font-weight:600}
+.md h1{font-size:20px}.md h2{font-size:16px}.md h3,.md h4{font-size:14px}
+.md p,.md ul,.md ol,.md blockquote,.md pre,.md table{margin:.6em 0}
+.md ul,.md ol{padding-left:1.4em}
+.md a{color:var(--blue-strong)}
+.md blockquote{padding:2px 12px;border-left:3px solid var(--line-strong);color:var(--ink-2)}
+.md code{font-family:var(--font-mono);font-size:.92em;padding:1px 5px;border-radius:4px;background:var(--sunken)}
+.md pre{padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-box);background:var(--sunken);overflow-x:auto}
+.md pre code{padding:0;background:transparent;font-size:12.5px;line-height:1.55}
+.md img{max-width:100%;border-radius:var(--r-control)}
+.md hr{border:0;border-top:1px solid var(--line);margin:1em 0}
+.md .table-scroll{overflow-x:auto}
+.md table{border-collapse:collapse;font-size:13px}
+.md th,.md td{padding:6px 10px;border:1px solid var(--line);text-align:left;vertical-align:top}
+.md th{background:var(--sunken);font-weight:600}
+.diagram{margin:.6em 0;padding:12px;border:1px solid var(--line);border-radius:var(--r-box);background:var(--surface);overflow-x:auto;text-align:center}
+.diagram svg{max-width:100%;height:auto}
+.diagram-error{font-size:12px;color:var(--bad);text-align:left}
+
+/* 程式碼上色：只用品牌代號，兩種主題都可讀 */
+.hljs-comment,.hljs-quote{color:var(--ink-3);font-style:italic}
+.hljs-keyword,.hljs-selector-tag,.hljs-literal,.hljs-type,.hljs-built_in{color:var(--blue-strong)}
+.hljs-string,.hljs-attr,.hljs-symbol,.hljs-addition{color:var(--ok)}
+.hljs-number,.hljs-meta,.hljs-variable,.hljs-template-variable{color:var(--warn)}
+.hljs-title,.hljs-section,.hljs-name,.hljs-function{color:var(--ink);font-weight:600}
+.hljs-deletion{color:var(--bad)}
+
+.caret::after{content:"";display:inline-block;width:7px;height:1em;margin-left:2px;vertical-align:text-bottom;background:var(--blue);animation:deska-blink 1s steps(2) infinite}
+@keyframes deska-blink{50%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.caret::after{animation:none}}

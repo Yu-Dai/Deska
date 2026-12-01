@@ -1,0 +1,178 @@
+/* 設定頁：知識庫掛載、模型、對話視窗、通知。 */
+(function () {
+  'use strict';
+  const el = (id) => document.getElementById(id);
+  const KIND_TEXT = { local: '本機', shared: '共享' };
+  let afterSend = 'orb';
+
+  function node(tag, className, text) {
+    const created = document.createElement(tag);
+    if (className) created.className = className;
+    if (text !== undefined) created.textContent = text;
+    return created;
+  }
+
+  // ---- 載入與儲存 ----
+
+  function fill(state) {
+    const { model, window: win, notify } = state.settings;
+    el('m-base-url').value = model.base_url;
+    el('m-model').value = model.model;
+    el('m-api-key').value = '';
+    el('m-api-key').placeholder = model.api_key_set ? '已設定，留空表示不變更' : '';
+    el('m-api-key-hint').textContent = state.settings.key_storage_encrypted
+      ? '金鑰會用 Windows 帳號加密後存在這台電腦，不會顯示出來。'
+      : '注意：目前不是 Windows，金鑰沒有加密（只供開發測試）。';
+    el('m-api-key-header').value = model.api_key_header;
+    el('m-context').value = model.context_length || '';
+    el('m-output').value = model.max_output_tokens || '';
+    el('m-images').checked = model.supports_images;
+    el('m-prompt').value = model.custom_prompt;
+    el('w-hotkey').value = win.hotkey;
+    afterSend = win.after_send;
+    for (const button of el('w-after').querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.value === afterSend));
+    el('n-done').checked = notify.on_done;
+    el('version').textContent = `知識庫助理 ${state.version || ''}`;
+    showServiceProblems(state);
+  }
+
+  function showServiceProblems(state) {
+    const problems = [].concat(state.serviceError || [], state.warnings || [], state.hotkeyError || []);
+    el('service-alert').hidden = problems.length === 0;
+    el('service-alert-text').textContent = problems.join('；');
+  }
+
+  function collect() {
+    return {
+      model: {
+        base_url: el('m-base-url').value, model: el('m-model').value, api_key: el('m-api-key').value,
+        api_key_header: el('m-api-key-header').value, context_length: el('m-context').value,
+        max_output_tokens: el('m-output').value, supports_images: el('m-images').checked, custom_prompt: el('m-prompt').value,
+      },
+      window: { hotkey: el('w-hotkey').value, after_send: afterSend },
+      notify: { on_done: el('n-done').checked },
+    };
+  }
+
+  async function busy(button, work) {
+    if (button.getAttribute('aria-disabled') === 'true') return;
+    button.setAttribute('aria-disabled', 'true');
+    try { await work(); } catch (err) { SAM.toast(`操作失敗：${err.message}`, 8000); } finally { button.removeAttribute('aria-disabled'); }
+  }
+
+  el('save').addEventListener('click', () => busy(el('save'), async () => {
+    const result = await Deska.call('save_settings', collect());
+    if (!result.ok) { SAM.toast(result.problems.join('；'), 9000); return; }
+    fill(result.state);
+    SAM.toast('已儲存設定');
+  }));
+
+  el('m-test').addEventListener('click', () => busy(el('m-test'), async () => {
+    const badge = el('m-test-result');
+    badge.hidden = false;
+    badge.className = 'status info';
+    badge.textContent = '測試中';
+    const result = await Deska.call('test_model', collect());
+    badge.className = 'status ' + (result.ok ? 'ok' : 'bad');
+    badge.textContent = result.ok ? '連線成功' : '連線失敗';
+    SAM.toast(result.message, result.ok ? 3600 : 12000);
+  }));
+
+  el('w-after').addEventListener('change', (event) => { afterSend = event.detail; });
+
+  // ---- 知識庫 ----
+
+  function renderKnowledgeBases(result) {
+    const list = el('kb-list');
+    list.textContent = '';
+    if (!result.ok) {
+      el('kb-empty').hidden = true;
+      el('kb-count').textContent = '';
+      const item = node('li', 'kb-item');
+      const box = node('div', 'alert bad');
+      box.innerHTML = '<svg class="icon"><use href="#i-alert"/></svg>';
+      box.appendChild(node('div', '', result.error));
+      item.appendChild(box);
+      list.appendChild(item);
+      return;
+    }
+    const all = result.knowledgeBases;
+    el('kb-empty').hidden = all.length > 0;
+    el('kb-count').textContent = all.length > 0 ? `已啟用 ${all.filter((kb) => kb.enabled).length} 個，共 ${all.length} 個` : '';
+    all.forEach((kb, index) => {
+      const item = node('li', 'kb-item');
+      const toggle = node('label', 'switch');
+      const input = node('input');
+      input.type = 'checkbox';
+      input.id = `kb-switch-${index}`;
+      input.checked = kb.enabled;
+      input.setAttribute('aria-label', `掛載 ${kb.name || kb.target}`);
+      toggle.append(input, node('span', 'track'));
+
+      const main = node('div', 'kb-main');
+      const head = node('div', 'row');
+      head.append(node('b', '', kb.title || kb.name || '（尚未取得名稱）'), node('span', 'tag', KIND_TEXT[kb.kind] || kb.kind));
+      if (kb.name) head.appendChild(node('span', 'tag mono', kb.name));
+      head.appendChild(node('span', 'status ' + (kb.problem ? 'bad' : kb.enabled ? 'ok' : ''), kb.problem ? '有問題' : kb.enabled ? '使用中' : '未掛載'));
+      main.append(head, node('span', 'kb-path mono', kb.target));
+      if (kb.problem) main.appendChild(node('span', 'hint', kb.problem));
+      else if (kb.note) main.appendChild(node('span', 'hint', kb.note));
+
+      const remove = node('button', 'btn btn-ghost btn-sm', '移除');
+      remove.type = 'button';
+      remove.setAttribute('data-tip', '只從清單移除，不會刪除知識庫的檔案');
+
+      input.addEventListener('change', async () => {
+        input.disabled = true;
+        const outcome = await Deska.call('kb_set_enabled', kb.target, input.checked);
+        SAM.toast(outcome.ok ? (input.checked ? `已掛載 ${kb.name || kb.target}` : `已停止掛載 ${kb.name || kb.target}`) : outcome.message, outcome.ok ? 3600 : 10000);
+        refreshKnowledgeBases();
+      });
+      remove.addEventListener('click', async () => {
+        const outcome = await Deska.call('kb_remove', kb.target);
+        SAM.toast(outcome.ok ? `已從清單移除 ${kb.name || kb.target}` : outcome.message, outcome.ok ? 3600 : 10000);
+        refreshKnowledgeBases();
+      });
+      item.append(toggle, main, remove);
+      list.appendChild(item);
+    });
+  }
+
+  async function refreshKnowledgeBases() {
+    renderKnowledgeBases(await Deska.call('kb_list'));
+  }
+
+  el('kb-add').addEventListener('click', () => busy(el('kb-add'), async () => {
+    const field = el('kb-path-field');
+    const outcome = await Deska.call('kb_add', el('kb-path').value, el('kb-trust').checked);
+    field.classList.toggle('is-error', !outcome.ok);
+    el('kb-path-hint').textContent = outcome.ok
+      ? '本機知識庫填資料夾（裡面有 kb.json）；共享知識庫填共享資料夾上 .git 結尾的路徑。'
+      : outcome.message;
+    if (outcome.ok) {
+      el('kb-path').value = '';
+      el('kb-trust').checked = false;
+      SAM.toast('已加入知識庫');
+      await refreshKnowledgeBases();
+    }
+  }));
+
+  el('kb-browse').addEventListener('click', async () => {
+    const picked = await Deska.call('kb_browse');
+    if (picked) el('kb-path').value = picked;
+  });
+
+  // ---- 啟動 ----
+
+  function selectTab(name) {
+    const button = el(`tabbtn-${name}`);
+    if (button) button.click();
+  }
+
+  Deska.on('select-tab', (payload) => selectTab(payload.tab));
+  Deska.on('state', showServiceProblems);
+  Deska.ready
+    .then(() => Deska.call('get_state'))
+    .then((state) => { fill(state); if (state.initialTab) selectTab(state.initialTab); return refreshKnowledgeBases(); })
+    .catch((err) => SAM.toast(`讀取設定失敗：${err.message}`, 10000));
+})();

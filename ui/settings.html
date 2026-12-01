@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deska 設定</title>
+<link rel="stylesheet" href="assets/sam-brand.css">
+<link rel="stylesheet" href="assets/sam-ui.css">
+<link rel="stylesheet" href="css/deska.css">
+<style>
+body{overflow-y:auto}
+.masthead{background:var(--navy);color:var(--on-navy)}
+.masthead-in{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px clamp(16px,3vw,32px)}
+.masthead b{font-size:15px;font-weight:600}
+.masthead span{color:var(--on-navy-2);font-size:13px}
+.masthead .logo-slot{border:0}
+.page{display:flex;flex-direction:column;gap:20px;max-width:880px;margin:0 auto;padding:20px clamp(16px,3vw,32px) 72px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px 20px}
+.section{display:flex;flex-direction:column;gap:16px;padding-top:20px}
+.kb-list{display:flex;flex-direction:column;margin:0;padding:0;list-style:none}
+.kb-item{display:flex;align-items:flex-start;gap:14px;padding:14px 16px;border-top:1px solid var(--line)}
+.kb-item:first-child{border-top:0}
+.kb-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.kb-path{font-size:12px;color:var(--ink-3);overflow-wrap:anywhere}
+.kb-item .switch{flex:none;margin-top:2px}
+.add-row{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px}
+/* 按鈕對齊輸入框，而不是對齊下方的說明文字 */
+.add-row>.btn{margin-top:27px}
+.add-row .field{flex:1;min-width:240px}
+.savebar{position:fixed;left:0;right:0;bottom:0;z-index:10;display:flex;align-items:center;justify-content:flex-end;gap:12px;padding:10px clamp(16px,3vw,32px);border-top:1px solid var(--line);background:var(--surface)}
+.savebar .muted{margin-right:auto;font-size:13px}
+</style>
+</head>
+<body>
+<!-- 圖示集：assets/icons.html 的內容，不要刪 -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-chevron" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
+<symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></symbol>
+<symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+<symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 5"/></symbol>
+<symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+<symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/></symbol>
+<symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 7.2v3.6M8 5v.2"/></symbol>
+<symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 2.2l6.2 11H1.8z"/><path d="M8 6.5v3M8 11.4v.2"/></symbol>
+<symbol id="i-upload" viewBox="0 0 16 16"><path d="M8 10.5V2.5M4.8 5.5L8 2.5l3.2 3M2.5 10.5v3h11v-3"/></symbol>
+<symbol id="i-file" viewBox="0 0 16 16"><path d="M4 1.8h5l3 3v9.4H4z"/><path d="M9 1.8v3h3"/></symbol>
+<symbol id="i-book" viewBox="0 0 16 16"><path d="M2.5 3h4a1.5 1.5 0 011.5 1.5V13a1.2 1.2 0 00-1.2-1.2H2.5zM13.5 3h-4A1.5 1.5 0 008 4.5V13a1.2 1.2 0 011.2-1.2h4.3z"/></symbol>
+<symbol id="i-grid" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></symbol>
+<symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2 9l2-5.5h8L14 9v3.5H2z"/><path d="M2 9h3.5l1 1.8h3l1-1.8H14"/></symbol>
+<symbol id="i-pulse" viewBox="0 0 16 16"><path d="M1.5 8h3l1.8-4.5 3 9L11.2 8h3.3"/></symbol>
+<symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4L5 11M11 5l1.4-1.4"/></symbol>
+<symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.2l7 4.8-7 4.8z"/></symbol>
+<symbol id="i-calendar" viewBox="0 0 16 16"><rect x="2.2" y="3.2" width="11.6" height="10.6" rx="1.6"/><path d="M2.2 6.6h11.6M5.3 1.8v2.6M10.7 1.8v2.6"/></symbol>
+</svg>
+<div class="brand-bar"></div>
+<header class="masthead"><div class="masthead-in">
+  <div class="row"><div class="logo-chip"><div class="logo-slot"><img src="assets/logo.png" alt=""></div></div><div><b>Deska 設定</b><br><span id="version">知識庫助理</span></div></div>
+  <div class="segmented" data-theme-toggle role="group" aria-label="主題"><button type="button" data-value="light" aria-pressed="true">淺色</button><button type="button" data-value="dark" aria-pressed="false">深色</button></div>
+</div></header>
+
+<main class="page">
+  <div class="alert warn" id="service-alert" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="service-alert-text"></div></div>
+
+  <div>
+    <div class="tabs" role="tablist" id="tabs">
+      <button role="tab" aria-selected="true" data-panel="tab-kb" id="tabbtn-kb">知識庫</button>
+      <button role="tab" aria-selected="false" data-panel="tab-model" id="tabbtn-model">模型</button>
+      <button role="tab" aria-selected="false" data-panel="tab-window" id="tabbtn-window">對話視窗</button>
+      <button role="tab" aria-selected="false" data-panel="tab-notify" id="tabbtn-notify">通知</button>
+    </div>
+
+    <div id="tab-kb" class="section">
+      <div class="panel">
+        <div class="panel-head"><h3>新增知識庫來源</h3></div>
+        <div class="panel-body stack">
+          <div class="add-row">
+            <div class="field" id="kb-path-field">
+              <label class="label" for="kb-path">知識庫位置</label>
+              <input class="input mono" id="kb-path" placeholder="D:\kb\my-notes 或 \\fileserver\share\kb\uart-driver.git" autocomplete="off" spellcheck="false">
+              <span class="hint" id="kb-path-hint">本機知識庫填資料夾（裡面有 kb.json）；共享知識庫填共享資料夾上 .git 結尾的路徑。</span>
+            </div>
+            <button type="button" class="btn btn-secondary" id="kb-browse">選擇資料夾</button>
+            <button type="button" class="btn btn-secondary" id="kb-add"><svg class="icon"><use href="#i-plus"/></svg>加入知識庫</button>
+          </div>
+          <label class="check"><input type="checkbox" id="kb-trust"><span class="box"></span>這個共享位置由自己人維護，可以信任（git 拒絕讀取網路磁碟時才需要勾）</label>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h3>我的知識庫</h3><span class="faint" id="kb-count"></span></div>
+        <ul class="kb-list" id="kb-list"></ul>
+        <div class="empty" id="kb-empty" hidden><svg class="icon"><use href="#i-book"/></svg><b>還沒有加入任何知識庫</b><span class="muted">在上面填入知識庫位置後按「加入知識庫」。</span></div>
+      </div>
+      <p class="hint">開關知識庫會立即生效。進行中的回答會在背景接續，不會中斷。</p>
+    </div>
+
+    <div id="tab-model" class="section" hidden>
+      <div class="grid">
+        <div class="field" id="f-base-url"><label class="label" for="m-base-url">模型 URL</label><input class="input mono" id="m-base-url" placeholder="https://閘道位址/v1" autocomplete="off" spellcheck="false"><span class="hint">OpenAI 相容端點，填到 /v1 這一層，不含 /chat/completions。</span></div>
+        <div class="field"><label class="label" for="m-model">模型名稱</label><input class="input mono" id="m-model" autocomplete="off" spellcheck="false"><span class="hint">閘道上的模型代號。</span></div>
+        <div class="field"><label class="label" for="m-api-key">API Key</label><input class="input mono" id="m-api-key" type="password" autocomplete="off"><span class="hint" id="m-api-key-hint">金鑰會加密後存在這台電腦。</span></div>
+        <div class="field"><label class="label" for="m-api-key-header">API Key Header</label><input class="input mono" id="m-api-key-header" placeholder="api-key" autocomplete="off" spellcheck="false"><span class="hint">金鑰要放在哪個 header。留空表示用標準的 Authorization: Bearer。</span></div>
+        <div class="field" id="f-context"><label class="label" for="m-context">Context length</label><input class="input mono num" id="m-context" inputmode="numeric" placeholder="例如 32000" autocomplete="off"><span class="hint">模型的上下文長度（token）。留空用預設值 80000。</span></div>
+        <div class="field" id="f-output"><label class="label" for="m-output">Max output tokens</label><input class="input mono num" id="m-output" inputmode="numeric" placeholder="例如 4000" autocomplete="off"><span class="hint">單次回覆的上限。留空由模型端決定。</span></div>
+      </div>
+      <label class="switch"><input type="checkbox" id="m-images" checked><span class="track"></span>這個模型看得懂圖片（關閉後，附圖與知識庫的圖片不會送給模型）</label>
+      <div class="field"><label class="label" for="m-prompt">自訂 Prompt</label><textarea class="textarea" id="m-prompt" placeholder="例如：回答盡量簡短；暫存器位址一律用十六進位。"></textarea><span class="hint">會加在 Deska 內建的指示後面。留空不加。</span></div>
+      <div class="row"><button type="button" class="btn btn-secondary" id="m-test">測試連線</button><span class="status" id="m-test-result" hidden></span></div>
+    </div>
+
+    <div id="tab-window" class="section" hidden>
+      <div class="grid">
+        <div class="field" id="f-hotkey"><label class="label" for="w-hotkey">開啟輸入框的熱鍵</label><input class="input mono" id="w-hotkey" placeholder="Ctrl+Alt+Space" autocomplete="off" spellcheck="false"><span class="hint" id="w-hotkey-hint">用 + 連接，至少要有 Ctrl、Alt、Shift、Win 其中一個，例如 Ctrl+Alt+Space。</span></div>
+        <div class="field">
+          <span class="label">送出問題後</span>
+          <div class="segmented" id="w-after" role="group" aria-label="送出問題後">
+            <button type="button" aria-pressed="false" data-value="hide">縮起，背景執行</button>
+            <button type="button" aria-pressed="true" data-value="orb">縮成呼吸圖示</button>
+          </div>
+          <span class="hint">呼吸圖示會停在螢幕右下角，工作中會緩慢起伏，點它可以開啟對話。</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="tab-notify" class="section" hidden>
+      <label class="switch"><input type="checkbox" id="n-done" checked><span class="track"></span>完成任務後通知我</label>
+      <p class="hint">通知會出現在螢幕右下角，點擊可以開啟那段對話。關閉後仍可從系統匣或呼吸圖示開啟。</p>
+    </div>
+  </div>
+</main>
+
+<div class="savebar">
+  <span class="muted" id="save-note">知識庫的變更會立即生效；其他設定要按儲存。</span>
+  <button type="button" class="btn btn-primary" id="save">儲存設定</button>
+</div>
+
+<script src="assets/sam-ui.js"></script>
+<script src="js/deska.js"></script>
+<script src="js/settings.js"></script>
+</body>
+</html>

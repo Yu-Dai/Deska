@@ -1,0 +1,122 @@
+/*
+ * 假的殼層，只在網址帶 ?mock 時載入。用途：在一般瀏覽器裡開發畫面、做自動化截圖，不需要啟動 Deska。
+ * 這裡的資料都是示範用的假資料。
+ */
+(function () {
+  'use strict';
+  const TINY_IMAGE = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="#EAF0F9"/><path d="M10 70 L50 30 L80 55 L110 20 L150 70" fill="none" stroke="#547CBC" stroke-width="3"/></svg>');
+  const ANSWER = [
+    '## 設定鮑率',
+    '鮑率由 **BAUD** 暫存器（位址 `0x0C`）決定，公式是 `除數 = 時脈 / (16 × 鮑率)`（sample-uart: uart/baud-rate）。',
+    '',
+    '| 鮑率 | 除數（48 MHz） |',
+    '| --- | --- |',
+    '| 9600 | `0x0138` |',
+    '| 115200 | `0x001A` |',
+    '',
+    '```c',
+    'void uart_set_baud(uint32_t baud) {',
+    '    UART->BAUD = CLOCK_HZ / (16u * baud);  // 先停用再寫入',
+    '}',
+    '```',
+    '',
+    '```mermaid',
+    'sequenceDiagram',
+    '  participant D as 驅動程式',
+    '  participant U as UART 控制器',
+    '  D->>U: CTRL.EN = 0',
+    '  D->>U: 寫入 BAUD',
+    '  D->>U: CTRL.EN = 1',
+    '  U-->>D: STATUS.RDY',
+    '```',
+  ].join('\n');
+
+  const sessions = [
+    { id: 's-demo', title: 'UART 的鮑率怎麼設定？', createdAt: '2026-12-01T03:20:00Z', status: 'idle', unread: true },
+    { id: 's-old', title: 'GPIO 腳位多工的設定順序', createdAt: '2026-11-30T08:05:00Z', status: 'idle', unread: false },
+  ];
+  const demoEvents = [
+    { seq: 1, type: 'session.created', title: 'UART 的鮑率怎麼設定？' },
+    { seq: 2, type: 'user.message', text: 'UART 的鮑率怎麼設定？附上我量到的波形。\n\n<attachment name="uart-log.txt">\nrx overrun at 115200\n</attachment>', images: [{ file: 'demo.svg', mediaType: 'image/svg+xml' }] },
+    { seq: 3, type: 'turn.started' },
+    { seq: 4, type: 'assistant.message', text: '', toolCalls: [{ id: 'c1', name: 'wiki__SearchWiki', input: { terms: 'baud rate 鮑率' } }, { id: 'c2', name: 'wiki__ReadWiki', input: { kb: 'sample-uart', pages: ['uart/baud-rate'] } }] },
+    { seq: 5, type: 'tool.result', callId: 'c1', name: 'wiki__SearchWiki', ok: true, output: '…' },
+    { seq: 6, type: 'tool.result', callId: 'c2', name: 'wiki__ReadWiki', ok: true, output: '…' },
+    { seq: 7, type: 'assistant.message', text: ANSWER, toolCalls: [] },
+    { seq: 8, type: 'turn.finished', reason: 'done' },
+  ];
+  const knowledgeBases = [
+    { name: 'sample-uart', kind: 'local', target: 'D:\\kb\\sample-kb', title: 'DB1 UART 範例知識庫', confidentiality: 'public', enabled: true, problem: '', note: '' },
+    { name: 'touch-driver', kind: 'shared', target: '\\\\fileserver\\share\\kb\\touch-driver.git', title: '觸控驅動移植', confidentiality: 'internal', enabled: false, problem: '', note: '' },
+    { name: '', kind: 'shared', target: '\\\\fileserver\\share\\kb\\old.git', title: '', confidentiality: '', enabled: true, problem: '找不到這個路徑（共享資料夾連不上，或路徑錯誤）', note: '' },
+  ];
+  const state = {
+    version: '0.1.0（示範資料）', serviceError: null, warnings: [], hotkeyError: null, initialTab: new URLSearchParams(location.search).get('tab'),
+    settings: {
+      model: { base_url: 'https://gateway.example/v1', model: 'demo-model', api_key_set: true, api_key_header: 'api-key', context_length: 32000, max_output_tokens: 4000, custom_prompt: '', supports_images: true },
+      window: { hotkey: 'Ctrl+Alt+Space', after_send: 'orb' }, notify: { on_done: true }, key_storage_encrypted: true,
+    },
+  };
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  async function play(sessionId, question) {
+    const send = (event) => window.Deska.emit('session-event', { sessionId, event });
+    let seq = 100;
+    send({ seq: ++seq, type: 'user.message', text: question });
+    send({ seq: ++seq, type: 'turn.started' });
+    await wait(300);
+    send({ seq: ++seq, type: 'assistant.message', text: '', toolCalls: [{ id: 'x' + seq, name: 'wiki__SearchWiki', input: { terms: question.slice(0, 12) } }] });
+    await wait(400);
+    send({ seq: ++seq, type: 'tool.result', callId: 'x' + (seq - 1), name: 'wiki__SearchWiki', ok: true, output: '' });
+    const reply = '這是示範回覆：實際使用時，這裡會是根據知識庫內容寫出的答案，並標出來源頁面。';
+    for (let i = 0; i < reply.length; i += 4) { send({ type: 'text.delta', text: reply.slice(i, i + 4) }); await wait(40); }
+    send({ seq: ++seq, type: 'assistant.message', text: reply, toolCalls: [] });
+    send({ seq: ++seq, type: 'turn.finished', reason: 'done' });
+  }
+
+  window.DeskaMock = {
+    get_state: async () => state,
+    save_settings: async (update) => {
+      const problems = [];
+      if (update.model.base_url && !/^https?:\/\//.test(update.model.base_url)) problems.push('模型 URL 要以 http:// 或 https:// 開頭');
+      if (problems.length > 0) return { ok: false, problems };
+      Object.assign(state.settings.model, update.model, { api_key_set: true });
+      delete state.settings.model.api_key;
+      Object.assign(state.settings.window, update.window);
+      Object.assign(state.settings.notify, update.notify);
+      return { ok: true, state };
+    },
+    test_model: async () => { await wait(600); return { ok: true, message: '連線成功，模型有回覆。' }; },
+    kb_list: async () => ({ ok: true, knowledgeBases }),
+    kb_add: async (path) => {
+      if (!path.trim()) return { ok: false, message: '請填入知識庫資料夾，或共享資料夾上 .git 結尾的路徑' };
+      knowledgeBases.push({ name: 'new-kb', kind: 'local', target: path, title: '新加入的知識庫', confidentiality: 'internal', enabled: true, problem: '', note: '' });
+      return { ok: true, message: '已加入' };
+    },
+    kb_set_enabled: async (target, enabled) => { knowledgeBases.find((kb) => kb.target === target).enabled = enabled; return { ok: true, message: '' }; },
+    kb_remove: async (target) => { knowledgeBases.splice(knowledgeBases.findIndex((kb) => kb.target === target), 1); return { ok: true, message: '' }; },
+    kb_browse: async () => 'D:\\kb\\picked-folder',
+    submit: async (payload) => {
+      const sessionId = payload.sessionId || 's-new';
+      if (!payload.sessionId) sessions.unshift({ id: sessionId, title: payload.text.slice(0, 40), createdAt: new Date().toISOString(), status: 'running', unread: false });
+      setTimeout(() => play(sessionId, payload.text), 50);
+      return { ok: true, sessionId };
+    },
+    list_sessions: async () => ({ ok: true, sessions }),
+    load_session: async (sessionId) => ({
+      ok: true, session: { id: sessionId }, draft: '', imageBase: '', imageToken: '',
+      events: sessionId === 's-demo' ? demoEvents : [{ seq: 1, type: 'session.created', title: (sessions.find((s) => s.id === sessionId) || {}).title || '' }],
+    }),
+    chat_ready: async () => ({ sessionId: new URLSearchParams(location.search).get('session') }),
+    interrupt: async () => true,
+    open_chat: async () => {}, open_settings: async () => {}, hide_window: async () => {}, resize_input: async () => {},
+    orb_click: async () => {}, toast_action: async () => {},
+    get_activity: async () => ({ running: Number(new URLSearchParams(location.search).get('running') || 1), unread: Number(new URLSearchParams(location.search).get('unread') || 0), failed: false }),
+    get_toast: async () => ({ kind: 'done', title: 'UART 的鮑率怎麼設定？', message: '鮑率由 BAUD 暫存器（位址 0x0C）決定，公式是 除數 = 時脈 / (16 × 鮑率)。', sessionId: 's-demo' }),
+  };
+
+  // 示範資料的圖片不經過服務，直接換成內嵌的示意圖。
+  new MutationObserver(() => {
+    document.querySelectorAll('img[src*="demo.svg"]').forEach((img) => { img.src = TINY_IMAGE; });
+  }).observe(document.documentElement, { childList: true, subtree: true });
+})();
