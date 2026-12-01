@@ -1,0 +1,32 @@
+# 相對於 AgentCreator 骨幹的修改
+
+來源：MySkill_Repo 的 `claude/agentcreator-skill-design-2jm4sc` 分支（commit 9ec731a），用 `scripts/new.js` 建立。
+倉庫的第一筆 commit 是未修改的副本，`git diff d0127d3 -- agent/src agent/test` 可以看到全部差異。
+
+用骨幹的檢查腳本時要加 `--allow-core-changes`。
+
+## 修改了 `src/core/` 的三項
+
+| 項目 | 改了什麼 | 為什麼擴充點做不到 |
+| --- | --- | --- |
+| 圖片 | 新增 `images.ts`。`user.message` 與 `tool.result` 事件多了 `images`（只記檔名，圖片存在 session 的 `images/`）。`runner.sendMessage(text, images)`。MCP 工具回傳的圖片不再被丟掉。工具可以用 `withImages(text, images)` 回傳圖片 | 訊息只收文字；MCP 的圖片內容在 `mcp.ts` 被換成「未顯示」 |
+| 輸出上限 | `limits.maxOutputTokens`，呼叫模型時帶入 | 沒有對應的設定欄位 |
+| 內建工具開關 | `builtinTools`：`true`（預設）、`false`、或只列出要保留的工具名稱 | 內建工具一律註冊 |
+
+圖片給模型的方式：使用者附的圖放在該則 user 訊息；工具回傳的圖放在「緊接在那一批工具結果之後」的一則 user 訊息，
+因為 OpenAI 相容格式的工具結果只能是文字。`context.sendImages` 設為 `false` 時不送圖，改用一行文字說明。
+估算上下文大小時每張圖算固定 1000 token。
+
+## 修改了 `src/server.ts`
+
+| 端點 | 說明 |
+| --- | --- |
+| `POST /sessions`、`POST /sessions/:id/messages` | 多接受 `images: [{ mediaType, data }]`（base64）與 `files: [{ name, text }]`。小的文字附件直接放進訊息，大的存到 workspace 讓模型用 `read_file` 讀 |
+| `GET /sessions/:id/images/:file` | 取回圖片，給介面顯示 |
+| `GET /sessions/:id/history?after=` | 一次取回已記錄的事件（JSON），給「打開既有對話」用 |
+
+## 其他
+
+- `agent.config.ts` 改成 Deska 問答服務的設定，全部由環境變數帶入。
+- 刪除了範例 skill。
+- 新增 `test/images.test.ts`；`test/fixtures/echo-mcp.mjs` 多一個回傳圖片的工具。

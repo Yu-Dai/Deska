@@ -1,0 +1,228 @@
+"""Windows 上的實際介面：pywebview 視窗、系統匣圖示、全域熱鍵。
+
+這個檔案是唯一直接使用 pywebview 與 pystray 的地方。行為邏輯在 shellcore.py。
+"""
+from __future__ import annotations
+
+import json
+import logging
+import sys
+import threading
+from typing import Any
+
+import webview
+
+from . import paths
+from .bridge import Api
+from .hotkey import HotkeyListener
+from .shellcore import WINDOW_CHAT, WINDOW_INPUT, WINDOW_ORB, WINDOW_SETTINGS, WINDOW_TOAST, ShellCore
+
+log = logging.getLogger("deska")
+
+INPUT_WIDTH, INPUT_MIN_HEIGHT, INPUT_MAX_HEIGHT = 720, 110, 360
+ORB_SIZE = 96
+TOAST_WIDTH, TOAST_HEIGHT = 380, 170
+SCREEN_MARGIN = 16
+INPUT_BOTTOM_GAP = 40
+FALLBACK_TASKBAR_HEIGHT = 48
+_GWL_EXSTYLE = -20
+_WS_EX_TOOLWINDOW = 0x00000080
+_WS_EX_APPWINDOW = 0x00040000
+
+
+def _work_area() -> tuple[int, int, int, int]:
+    """主螢幕扣掉工作列後的可用範圍（x, y, 寬, 高），單位是 pywebview 使用的邏輯像素。"""
+    screen = webview.screens[0]
+    frame = getattr(screen, "frame", None)
+    try:
+        return int(frame.X), int(frame.Y), int(frame.Width), int(frame.Height)
+    except AttributeError:
+        return screen.x, screen.y, screen.width, screen.height - FALLBACK_TASKBAR_HEIGHT
+
+
+def _hide_from_taskbar(window: Any) -> None:
+    """浮動小視窗不該在工作列出現按鈕。pywebview 沒有這個選項，所以直接改視窗樣式。"""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        handle = int(window.native.Handle.ToInt64())
+        user32 = ctypes.windll.user32
+        get_style = getattr(user32, "GetWindowLongPtrW", user32.GetWindowLongW)
+        set_style = getattr(user32, "SetWindowLongPtrW", user32.SetWindowLongW)
+        style = get_style(handle, _GWL_EXSTYLE)
+        set_style(handle, _GWL_EXSTYLE, (style | _WS_EX_TOOLWINDOW) & ~_WS_EX_APPWINDOW)
+    except Exception:  # noqa: BLE001 - 失敗只是多一個工作列按鈕，不影響功能
+        log.warning("無法把浮動視窗從工作列隱藏", exc_info=True)
+
+
+class WinUi:
+    """shellcore.Ui 的實作。"""
+
+    def __init__(self) -> None:
+        self.core: ShellCore | None = None
+        self._windows: dict[str, Any] = {}
+        self._loaded: dict[str, threading.Event] = {}
+        self._input_height = INPUT_MIN_HEIGHT
+        self._hotkey = HotkeyListener(self._on_hotkey)
+        self._tray: Any = None
+        self._quitting = False
+
+    # ---- 建立 ----
+
+    def create_windows(self, api: Api) -> None:
+        ui = paths.ui_dir()
+        x, y, width, height = _work_area()
+        right = x + width - SCREEN_MARGIN
+        bottom = y + height - SCREEN_MARGIN
+
+        def make(name: str, page: str, **options: Any) -> None:
+            window = webview.create_window(f"Deska {name}", str(ui / page), js_api=api, hidden=True, **options)
+            self._windows[name] = window
+            self._loaded[name] = threading.Event()
+            window.events.loaded += lambda: self._loaded[name].set()
+            # 關閉按鈕只是把視窗收起來；真正結束要從系統匣選「結束 Deska」。
+            window.events.closing += lambda: self._on_closing(name)
+
+        make(WINDOW_INPUT, "input.html", width=INPUT_WIDTH, height=INPUT_MIN_HEIGHT,
+             x=x + (width - INPUT_WIDTH) // 2, y=y + height - INPUT_MIN_HEIGHT - INPUT_BOTTOM_GAP,
+             frameless=True, on_top=True, transparent=True, resizable=False, shadow=False, easy_drag=False)
+        make(WINDOW_ORB, "orb.html", width=ORB_SIZE, height=ORB_SIZE, x=right - ORB_SIZE, y=bottom - ORB_SIZE,
+             frameless=True, on_top=True, transparent=True, resizable=False, shadow=False, easy_drag=False, focus=False)
+        make(WINDOW_TOAST, "toast.html", width=TOAST_WIDTH, height=TOAST_HEIGHT, x=right - TOAST_WIDTH, y=bottom - TOAST_HEIGHT - ORB_SIZE,
+             frameless=True, on_top=True, transparent=True, resizable=False, shadow=False, easy_drag=False, focus=False)
+        make(WINDOW_CHAT, "chat.html", width=560, height=min(820, height - 2 * SCREEN_MARGIN), x=right - 560,
+             y=y + SCREEN_MARGIN, min_size=(400, 480), text_select=True)
+        make(WINDOW_SETTINGS, "settings.html", width=920, height=min(760, height - 2 * SCREEN_MARGIN), min_size=(560, 480), text_select=True)
+
+    def _on_closing(self, name: str) -> bool:
+        if self._quitting:
+            return True
+        self.hide(name)
+        return False
+
+    def after_start(self) -> None:
+        """GUI 迴圈開始後執行（在背景執行緒）。"""
+        for name in (WINDOW_INPUT, WINDOW_ORB, WINDOW_TOAST):
+            _hide_from_taskbar(self._windows[name])
+        self._start_tray()
+        assert self.core is not None
+        self.core.start()
+
+    # ---- shellcore.Ui ----
+
+    def show(self, name: str) -> None:
+        window = self._windows.get(name)
+        if window is None:
+            return
+        if name == WINDOW_INPUT:
+            self._place_input()
+        window.show()
+
+    def hide(self, name: str) -> None:
+        window = self._windows.get(name)
+        if window is not None:
+            window.hide()
+
+    def emit(self, name: str, event: str, payload: Any) -> None:
+        window = self._windows.get(name)
+        if window is None or not self._loaded[name].is_set():
+            return
+        try:
+            window.evaluate_js(f"window.Deska && window.Deska.emit({json.dumps(event)}, {json.dumps(payload, ensure_ascii=False)})")
+        except Exception:  # noqa: BLE001 - 視窗正在關閉或頁面還沒準備好時會失敗，下一次事件再送
+            log.debug("emit 失敗：%s %s", name, event, exc_info=True)
+
+    def set_input_height(self, height: int) -> None:
+        self._input_height = max(INPUT_MIN_HEIGHT, min(INPUT_MAX_HEIGHT, height))
+        self._place_input()
+
+    def _place_input(self) -> None:
+        """輸入框貼著螢幕底部，內容變多時往上長。"""
+        window = self._windows[WINDOW_INPUT]
+        x, y, width, height = _work_area()
+        window.resize(INPUT_WIDTH, self._input_height)
+        window.move(x + (width - INPUT_WIDTH) // 2, y + height - self._input_height - INPUT_BOTTOM_GAP)
+
+    def pick_folder(self) -> str | None:
+        picked = self._windows[WINDOW_SETTINGS].create_file_dialog(webview.FileDialog.FOLDER)
+        return str(picked[0]) if picked else None
+
+    def set_hotkey(self, hotkey: str) -> str | None:
+        return self._hotkey.start(hotkey)
+
+    def set_tray_state(self, running: int, unread: int) -> None:
+        if self._tray is None:
+            return
+        if running > 0:
+            self._tray.title = f"Deska：正在處理 {running} 個問題"
+        elif unread > 0:
+            self._tray.title = f"Deska：有 {unread} 個回覆還沒看"
+        else:
+            self._tray.title = "Deska"
+
+    # ---- 熱鍵與系統匣 ----
+
+    def _on_hotkey(self) -> None:
+        if self.core is not None:
+            self.core.show_input()
+
+    def _start_tray(self) -> None:
+        import pystray
+        from PIL import Image
+
+        core = self.core
+        assert core is not None
+        menu = pystray.Menu(
+            pystray.MenuItem("提問", lambda: core.show_input(), default=True),
+            pystray.MenuItem("開啟對話", lambda: core.open_chat(None)),
+            pystray.MenuItem("設定", lambda: core.open_settings(None)),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("結束 Deska", lambda: self.quit()),
+        )
+        self._tray = pystray.Icon("Deska", Image.open(paths.ui_dir() / "assets" / "logo.png"), "Deska", menu)
+        self._tray.run_detached()
+
+    def quit(self) -> None:
+        self._quitting = True
+        self._hotkey.stop()
+        if self.core is not None:
+            self.core.shutdown()
+        if self._tray is not None:
+            self._tray.stop()
+        for window in list(self._windows.values()):
+            try:
+                window.destroy()
+            except Exception:  # noqa: BLE001 - 視窗可能已經關了
+                pass
+
+
+def run_with_commands(pending: list[dict]) -> None:
+    """啟動 Deska。pending 是啟動參數要求的動作；之後再啟動的行程送來的動作也走同一條路。"""
+    from . import singleinstance
+
+    # 只有直接點在拖曳區本身才拖曳視窗，點在裡面的輸入框與按鈕照常運作。
+    webview.settings["DRAG_REGION_DIRECT_TARGET_ONLY"] = True
+    ui = WinUi()
+    core = ShellCore(ui)
+    ui.core = core
+    ui.create_windows(Api(core))
+
+    def handle(command: dict) -> None:
+        if command.get("action") == "settings":
+            core.open_settings(None)
+        else:
+            core.show_input()
+
+    def after_start() -> None:
+        ui.after_start()
+        singleinstance.listen(handle)
+        for command in pending:
+            handle(command)
+
+    try:
+        # 頁面用本機檔案載入；private_mode 關閉才能記住主題等偏好。
+        webview.start(after_start, private_mode=False, storage_path=str(paths.data_dir() / "webview"))
+    finally:
+        core.shutdown()

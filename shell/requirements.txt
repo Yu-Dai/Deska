@@ -1,0 +1,4 @@
+# Deska 殼層的執行期相依套件。pywebview 在 Windows 上會一併安裝 pythonnet。
+pywebview>=6.2,<7
+pystray>=0.19,<0.20
+pillow>=10

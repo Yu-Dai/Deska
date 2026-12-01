@@ -26,6 +26,15 @@ class FakeOpenAI:
                     threading.Event().wait(reply["delay"])
                 calls = reply.get("tool_calls", [])
                 finish = "tool_calls" if calls else "stop"
+                if body.get("stream") is not True:
+                    message = {"role": "assistant", "content": reply.get("text", "")}
+                    data = json.dumps({"id": "fake", "object": "chat.completion", "choices": [{"index": 0, "message": message, "finish_reason": finish}]}).encode()
+                    self.send_response(200)
+                    self.send_header("content-type", "application/json")
+                    self.send_header("content-length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 self.send_response(200)
                 self.send_header("content-type", "text/event-stream")
                 self.end_headers()
