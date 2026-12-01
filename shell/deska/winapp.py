@@ -15,13 +15,12 @@ import webview
 from . import paths
 from .bridge import Api
 from .hotkey import HotkeyListener
-from .shellcore import WINDOW_CHAT, WINDOW_INPUT, WINDOW_ORB, WINDOW_SETTINGS, WINDOW_TOAST, ShellCore
+from .shellcore import WINDOW_CHAT, WINDOW_INPUT, WINDOW_ORB, WINDOW_SETTINGS, WINDOW_VIEWER, ShellCore
 
 log = logging.getLogger("deska")
 
 INPUT_WIDTH, INPUT_MIN_HEIGHT, INPUT_MAX_HEIGHT = 720, 110, 360
 ORB_SIZE = 96
-TOAST_WIDTH, TOAST_HEIGHT = 380, 170
 SCREEN_MARGIN = 16
 INPUT_BOTTOM_GAP = 40
 FALLBACK_TASKBAR_HEIGHT = 48
@@ -41,9 +40,21 @@ def _work_area() -> tuple[int, int, int, int]:
 
 
 def _hide_from_taskbar(window: Any) -> None:
-    """浮動小視窗不該在工作列出現按鈕。pywebview 沒有這個選項，所以直接改視窗樣式。"""
+    """浮動小視窗不該在工作列出現按鈕。pywebview 沒有這個選項，所以兩種做法都做：
+    先請 WinForms 把視窗的 ShowInTaskbar 關掉（正規做法），再把視窗樣式改成工具視窗（Alt+Tab 也不會出現）。"""
     if sys.platform != "win32":
         return
+    try:
+        from System import Action  # pythonnet，pywebview 在 Windows 上本來就會載入
+
+        form = window.native
+
+        def apply() -> None:
+            form.ShowInTaskbar = False
+
+        form.Invoke(Action(apply))
+    except Exception:  # noqa: BLE001 - 失敗時還有下面的做法
+        log.warning("無法關閉 ShowInTaskbar", exc_info=True)
     try:
         import ctypes
 
@@ -90,21 +101,24 @@ class WinUi:
              frameless=True, on_top=True, transparent=True, resizable=False, shadow=False, easy_drag=False)
         make(WINDOW_ORB, "orb.html", width=ORB_SIZE, height=ORB_SIZE, x=right - ORB_SIZE, y=bottom - ORB_SIZE,
              frameless=True, on_top=True, transparent=True, resizable=False, shadow=False, easy_drag=False, focus=False)
-        make(WINDOW_TOAST, "toast.html", width=TOAST_WIDTH, height=TOAST_HEIGHT, x=right - TOAST_WIDTH, y=bottom - TOAST_HEIGHT - ORB_SIZE,
-             frameless=True, on_top=True, transparent=True, resizable=False, shadow=False, easy_drag=False, focus=False)
         make(WINDOW_CHAT, "chat.html", width=560, height=min(820, height - 2 * SCREEN_MARGIN), x=right - 560,
              y=y + SCREEN_MARGIN, min_size=(400, 480), text_select=True)
         make(WINDOW_SETTINGS, "settings.html", width=920, height=min(760, height - 2 * SCREEN_MARGIN), min_size=(560, 480), text_select=True)
+        make(WINDOW_VIEWER, "viewer.html", width=min(1200, width - 2 * SCREEN_MARGIN), height=min(860, height - 2 * SCREEN_MARGIN), min_size=(480, 360))
 
     def _on_closing(self, name: str) -> bool:
         if self._quitting:
             return True
-        self.hide(name)
+        # 經過 core，讓它知道聊天面板關了（呼吸圖示與未讀要跟著更新）。
+        if self.core is not None:
+            self.core.hide_window(name)
+        else:
+            self.hide(name)
         return False
 
     def after_start(self) -> None:
         """GUI 迴圈開始後執行（在背景執行緒）。"""
-        for name in (WINDOW_INPUT, WINDOW_ORB, WINDOW_TOAST):
+        for name in (WINDOW_INPUT, WINDOW_ORB):
             _hide_from_taskbar(self._windows[name])
         self._start_tray()
         assert self.core is not None

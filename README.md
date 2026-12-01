@@ -1,6 +1,6 @@
 # Deska
 
-常駐在 Windows 系統匣的知識庫助理。按熱鍵叫出輸入框提問，它在背景查知識庫、寫出答案，完成後通知你。
+常駐在 Windows 系統匣的知識庫助理。按熱鍵叫出輸入框提問，它在背景查知識庫、寫出答案；工作中螢幕角落有一顆緩慢起伏的圖示，完成後停下並顯示未讀數。
 
 知識庫的建立與檢索沿用 [llm-wiki](https://github.com/Yu-Dai/my_test)（`kb` 指令與 wiki MCP），
 Agent 本體沿用 MySkill_Repo 的 AgentCreator 骨幹，介面風格依 sam-brand。
@@ -11,13 +11,11 @@ Agent 本體沿用 MySkill_Repo 的 AgentCreator 骨幹，介面風格依 sam-br
 | --- | --- |
 | Agent 服務（骨幹加上圖片、附件、輸出上限、內建工具開關） | 可用，57 項測試通過 |
 | 殼層核心：設定、金鑰加密、服務管理、任務協調、知識庫掛載 | 可用，26 項測試通過（含真實啟動服務與 wiki MCP 的端到端測試） |
-| 介面：輸入框、呼吸圖示、通知、聊天面板、設定頁 | 可用，已在瀏覽器實測（示範資料與真實後端各一輪） |
-| Windows 視窗、系統匣、全域熱鍵（`winapp.py`、`hotkey.py`） | **已寫好，尚未在 Windows 上執行過** |
+| 介面：輸入框、呼吸圖示、聊天面板、放大檢視、設定頁 | 可用，已在瀏覽器實測（示範資料與真實後端各一輪） |
+| Windows 視窗、系統匣、全域熱鍵（`winapp.py`、`hotkey.py`） | 已在 Windows 11 實際使用過 |
 | 打包腳本（`packaging/`） | **已寫好，尚未在 Windows 上執行過** |
 | 右鍵「加入我的知識庫」、轉檔、背景入庫、合併確認 | 尚未開始。已實測在 git worktree 內執行 `kb ingest` 到合併可行 |
 | 安裝程式、開機自動啟動 | 尚未開始 |
-
-開發環境是 Linux，所以所有跟 Windows 視窗有關的部分都還沒有實際跑過。**下一步是在公司的 Windows 電腦做環境檢查**，見下方「第一次在 Windows 上執行」。
 
 ## 架構
 
@@ -58,7 +56,9 @@ set DESKA_LLM_WIKI=D:\src\my_test
 ```
 
 `envcheck` 會逐項寫出通過或未通過，並在最後列出要用眼睛確認的項目（透明視窗、系統匣、熱鍵、螢幕縮放）。
-報告存在 `%LOCALAPPDATA%\Deska\check-report.txt`。**請把這份報告與目視項目的結果回報，才能決定視窗技術是否沿用 pywebview。**
+報告存在 `%LOCALAPPDATA%\Deska\check-report.txt`。
+
+公司網路會替換 HTTPS 憑證時，`pip install` 要加 `--trusted-host pypi.org --trusted-host files.pythonhosted.org`，或改用公司內部的套件來源。
 
 第一次啟動會開啟設定頁：先在「模型」填 URL、名稱、API Key、API Key Header，按「測試連線」再「儲存設定」；
 然後在「知識庫」加入知識庫。之後按 `Ctrl+Alt+Space` 提問。
@@ -111,6 +111,7 @@ powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -LlmWikiPath D:\src
 ## 已知限制
 
 - `ui/assets/logo.png` 是 sam-brand 內附的圖檔，目前是空白的佔位圖，所以 Logo 的位置顯示成白色方塊。換成正式圖檔即可。
-- 呼吸圖示與通知固定出現在主螢幕右下角，還不能拖到別處後記住位置。
+- 呼吸圖示預設是白色圓底加 Logo。想換成去背的品牌圖，把透明背景的 PNG（建議 192×192）存成 `ui/assets/orb.png`，就會改用那張圖、不畫圓底。
+- 呼吸圖示固定出現在主螢幕右下角，還不能拖到別處後記住位置。
 - 文字附件只接受 UTF-8。PDF、Office 檔要等「加入我的知識庫」的轉檔功能。
 - 使用者關閉「這個模型看得懂圖片」時，知識庫的圖片也不會送給模型。

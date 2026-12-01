@@ -13,18 +13,16 @@ from . import settings as settings_module
 from .client import ApiError
 from .modeltest import test_model
 from .service import AgentService, ServiceError
-from .settings import AFTER_SEND_ORB, Settings
-from .tasks import STATUS_DONE, STATUS_FAILED, Coordinator, Task
+from .settings import AFTER_SEND_ORB, AFTER_SEND_STAY, Settings
+from .tasks import STATUS_FAILED, Coordinator, Task
 
 log = logging.getLogger("deska")
 
 WINDOW_INPUT = "input"
 WINDOW_ORB = "orb"
-WINDOW_TOAST = "toast"
+WINDOW_VIEWER = "viewer"
 WINDOW_CHAT = "chat"
 WINDOW_SETTINGS = "settings"
-TOAST_SECONDS = 12
-_TOAST_KIND = {STATUS_DONE: "done", STATUS_FAILED: "failed"}
 
 
 class Ui(Protocol):
@@ -47,8 +45,8 @@ class ShellCore:
         self.coordinator.on_activity = lambda running: self._publish_activity()
         self.coordinator.on_finished = self._on_finished
         self._chat_session: str | None = None
-        self._toast: dict[str, Any] | None = None
-        self._toast_timer: threading.Timer | None = None
+        self._chat_visible = False
+        self._view: dict[str, Any] | None = None
         self._unread: set[str] = set()
         self._last_failed = False
         self._service_error: str | None = None
@@ -77,8 +75,6 @@ class ShellCore:
         self._publish_state()
 
     def shutdown(self) -> None:
-        if self._toast_timer:
-            self._toast_timer.cancel()
         self.coordinator.stop()
 
     # ---- 視窗 ----
@@ -88,19 +84,32 @@ class ShellCore:
         self.ui.emit(WINDOW_INPUT, "shown", {})
 
     def hide_window(self, name: str) -> None:
-        if name in (WINDOW_INPUT, WINDOW_ORB, WINDOW_TOAST, WINDOW_CHAT, WINDOW_SETTINGS):
-            self.ui.hide(name)
+        if name not in (WINDOW_INPUT, WINDOW_ORB, WINDOW_VIEWER, WINDOW_CHAT, WINDOW_SETTINGS):
+            return
+        self.ui.hide(name)
+        if name == WINDOW_CHAT:
+            self._chat_visible = False
+            self._refresh_orb()
 
     def open_chat(self, session_id: str | None) -> None:
         target = session_id or self.coordinator.latest_session_id()
         self._chat_session = target
         if target:
             self._mark_read(target)
+        self._chat_visible = True
         self.ui.show(WINDOW_CHAT)
         self.ui.emit(WINDOW_CHAT, "open-session", {"sessionId": target})
         self.ui.hide(WINDOW_INPUT)
-        self._dismiss_toast()
         self._refresh_orb()
+
+    def open_viewer(self, payload: dict[str, Any]) -> None:
+        """把一張圖（流程圖的 SVG 或圖片網址）放到可以縮放的大視窗。"""
+        self._view = payload
+        self.ui.show(WINDOW_VIEWER)
+        self.ui.emit(WINDOW_VIEWER, "view", payload)
+
+    def current_view(self) -> dict[str, Any] | None:
+        return self._view
 
     def open_settings(self, tab: str | None = None) -> None:
         self._initial_tab = tab
@@ -126,10 +135,18 @@ class ShellCore:
             return {"ok": False, "error": f"連不上背景服務：{err}。請稍後再試，或到設定頁確認"}
         self._service_error = None
         self._unread.discard(new_id)
-        if not from_chat:
-            # 從底部輸入框送出：照設定縮起或變成呼吸圖示，讓使用者回去做自己的事。
+        mode = self.settings.window.after_send
+        if from_chat:
+            self._chat_session = new_id
+            if mode != AFTER_SEND_STAY:
+                # 追問也一樣縮起，讓使用者回去做自己的事。
+                self.ui.hide(WINDOW_CHAT)
+                self._chat_visible = False
+        else:
             self.ui.hide(WINDOW_INPUT)
-        self._chat_session = new_id if from_chat else self._chat_session
+            if mode == AFTER_SEND_STAY:
+                # 不收起：輸入框換成聊天面板，直接在面板上看回答。
+                self.open_chat(new_id)
         self._refresh_orb()
         return {"ok": True, "sessionId": new_id}
 
@@ -164,11 +181,14 @@ class ShellCore:
             self.ui.emit(WINDOW_CHAT, "session-event", {"sessionId": session_id, "event": event})
 
     def _on_finished(self, task: Task, message: str) -> None:
-        self._last_failed = task.status == STATUS_FAILED
-        self._unread.add(task.session_id)
+        # 使用者正看著這段對話時不算未讀。
+        watching = self._chat_visible and task.session_id == self._chat_session
+        if watching:
+            self.coordinator.mark_read(task.session_id)
+        else:
+            self._last_failed = task.status == STATUS_FAILED
+            self._unread.add(task.session_id)
         self._publish_activity()
-        if self.settings.notify.on_done:
-            self._show_toast({"kind": _TOAST_KIND.get(task.status, "stopped"), "title": task.title, "message": message, "sessionId": task.session_id})
 
     def activity(self) -> dict[str, Any]:
         return {"running": self.coordinator.running_count(), "unread": len(self._unread), "failed": self._last_failed}
@@ -180,9 +200,10 @@ class ShellCore:
         self._refresh_orb()
 
     def _refresh_orb(self) -> None:
-        """呼吸圖示只在「設定為呼吸圖示」而且有事可看（工作中或有未讀）時出現。"""
+        """呼吸圖示只在「設定為呼吸圖示」、聊天面板沒開著、而且有事可看（工作中或有未讀）時出現。"""
         state = self.activity()
-        wanted = self.settings.window.after_send == AFTER_SEND_ORB and (state["running"] > 0 or state["unread"] > 0)
+        wanted = (self.settings.window.after_send == AFTER_SEND_ORB and not self._chat_visible
+                  and (state["running"] > 0 or state["unread"] > 0))
         if wanted:
             self.ui.show(WINDOW_ORB)
         else:
@@ -196,34 +217,6 @@ class ShellCore:
         state = self.activity()
         self.ui.emit(WINDOW_ORB, "activity", state)
         self.ui.set_tray_state(state["running"], state["unread"])
-
-    # ---- 通知 ----
-
-    def _show_toast(self, payload: dict[str, Any]) -> None:
-        if self._toast_timer:
-            self._toast_timer.cancel()
-        self._toast = payload
-        self.ui.show(WINDOW_TOAST)
-        self.ui.emit(WINDOW_TOAST, "toast", payload)
-        self._toast_timer = threading.Timer(TOAST_SECONDS, self._dismiss_toast)
-        self._toast_timer.daemon = True
-        self._toast_timer.start()
-
-    def _dismiss_toast(self) -> None:
-        if self._toast_timer:
-            self._toast_timer.cancel()
-            self._toast_timer = None
-        self._toast = None
-        self.ui.hide(WINDOW_TOAST)
-
-    def current_toast(self) -> dict[str, Any] | None:
-        return self._toast
-
-    def toast_action(self, action: str, session_id: str | None) -> None:
-        if action == "open":
-            self.open_chat(session_id)
-        else:
-            self._dismiss_toast()
 
     def orb_click(self) -> None:
         self.open_chat(None)

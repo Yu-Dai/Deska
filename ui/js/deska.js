@@ -52,6 +52,7 @@
 
   window.Deska = {
     isMock,
+    isDev,
     ready,
     async call(name, ...args) {
       const api = await ready;
@@ -69,6 +70,46 @@
       }
     },
   };
+
+  // ---- 提示文字 ----
+  // 元件包的提示固定出現在元件正上方，靠近視窗邊緣時會被切掉。這裡改成一個會自己找位置的提示：
+  // 上方放不下就放下方，左右超出就往內推。樣式在 css/deska.css 的 .tip。
+  const TIP_GAP_PX = 8;
+  const TIP_EDGE_PX = 6;
+  let tip = null;
+
+  function showTip(target) {
+    const text = target.getAttribute('data-tip');
+    if (!text) return;
+    if (!tip) {
+      tip = document.createElement('div');
+      tip.className = 'tip';
+      tip.setAttribute('role', 'tooltip');
+      document.body.appendChild(tip);
+    }
+    tip.textContent = text;
+    tip.hidden = false;
+    const box = target.getBoundingClientRect();
+    const size = tip.getBoundingClientRect();
+    let top = box.top - size.height - TIP_GAP_PX;
+    if (top < TIP_EDGE_PX) top = box.bottom + TIP_GAP_PX;
+    if (top + size.height > window.innerHeight - TIP_EDGE_PX) top = Math.max(TIP_EDGE_PX, window.innerHeight - size.height - TIP_EDGE_PX);
+    const left = Math.min(Math.max(TIP_EDGE_PX, box.left + box.width / 2 - size.width / 2), window.innerWidth - size.width - TIP_EDGE_PX);
+    tip.style.top = `${Math.round(top)}px`;
+    tip.style.left = `${Math.round(Math.max(TIP_EDGE_PX, left))}px`;
+  }
+
+  function hideTip() {
+    if (tip) tip.hidden = true;
+  }
+
+  const tipTarget = (event) => (event.target instanceof Element ? event.target.closest('[data-tip]') : null);
+  document.addEventListener('mouseover', (event) => { const target = tipTarget(event); if (target) showTip(target); else hideTip(); });
+  document.addEventListener('focusin', (event) => { const target = tipTarget(event); if (target && target.matches(':focus-visible')) showTip(target); });
+  document.addEventListener('focusout', hideTip);
+  document.addEventListener('mousedown', hideTip);
+  document.addEventListener('scroll', hideTip, true);
+  document.addEventListener('mouseleave', hideTip);
 
   // 主題跟隨系統；使用者在設定頁選過就照選的。
   try {

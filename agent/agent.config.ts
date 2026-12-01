@@ -21,9 +21,18 @@ const maxContextTokens = contextLength
   ? Math.max(1_000, Math.floor(contextLength * CONTEXT_SAFETY_RATIO) - (maxOutputTokens ?? 0))
   : DEFAULT_MAX_CONTEXT_TOKENS;
 
+// 已掛載的知識庫由殼層在啟動時查好帶進來，模型就不用每個問題都先花一次呼叫去查。
+const kbSummary = (env.DESKA_KB_SUMMARY ?? '').trim();
+const MS_PER_MINUTE = 60_000;
+const TOKENS_PER_STEP_BUDGET = 60_000;
+const maxTurnMinutes = positiveInt(env.DESKA_MAX_TURN_MINUTES) ?? 30;
+const maxSteps = positiveInt(env.DESKA_MAX_STEPS) ?? 60;
+
 const BASE_PROMPT = [
   '你是 Deska，一個在使用者電腦上待命的知識庫助理。',
-  '回答前先用 wiki 工具查知識庫：先用 wiki__GetWikiInfo 看有哪些知識庫，再用 wiki__SearchWiki 找頁面，用 wiki__ReadWiki 讀內容；內容不足時用 wiki__FetchRaw 看原始來源，需要看圖時用 wiki__FetchImage。',
+  kbSummary
+    ? `目前掛載的知識庫（代號：名稱）：\n${kbSummary}\n回答前先查知識庫：直接用 wiki__SearchWiki 找頁面（不需要先呼叫 wiki__GetWikiInfo），用 wiki__ReadWiki 讀內容；要看某個知識庫的頁面目錄才用 wiki__GetWikiInfo；內容不足時用 wiki__FetchRaw 看原始來源，需要看圖時用 wiki__FetchImage。`
+    : '回答前先用 wiki 工具查知識庫：先用 wiki__GetWikiInfo 看有哪些知識庫，再用 wiki__SearchWiki 找頁面，用 wiki__ReadWiki 讀內容；內容不足時用 wiki__FetchRaw 看原始來源，需要看圖時用 wiki__FetchImage。',
   '回答要根據查到的內容，並在句尾標出來源頁面（知識庫代號與頁面代號）。知識庫沒有的資訊要明說「知識庫裡沒有」，不要自己編。',
   '用繁體中文回答，使用 Markdown。流程或時序適合用圖表達時，用 mermaid 程式碼區塊。',
 ].join('\n');
@@ -60,7 +69,8 @@ export default defineConfig({
   // wiki MCP 是唯讀的，不需要每次詢問。
   approval: { mode: 'ask', allow: ['wiki__*'] },
 
-  limits: { maxOutputTokens },
+  // 用量上限跟著步數走，避免步數還沒到就先被用量擋下。
+  limits: { maxOutputTokens, maxSteps, maxTurnMs: maxTurnMinutes * MS_PER_MINUTE, maxTurnTokens: maxSteps * TOKENS_PER_STEP_BUDGET },
   context: { maxContextTokens, sendImages: env.DESKA_SEND_IMAGES !== '0' },
 
   server: { corsOrigins: env.DESKA_CORS_ORIGINS ? env.DESKA_CORS_ORIGINS.split(',') : [] },

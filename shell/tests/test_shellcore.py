@@ -11,7 +11,7 @@ from fake_openai import FakeOpenAI
 
 from deska import paths
 from deska.bridge import Api
-from deska.shellcore import WINDOW_CHAT, WINDOW_INPUT, WINDOW_ORB, WINDOW_SETTINGS, WINDOW_TOAST, ShellCore
+from deska.shellcore import WINDOW_CHAT, WINDOW_INPUT, WINDOW_ORB, WINDOW_SETTINGS, ShellCore
 
 NEEDS_NODE = pytest.mark.skipif(not shutil.which("node") or llm_wiki_dir() is None, reason="需要 node 與 DESKA_LLM_WIKI")
 WAIT_SECONDS = 30
@@ -23,13 +23,10 @@ class FakeUi:
         self.emitted: list[tuple[str, str, object]] = []
         self.hotkeys: list[str] = []
         self.tray: list[tuple[int, int]] = []
-        self.toast_shown = threading.Event()
         self.hotkey_error: str | None = None
 
     def show(self, name):
         self.visible.add(name)
-        if name == WINDOW_TOAST:
-            self.toast_shown.set()
 
     def hide(self, name):
         self.visible.discard(name)
@@ -63,7 +60,9 @@ def shell():
     def configure(responder, **extra):
         fake = FakeOpenAI(responder)
         fakes.append(fake)
-        result = core.save_settings({"model": {"base_url": fake.base_url, "model": "fake", "api_key": "k", "api_key_header": "api-key"}, **extra})
+        model = {"base_url": fake.base_url, "model": "fake", "api_key": "k", "api_key_header": "api-key"}
+        model.update({key: value for key, value in extra.pop("model", {}).items() if key != "base_url"})
+        result = core.save_settings({"model": model, **extra})
         assert result["ok"], result
         return fake
 
@@ -98,10 +97,19 @@ def test_hotkey_change_is_applied_and_failure_is_reported(shell):
     assert result["state"]["hotkeyError"] == "熱鍵 Ctrl+Shift+K 註冊失敗"
 
 
+def wait_until(condition, seconds=WAIT_SECONDS):
+    pause = threading.Event()
+    for _ in range(seconds * 20):
+        if condition():
+            return
+        pause.wait(0.05)
+    raise AssertionError("等待條件逾時")
+
+
 @NEEDS_NODE
-def test_ask_from_input_bar_then_open_from_toast(shell):
+def test_orb_mode_collapses_on_ask_and_on_follow_up(shell):
     core, ui, api, configure = shell
-    configure(lambda body, index: {"text": "答案在這裡"})
+    fake = configure(lambda body, index: {"text": "答案在這裡"})
     core.show_input()
     assert WINDOW_INPUT in ui.visible and ui.events(WINDOW_INPUT, "shown")
 
@@ -112,55 +120,97 @@ def test_ask_from_input_bar_then_open_from_toast(shell):
     assert WINDOW_ORB in ui.visible, "預設是縮成呼吸圖示"
     assert WINDOW_CHAT not in ui.visible, "不打斷使用者，不自動開聊天面板"
 
-    assert ui.toast_shown.wait(WAIT_SECONDS)
-    toast = api.get_toast()
-    assert toast == {"kind": "done", "title": "問題", "message": "答案在這裡", "sessionId": session_id}
+    wait_until(lambda: api.get_activity()["running"] == 0)
     assert api.get_activity() == {"running": 0, "unread": 1, "failed": False}
     assert ui.tray[-1] == (0, 1)
     assert WINDOW_ORB in ui.visible, "有未讀時呼吸圖示留著"
     assert api.list_sessions()["sessions"][0]["unread"] is True
 
-    api.toast_action("open", session_id)
-    assert WINDOW_CHAT in ui.visible and WINDOW_TOAST not in ui.visible and WINDOW_ORB not in ui.visible
+    api.orb_click()
+    assert WINDOW_CHAT in ui.visible and WINDOW_ORB not in ui.visible
     assert ui.events(WINDOW_CHAT, "open-session")[-1] == {"sessionId": session_id}
-    assert api.get_activity()["unread"] == 0 and api.get_toast() is None
+    assert api.get_activity()["unread"] == 0
 
     snapshot = api.load_session(session_id)
     assert snapshot["ok"] and "<attachment name=\"a.txt\">" in snapshot["events"][1]["text"]
 
-    # 在聊天面板追問：事件要即時轉給聊天面板
-    ui.toast_shown.clear()
+    # 追問：聊天面板也要縮起，只剩呼吸圖示
     before = len(ui.events(WINDOW_CHAT, "session-event"))
     assert api.submit({"text": "追問", "sessionId": session_id, "fromChat": True})["ok"]
-    assert ui.toast_shown.wait(WAIT_SECONDS)
+    assert WINDOW_CHAT not in ui.visible and WINDOW_ORB in ui.visible
+    wait_until(lambda: api.get_activity()["running"] == 0)
+    assert api.get_activity()["unread"] == 1
     forwarded = [payload["event"]["type"] for payload in ui.events(WINDOW_CHAT, "session-event")[before:]]
     assert "text.delta" in forwarded and forwarded[-1] == "turn.finished"
+    assert "目前掛載的知識庫" not in fake.requests[0]["body"]["messages"][0]["content"], "沒有掛載知識庫時不該列出清單"
 
 
 @NEEDS_NODE
-def test_hide_mode_and_notifications_off(shell):
+def test_stay_mode_keeps_chat_open_without_orb(shell):
     core, ui, api, configure = shell
-    configure(lambda body, index: {"text": "好"}, window={"after_send": "hide"}, notify={"on_done": False})
-    done = threading.Event()
-    original = core.coordinator.on_finished
-    core.coordinator.on_finished = lambda task, message: (original(task, message), done.set())
-    assert api.submit({"text": "x"})["ok"]
-    assert WINDOW_ORB not in ui.visible, "設定為縮起時不顯示呼吸圖示"
-    assert done.wait(WAIT_SECONDS)
-    assert WINDOW_TOAST not in ui.visible and api.get_toast() is None
-    assert api.get_activity()["unread"] == 1, "不通知也要記未讀，系統匣看得到"
+    configure(lambda body, index: {"text": "好"}, window={"after_send": "stay"})
+    result = api.submit({"text": "x"})
+    assert result["ok"]
+    assert WINDOW_INPUT not in ui.visible and WINDOW_CHAT in ui.visible, "不收起：直接開聊天面板看回答"
+    assert WINDOW_ORB not in ui.visible
+    wait_until(lambda: api.get_activity()["running"] == 0)
+    assert api.get_activity()["unread"] == 0, "正看著的對話不算未讀"
+    assert api.submit({"text": "追問", "sessionId": result["sessionId"], "fromChat": True})["ok"]
+    assert WINDOW_CHAT in ui.visible and WINDOW_ORB not in ui.visible
+    wait_until(lambda: api.get_activity()["running"] == 0)
+
+    # 關掉聊天面板後才完成的回答要算未讀
+    api.hide_window(WINDOW_CHAT)
+    assert api.submit({"text": "再問", "sessionId": result["sessionId"], "fromChat": True})["ok"]
+    api.hide_window(WINDOW_CHAT)
+    wait_until(lambda: api.get_activity()["running"] == 0)
+    assert api.get_activity()["unread"] == 1
 
 
 @NEEDS_NODE
-def test_model_error_is_reported_as_failed_toast(shell):
+def test_hide_mode_shows_no_orb(shell):
+    core, ui, api, configure = shell
+    configure(lambda body, index: {"text": "好"}, window={"after_send": "hide"})
+    assert api.submit({"text": "x"})["ok"]
+    assert WINDOW_ORB not in ui.visible and WINDOW_CHAT not in ui.visible
+    wait_until(lambda: api.get_activity()["running"] == 0)
+    assert WINDOW_ORB not in ui.visible
+    assert api.get_activity()["unread"] == 1 and ui.tray[-1] == (0, 1), "沒有圖示也要記未讀，系統匣看得到"
+
+
+@NEEDS_NODE
+def test_model_error_is_reported_as_failed(shell):
     core, ui, api, configure = shell
     fake = configure(lambda body, index: {"text": "x"})
     fake.close()  # 模型端點掛掉
-    assert api.submit({"text": "x"})["ok"]
-    assert ui.toast_shown.wait(WAIT_SECONDS)
-    toast = api.get_toast()
-    assert toast["kind"] == "failed" and "執行時發生錯誤" in toast["message"]
+    result = api.submit({"text": "x"})
+    assert result["ok"]
+    wait_until(lambda: api.get_activity()["running"] == 0)
     assert api.get_activity()["failed"] is True
+    assert core.coordinator.task(result["sessionId"]).status == "failed"
+
+
+@NEEDS_NODE
+def test_limits_and_mounted_knowledge_bases_reach_the_agent(shell):
+    core, ui, api, configure = shell
+    from deska import kbmanager
+    assert kbmanager.add(str(llm_wiki_dir() / "examples" / "sample-kb")).ok
+    fake = configure(lambda body, index: {"tool_calls": [{"name": "wiki__SearchWiki", "arguments": {"terms": "uart"}}]},
+                     model={"base_url": "PLACEHOLDER", "model": "fake", "api_key": "k", "max_steps": 2})
+    result = api.submit({"text": "x"})
+    assert result["ok"]
+    wait_until(lambda: api.get_activity()["running"] == 0)
+    assert len(fake.requests) == 2, "步數上限設為 2，模型只會被呼叫兩次"
+    system = fake.requests[0]["body"]["messages"][0]["content"]
+    assert "- sample-uart：DB1 UART 範例知識庫" in system and "不需要先呼叫 wiki__GetWikiInfo" in system
+    assert core.coordinator.task(result["sessionId"]).status == "failed"
+
+
+def test_viewer_payload_round_trip(shell):
+    core, ui, api, _ = shell
+    api.open_viewer({"kind": "svg", "title": "圖表", "content": "<svg></svg>"})
+    assert "viewer" in ui.visible and api.get_view()["kind"] == "svg"
+    assert ui.events("viewer", "view")[-1]["title"] == "圖表"
 
 
 @NEEDS_NODE

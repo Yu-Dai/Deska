@@ -53,8 +53,8 @@
   const state = {
     version: '0.1.0（示範資料）', serviceError: null, warnings: [], hotkeyError: null, initialTab: new URLSearchParams(location.search).get('tab'),
     settings: {
-      model: { base_url: 'https://gateway.example/v1', model: 'demo-model', api_key_set: true, api_key_header: 'api-key', context_length: 32000, max_output_tokens: 4000, custom_prompt: '', supports_images: true },
-      window: { hotkey: 'Ctrl+Alt+Space', after_send: 'orb' }, notify: { on_done: true }, key_storage_encrypted: true,
+      model: { base_url: 'https://gateway.example/v1', model: 'demo-model', api_key_set: true, api_key_header: 'api-key', context_length: 32000, max_output_tokens: 4000, custom_prompt: '', supports_images: true, max_turn_minutes: 30, max_steps: 60 },
+      window: { hotkey: 'Ctrl+Alt+Space', after_send: 'orb' }, key_storage_encrypted: true,
     },
   };
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -83,7 +83,6 @@
       Object.assign(state.settings.model, update.model, { api_key_set: true });
       delete state.settings.model.api_key;
       Object.assign(state.settings.window, update.window);
-      Object.assign(state.settings.notify, update.notify);
       return { ok: true, state };
     },
     test_model: async () => { await wait(600); return { ok: true, message: '連線成功，模型有回覆。' }; },
@@ -110,9 +109,9 @@
     chat_ready: async () => ({ sessionId: new URLSearchParams(location.search).get('session') }),
     interrupt: async () => true,
     open_chat: async () => {}, open_settings: async () => {}, hide_window: async () => {}, resize_input: async () => {},
-    orb_click: async () => {}, toast_action: async () => {},
+    orb_click: async () => {}, open_viewer: async () => {},
+    get_view: async () => { try { return JSON.parse(localStorage.getItem('deska-view')); } catch (err) { return null; } },
     get_activity: async () => ({ running: Number(new URLSearchParams(location.search).get('running') || 1), unread: Number(new URLSearchParams(location.search).get('unread') || 0), failed: false }),
-    get_toast: async () => ({ kind: 'done', title: 'UART 的鮑率怎麼設定？', message: '鮑率由 BAUD 暫存器（位址 0x0C）決定，公式是 除數 = 時脈 / (16 × 鮑率)。', sessionId: 's-demo' }),
   };
 
   // 示範資料的圖片不經過服務，直接換成內嵌的示意圖。

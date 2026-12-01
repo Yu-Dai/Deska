@@ -66,7 +66,6 @@ body{overflow-y:auto}
       <button role="tab" aria-selected="true" data-panel="tab-kb" id="tabbtn-kb">知識庫</button>
       <button role="tab" aria-selected="false" data-panel="tab-model" id="tabbtn-model">模型</button>
       <button role="tab" aria-selected="false" data-panel="tab-window" id="tabbtn-window">對話視窗</button>
-      <button role="tab" aria-selected="false" data-panel="tab-notify" id="tabbtn-notify">通知</button>
     </div>
 
     <div id="tab-kb" class="section">
@@ -105,6 +104,10 @@ body{overflow-y:auto}
       </div>
       <label class="switch"><input type="checkbox" id="m-images" checked><span class="track"></span>這個模型看得懂圖片（關閉後，附圖與知識庫的圖片不會送給模型）</label>
       <div class="field"><label class="label" for="m-prompt">自訂 Prompt</label><textarea class="textarea" id="m-prompt" placeholder="例如：回答盡量簡短；暫存器位址一律用十六進位。"></textarea><span class="hint">會加在 Deska 內建的指示後面。留空不加。</span></div>
+      <div class="grid">
+        <div class="field"><label class="label" for="m-minutes">單一問題的時間上限（分鐘）</label><input class="input mono num" id="m-minutes" inputmode="numeric" autocomplete="off"><span class="hint">超過就停下來，可以在對話中請它繼續。預設 30。</span></div>
+        <div class="field"><label class="label" for="m-steps">單一問題的步數上限</label><input class="input mono num" id="m-steps" inputmode="numeric" autocomplete="off"><span class="hint">一步是呼叫模型一次（查一次知識庫大約一步）。預設 60。</span></div>
+      </div>
       <div class="row"><button type="button" class="btn btn-secondary" id="m-test">測試連線</button><span class="status" id="m-test-result" hidden></span></div>
     </div>
 
@@ -114,18 +117,15 @@ body{overflow-y:auto}
         <div class="field">
           <span class="label">送出問題後</span>
           <div class="segmented" id="w-after" role="group" aria-label="送出問題後">
-            <button type="button" aria-pressed="false" data-value="hide">縮起，背景執行</button>
             <button type="button" aria-pressed="true" data-value="orb">縮成呼吸圖示</button>
+            <button type="button" aria-pressed="false" data-value="hide">縮起，不顯示圖示</button>
+            <button type="button" aria-pressed="false" data-value="stay">不收起</button>
           </div>
-          <span class="hint">呼吸圖示會停在螢幕右下角，工作中會緩慢起伏，點它可以開啟對話。</span>
+          <span class="hint" id="w-after-hint"></span>
         </div>
       </div>
     </div>
 
-    <div id="tab-notify" class="section" hidden>
-      <label class="switch"><input type="checkbox" id="n-done" checked><span class="track"></span>完成任務後通知我</label>
-      <p class="hint">通知會出現在螢幕右下角，點擊可以開啟那段對話。關閉後仍可從系統匣或呼吸圖示開啟。</p>
-    </div>
   </div>
 </main>
 

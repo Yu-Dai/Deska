@@ -4,6 +4,16 @@
   const el = (id) => document.getElementById(id);
   const KIND_TEXT = { local: '本機', shared: '共享' };
   let afterSend = 'orb';
+  const AFTER_HINTS = {
+    orb: '送出或追問後視窗收起，螢幕右下角出現呼吸圖示：工作中緩慢起伏，完成後停下並顯示未讀數，點它開啟對話。',
+    hide: '送出或追問後視窗收起，在背景執行。完成後從系統匣圖示開啟對話。',
+    stay: '不收起：從輸入框送出會直接開啟聊天面板，追問時面板留在畫面上。不顯示呼吸圖示。',
+  };
+
+  function showAfterSend() {
+    for (const button of el('w-after').querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.value === afterSend));
+    el('w-after-hint').textContent = AFTER_HINTS[afterSend] || '';
+  }
 
   function node(tag, className, text) {
     const created = document.createElement(tag);
@@ -15,7 +25,7 @@
   // ---- 載入與儲存 ----
 
   function fill(state) {
-    const { model, window: win, notify } = state.settings;
+    const { model, window: win } = state.settings;
     el('m-base-url').value = model.base_url;
     el('m-model').value = model.model;
     el('m-api-key').value = '';
@@ -29,9 +39,10 @@
     el('m-images').checked = model.supports_images;
     el('m-prompt').value = model.custom_prompt;
     el('w-hotkey').value = win.hotkey;
+    el('m-minutes').value = model.max_turn_minutes || '';
+    el('m-steps').value = model.max_steps || '';
     afterSend = win.after_send;
-    for (const button of el('w-after').querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.value === afterSend));
-    el('n-done').checked = notify.on_done;
+    showAfterSend();
     el('version').textContent = `知識庫助理 ${state.version || ''}`;
     showServiceProblems(state);
   }
@@ -48,9 +59,9 @@
         base_url: el('m-base-url').value, model: el('m-model').value, api_key: el('m-api-key').value,
         api_key_header: el('m-api-key-header').value, context_length: el('m-context').value,
         max_output_tokens: el('m-output').value, supports_images: el('m-images').checked, custom_prompt: el('m-prompt').value,
+        max_turn_minutes: el('m-minutes').value, max_steps: el('m-steps').value,
       },
       window: { hotkey: el('w-hotkey').value, after_send: afterSend },
-      notify: { on_done: el('n-done').checked },
     };
   }
 
@@ -78,7 +89,7 @@
     SAM.toast(result.message, result.ok ? 3600 : 12000);
   }));
 
-  el('w-after').addEventListener('change', (event) => { afterSend = event.detail; });
+  el('w-after').addEventListener('change', (event) => { afterSend = event.detail; showAfterSend(); });
 
   // ---- 知識庫 ----
 

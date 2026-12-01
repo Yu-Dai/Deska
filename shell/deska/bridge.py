@@ -60,11 +60,12 @@ class Api:
     def get_activity(self) -> dict[str, Any]:
         return self._core.activity()
 
-    def get_toast(self) -> dict[str, Any] | None:
-        return self._core.current_toast()
+    def open_viewer(self, payload: dict[str, Any]) -> None:
+        if isinstance(payload, dict):
+            self._core.open_viewer(payload)
 
-    def toast_action(self, action: str, session_id: str | None = None) -> None:
-        self._core.toast_action(str(action), session_id or None)
+    def get_view(self) -> dict[str, Any] | None:
+        return self._core.current_view()
 
     # 設定
     def get_state(self) -> dict[str, Any]:

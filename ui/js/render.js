@@ -79,6 +79,8 @@
         diagramSerial += 1;
         const { svg } = await mermaid.render(`deska-diagram-${diagramSerial}`, code);
         el.innerHTML = svg;
+        el.classList.add('is-zoomable');
+        el.setAttribute('data-tip', '點擊放大');
       } catch (err) {
         showSource(el, '這張圖的語法有誤，無法繪製。以下是原始內容：', code);
       }

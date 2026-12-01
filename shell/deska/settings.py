@@ -8,8 +8,13 @@ from typing import Any
 
 from . import secretstore
 
-AFTER_SEND_HIDE = "hide"
+# 送出問題後視窗怎麼辦：縮成呼吸圖示、縮起且不顯示圖示、留在畫面上。
 AFTER_SEND_ORB = "orb"
+AFTER_SEND_HIDE = "hide"
+AFTER_SEND_STAY = "stay"
+AFTER_SEND_CHOICES = (AFTER_SEND_ORB, AFTER_SEND_HIDE, AFTER_SEND_STAY)
+DEFAULT_MAX_TURN_MINUTES = 30
+DEFAULT_MAX_STEPS = 60
 DEFAULT_HOTKEY = "Ctrl+Alt+Space"
 
 
@@ -23,6 +28,9 @@ class ModelSettings:
     max_output_tokens: int | None = None
     custom_prompt: str = ""
     supports_images: bool = True
+    # 一個問題最多做多久、最多呼叫模型幾次。超過就停下來，可以在對話中請它繼續。
+    max_turn_minutes: int | None = DEFAULT_MAX_TURN_MINUTES
+    max_steps: int | None = DEFAULT_MAX_STEPS
 
     @property
     def is_configured(self) -> bool:
@@ -36,15 +44,9 @@ class WindowSettings:
 
 
 @dataclass
-class NotifySettings:
-    on_done: bool = True
-
-
-@dataclass
 class Settings:
     model: ModelSettings = field(default_factory=ModelSettings)
     window: WindowSettings = field(default_factory=WindowSettings)
-    notify: NotifySettings = field(default_factory=NotifySettings)
 
     def public_dict(self) -> dict[str, Any]:
         """給介面用：不含金鑰，只說有沒有設定過。"""
@@ -65,6 +67,9 @@ def _positive_int(value: Any) -> int | None:
     return number if number > 0 else None
 
 
+_INT_FIELDS = ("context_length", "max_output_tokens", "max_turn_minutes", "max_steps")
+
+
 def _fill(target: Any, source: dict[str, Any]) -> None:
     """只接受 dataclass 已定義的欄位，型別不對的值略過，舊版或手改的檔案不會讓程式壞掉。"""
     for item in fields(target):
@@ -72,7 +77,7 @@ def _fill(target: Any, source: dict[str, Any]) -> None:
             continue
         value = source[item.name]
         current = getattr(target, item.name)
-        if item.name in ("context_length", "max_output_tokens"):
+        if item.name in _INT_FIELDS:
             setattr(target, item.name, _positive_int(value))
         elif isinstance(current, bool):
             if isinstance(value, bool):
@@ -92,8 +97,10 @@ def validate(settings: Settings) -> list[str]:
         problems.append("模型 URL 要以 http:// 或 https:// 開頭")
     if url.rstrip("/").lower().endswith("/chat/completions"):
         problems.append("模型 URL 只填到 /v1 這一層，不要包含 /chat/completions")
-    if settings.window.after_send not in (AFTER_SEND_HIDE, AFTER_SEND_ORB):
-        problems.append("送出後的行為只能是「縮起」或「呼吸圖示」")
+    if settings.window.after_send not in AFTER_SEND_CHOICES:
+        problems.append("送出後的行為只能是「縮成呼吸圖示」「縮起」「留在畫面上」其中之一")
+    if not settings.model.max_turn_minutes or not settings.model.max_steps:
+        problems.append("時間上限與步數上限都要填大於 0 的整數")
     try:
         parse_hotkey(settings.window.hotkey)
     except ValueError as err:
@@ -112,7 +119,7 @@ def load(path: Path) -> Settings:
         return settings
     if not isinstance(raw, dict):
         return settings
-    for name in ("model", "window", "notify"):
+    for name in ("model", "window"):
         if isinstance(raw.get(name), dict):
             _fill(getattr(settings, name), raw[name])
     settings.model.api_key = secretstore.unprotect(str(raw.get("model", {}).get("api_key_protected", "")))
@@ -133,9 +140,8 @@ def apply_update(settings: Settings, update: dict[str, Any]) -> Settings:
     merged = Settings(
         model=ModelSettings(**asdict(settings.model)),
         window=WindowSettings(**asdict(settings.window)),
-        notify=NotifySettings(**asdict(settings.notify)),
     )
-    for name in ("model", "window", "notify"):
+    for name in ("model", "window"):
         section = update.get(name)
         if not isinstance(section, dict):
             continue

@@ -18,6 +18,11 @@
 .orb.is-working::after{animation:orb-ring 2.8s ease-out 1.4s infinite}
 .orb .count{position:absolute;top:-4px;right:-4px}
 .orb.is-failed{border-color:var(--bad)}
+/* 有放自訂圖示（assets/orb.png，去背 PNG）時：不畫白色圓底，整張圖就是圖示 */
+.orb.is-custom{border:0;background:transparent;box-shadow:none;border-radius:0}
+.orb.is-custom .logo-slot{width:52px;height:52px}
+.orb.is-custom .logo-slot img{width:100%;height:100%;object-fit:contain}
+.orb.is-custom::before,.orb.is-custom::after{border-radius:50%}
 @keyframes orb-breathe{0%,100%{transform:scale(.94)}50%{transform:scale(1.04)}}
 @keyframes orb-ring{0%{transform:scale(1);opacity:.7}100%{transform:scale(1.42);opacity:0}}
 @media (prefers-reduced-motion:reduce){
@@ -75,6 +80,11 @@
     status.textContent = label;
     orb.setAttribute('aria-label', `Deska：${label}，點擊開啟對話`);
   }
+
+  // 自訂圖示是選用的：有 assets/orb.png 就用它，沒有就用白色圓底加 Logo。
+  const custom = new Image();
+  custom.onload = () => { orb.classList.add('is-custom'); orb.querySelector('img').src = custom.src; };
+  custom.src = 'assets/orb.png';
 
   orb.addEventListener('click', () => Deska.call('orb_click'));
   Deska.on('activity', show);

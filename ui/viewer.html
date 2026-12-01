@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deska 檢視</title>
+<link rel="stylesheet" href="assets/sam-brand.css">
+<link rel="stylesheet" href="assets/sam-ui.css">
+<link rel="stylesheet" href="css/deska.css">
+<style>
+body{display:flex;flex-direction:column;overflow:hidden}
+.bar{flex:none;display:flex;align-items:center;gap:12px;padding:8px 14px;background:var(--navy);color:var(--on-navy)}
+.bar .logo-slot{width:26px;height:26px;border:0}
+.bar b{flex:1;min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar .btn-secondary{border-color:var(--navy-2);background:var(--navy-2);color:var(--on-navy)}
+.bar .mono{min-width:48px;text-align:right;color:var(--on-navy-2)}
+.stage{flex:1;min-height:0;overflow:auto;background:var(--surface);cursor:grab}
+.stage.is-dragging{cursor:grabbing;user-select:none}
+.canvas{display:grid;place-items:center;min-width:100%;min-height:100%;padding:24px}
+.canvas>*{flex:none;max-width:none}
+</style>
+</head>
+<body>
+<!-- 圖示集：assets/icons.html 的內容，不要刪 -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-chevron" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
+<symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></symbol>
+<symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+<symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 5"/></symbol>
+<symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+<symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/></symbol>
+<symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 7.2v3.6M8 5v.2"/></symbol>
+<symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 2.2l6.2 11H1.8z"/><path d="M8 6.5v3M8 11.4v.2"/></symbol>
+<symbol id="i-upload" viewBox="0 0 16 16"><path d="M8 10.5V2.5M4.8 5.5L8 2.5l3.2 3M2.5 10.5v3h11v-3"/></symbol>
+<symbol id="i-file" viewBox="0 0 16 16"><path d="M4 1.8h5l3 3v9.4H4z"/><path d="M9 1.8v3h3"/></symbol>
+<symbol id="i-book" viewBox="0 0 16 16"><path d="M2.5 3h4a1.5 1.5 0 011.5 1.5V13a1.2 1.2 0 00-1.2-1.2H2.5zM13.5 3h-4A1.5 1.5 0 008 4.5V13a1.2 1.2 0 011.2-1.2h4.3z"/></symbol>
+<symbol id="i-grid" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></symbol>
+<symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2 9l2-5.5h8L14 9v3.5H2z"/><path d="M2 9h3.5l1 1.8h3l1-1.8H14"/></symbol>
+<symbol id="i-pulse" viewBox="0 0 16 16"><path d="M1.5 8h3l1.8-4.5 3 9L11.2 8h3.3"/></symbol>
+<symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4L5 11M11 5l1.4-1.4"/></symbol>
+<symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.2l7 4.8-7 4.8z"/></symbol>
+<symbol id="i-calendar" viewBox="0 0 16 16"><rect x="2.2" y="3.2" width="11.6" height="10.6" rx="1.6"/><path d="M2.2 6.6h11.6M5.3 1.8v2.6M10.7 1.8v2.6"/></symbol>
+</svg>
+<div class="brand-bar"></div>
+<div class="bar">
+  <div class="logo-chip"><div class="logo-slot"><img src="assets/logo.png" alt=""></div></div>
+  <b id="title">檢視</b>
+  <span class="mono num" id="zoom-label">100%</span>
+  <button type="button" class="btn btn-secondary btn-sm" id="zoom-out" data-tip="也可以按住 Ctrl 滾動滑鼠滾輪">縮小</button>
+  <button type="button" class="btn btn-secondary btn-sm" id="zoom-in" data-tip="也可以按住 Ctrl 滾動滑鼠滾輪">放大</button>
+  <button type="button" class="btn btn-secondary btn-sm" id="zoom-fit">符合視窗</button>
+</div>
+<div class="stage" id="stage"><div class="canvas" id="canvas"></div></div>
+
+<script src="vendor/purify.min.js"></script>
+<script src="assets/sam-ui.js"></script>
+<script src="js/deska.js"></script>
+<script>
+(function () {
+  const stage = document.getElementById('stage');
+  const canvas = document.getElementById('canvas');
+  const MIN_ZOOM = 0.2, MAX_ZOOM = 8, ZOOM_STEP = 1.25, PADDING_PX = 48;
+  let content = null, baseWidth = 0, baseHeight = 0, zoom = 1;
+
+  function apply() {
+    if (!content) return;
+    content.style.width = `${Math.round(baseWidth * zoom)}px`;
+    content.style.height = `${Math.round(baseHeight * zoom)}px`;
+    document.getElementById('zoom-label').textContent = `${Math.round(zoom * 100)}%`;
+  }
+
+  function setZoom(value) {
+    zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
+    apply();
+  }
+
+  function fit() {
+    if (!baseWidth || !baseHeight) return;
+    setZoom(Math.min((stage.clientWidth - PADDING_PX) / baseWidth, (stage.clientHeight - PADDING_PX) / baseHeight));
+  }
+
+  function measure(element) {
+    content = element;
+    if (element.tagName === 'IMG') {
+      baseWidth = element.naturalWidth;
+      baseHeight = element.naturalHeight;
+    } else {
+      // SVG 的原始大小以 viewBox 為準；沒有 viewBox 才量畫面上的大小。
+      const box = element.viewBox && element.viewBox.baseVal;
+      const rect = element.getBoundingClientRect();
+      baseWidth = box && box.width ? box.width : rect.width;
+      baseHeight = box && box.height ? box.height : rect.height;
+      element.removeAttribute('style');
+      element.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    }
+    fit();
+  }
+
+  function show(payload) {
+    if (!payload) return;
+    canvas.textContent = '';
+    content = null;
+    document.getElementById('title').textContent = payload.title || '檢視';
+    if (payload.kind === 'svg') {
+      canvas.innerHTML = DOMPurify.sanitize(payload.content, { USE_PROFILES: { svg: true, svgFilters: true, html: true }, ADD_TAGS: ['foreignObject'] });
+      const svg = canvas.querySelector('svg');
+      if (svg) measure(svg);
+    } else {
+      const img = document.createElement('img');
+      img.alt = payload.title || '圖片';
+      img.addEventListener('load', () => measure(img));
+      img.src = payload.content;
+      canvas.appendChild(img);
+    }
+  }
+
+  document.getElementById('zoom-in').addEventListener('click', () => setZoom(zoom * ZOOM_STEP));
+  document.getElementById('zoom-out').addEventListener('click', () => setZoom(zoom / ZOOM_STEP));
+  document.getElementById('zoom-fit').addEventListener('click', fit);
+  stage.addEventListener('wheel', (event) => {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    setZoom(event.deltaY < 0 ? zoom * ZOOM_STEP : zoom / ZOOM_STEP);
+  }, { passive: false });
+
+  // 按住拖曳來移動畫面。
+  let drag = null;
+  stage.addEventListener('mousedown', (event) => { drag = { x: event.clientX, y: event.clientY, left: stage.scrollLeft, top: stage.scrollTop }; stage.classList.add('is-dragging'); });
+  window.addEventListener('mousemove', (event) => { if (drag) { stage.scrollLeft = drag.left - (event.clientX - drag.x); stage.scrollTop = drag.top - (event.clientY - drag.y); } });
+  window.addEventListener('mouseup', () => { drag = null; stage.classList.remove('is-dragging'); });
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') Deska.call('hide_window', 'viewer'); });
+
+  Deska.on('view', show);
+  Deska.ready.then(() => Deska.call('get_view')).then(show).catch(() => {});
+})();
+</script>
+</body>
+</html>

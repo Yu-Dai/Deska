@@ -27,16 +27,16 @@ const server = http.createServer((req, res) => {
     ['settings-window-dark', '/settings.html?mock&tab=window', 900, 520, 'dark', 600],
     ['input', '/input.html?mock', 720, 130, 'light', 400],
     ['orb', '/orb.html?mock&unread=2', 96, 96, 'light', 700],
-    ['toast', '/toast.html?mock', 380, 170, 'dark', 400],
   ];
   const problems = [];
   for (const [name, url, width, height, scheme, wait] of shots) {
     const page = await browser.newPage({ viewport: { width, height }, colorScheme: scheme, deviceScaleFactor: 1 });
-    page.on('console', (m) => { if (m.type() === 'error') problems.push(`${name}: console ${m.text()}`); });
+    // 呼吸圖示的自訂圖 assets/orb.png 是選用的，不存在時的 404 不算問題。
+    page.on('console', (m) => { if (m.type() === 'error' && name !== 'orb') problems.push(`${name}: console ${m.text()}`); });
     page.on('pageerror', (e) => problems.push(`${name}: ${e.message}`));
     await page.goto(base + url);
     await page.waitForTimeout(wait);
-    if (name.startsWith('input') || name === 'orb' || name === 'toast') await page.evaluate(() => { document.documentElement.style.background = 'repeating-conic-gradient(#8884 0 25%, #0000 0 50%) 0 0/16px 16px'; });
+    if (name.startsWith('input') || name === 'orb') await page.evaluate(() => { document.documentElement.style.background = 'repeating-conic-gradient(#8884 0 25%, #0000 0 50%) 0 0/16px 16px'; });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     if (overflow) problems.push(`${name}: 橫向溢出`);
     await page.screenshot({ path: path.join(out, name + '.png') });
@@ -60,6 +60,25 @@ const server = http.createServer((req, res) => {
   const last = await page.locator('.msg.md').last().innerText();
   if (!last.includes('示範回覆')) problems.push('沒有收到串流回覆：' + last);
   if (await page.inputValue('#message') !== '') problems.push('送出後輸入框沒有清空');
+  // 提示文字不能超出視窗：最上方工具列的按鈕、最右邊的按鈕都要檢查
+  for (const id of ['#btn-history', '#btn-settings']) {
+    await page.hover(id); await page.waitForTimeout(150);
+    const box = await page.locator('.tip').boundingBox();
+    if (!box || box.y < 0 || box.x < 0 || box.x + box.width > 560 || box.y + box.height > 820) problems.push(`${id} 的提示超出視窗：${JSON.stringify(box)}`);
+  }
+  await page.screenshot({ path: path.join(out, 'chat-tip.png') });
+  // 點流程圖：在放大檢視的分頁開啟，可以縮放
+  const [viewer] = await Promise.all([page.context().waitForEvent('page'), page.click('.diagram.is-zoomable')]);
+  await viewer.waitForTimeout(800);
+  viewer.on('pageerror', (e) => problems.push(`viewer: ${e.message}`));
+  if (await viewer.locator('#canvas svg').count() !== 1) problems.push('放大檢視沒有顯示圖');
+  const before = (await viewer.locator('#canvas svg').boundingBox()).width;
+  await viewer.click('#zoom-in'); await viewer.waitForTimeout(100);
+  const after = (await viewer.locator('#canvas svg').boundingBox()).width;
+  if (!(after > before * 1.2)) problems.push(`放大沒有作用：${before} → ${after}`);
+  await viewer.setViewportSize({ width: 1100, height: 760 }); await viewer.click('#zoom-fit'); await viewer.waitForTimeout(150);
+  await viewer.screenshot({ path: path.join(out, 'viewer.png') });
+  await viewer.close();
   await page.click('#btn-history'); await page.waitForTimeout(300);
   await page.screenshot({ path: path.join(out, 'chat-history.png') });
   // 設定頁：加入知識庫的錯誤訊息、切換開關
@@ -71,6 +90,10 @@ const server = http.createServer((req, res) => {
   if (await s.locator('.kb-item').count() !== 3) problems.push('知識庫清單數量不對');
   await s.locator('#kb-switch-1').evaluate((n) => n.click()); await s.waitForTimeout(300);
   if (!(await s.locator('#kb-count').innerText()).includes('已啟用 3 個')) problems.push('切換開關後計數沒更新：' + await s.locator('#kb-count').innerText());
+  await s.click('#tabbtn-window'); await s.click('#w-after button[data-value="stay"]'); await s.waitForTimeout(100);
+  if (!(await s.locator('#w-after-hint').innerText()).includes('不收起')) problems.push('送出後行為的說明沒有跟著切換');
+  if (await s.locator('#tabbtn-notify').count() !== 0) problems.push('通知分頁應該已移除');
+  await s.screenshot({ path: path.join(out, 'settings-window.png') });
   await browser.close(); server.close();
   console.log(problems.length ? problems.join('\n') : '沒有發現問題');
 })();

@@ -61,11 +61,33 @@
       const img = node('img');
       img.src = `${state.imageBase}${encodeURIComponent(ref.file)}?token=${encodeURIComponent(state.imageToken)}`;
       img.alt = '附圖';
-      img.addEventListener('click', () => img.classList.toggle('is-large'));
       box.appendChild(img);
     }
-    return box;
+    const wrap = node('div', 'msg');
+    wrap.appendChild(box);
+    return wrap;
   }
+
+  // 點圖片或流程圖，在可以縮放的大視窗開啟。
+  function openViewer(payload) {
+    Deska.call('open_viewer', payload).then(() => {
+      // 在瀏覽器裡開發時沒有殼層幫忙開視窗，改開新分頁。
+      if (Deska.isMock) { try { localStorage.setItem('deska-view', JSON.stringify(payload)); } catch (err) { /* 忽略 */ } }
+      if (Deska.isMock || Deska.isDev) window.open('viewer.html' + location.search.split('&')[0], 'deska-viewer');
+    });
+  }
+
+  thread.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const diagram = target.closest('.diagram.is-zoomable');
+    if (diagram) {
+      const svg = diagram.querySelector('svg');
+      if (svg) openViewer({ kind: 'svg', title: '圖表', content: svg.outerHTML });
+      return;
+    }
+    if (target.tagName === 'IMG' && target.closest('.msg')) openViewer({ kind: 'image', title: target.alt || '圖片', content: target.src });
+  });
 
   function showUser(event) {
     const names = [];
@@ -83,7 +105,7 @@
       }
       bubble.appendChild(chips);
     }
-    if (event.images && event.images.length > 0) bubble.appendChild(images(event.images));
+    if (event.images && event.images.length > 0) bubble.appendChild(images(event.images).firstChild);
     append(node('div', 'msg')).appendChild(bubble);
   }
 

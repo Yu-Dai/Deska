@@ -26,7 +26,6 @@ def test_settings_round_trip_keeps_key_out_of_plain_text():
         "model": {"base_url": "https://gw.example/v1/", "model": "m1", "api_key": "sk-secret-123", "api_key_header": "api-key",
                   "context_length": "32000", "max_output_tokens": 2000, "custom_prompt": "簡短回答", "supports_images": False},
         "window": {"hotkey": "Ctrl+Shift+J", "after_send": "hide"},
-        "notify": {"on_done": False},
     })
     assert validate(original) == []
     save(target, original)
@@ -52,11 +51,11 @@ def test_empty_key_in_update_keeps_existing_key():
 
 def test_validate_explains_problems():
     bad = apply_update(Settings(), {
-        "model": {"base_url": "gw.example/v1/chat/completions", "context_length": 1000, "max_output_tokens": 2000},
+        "model": {"base_url": "gw.example/v1/chat/completions", "context_length": 1000, "max_output_tokens": 2000, "max_steps": ""},
         "window": {"hotkey": "Space", "after_send": "explode"},
     })
     problems = validate(bad)
-    assert len(problems) == 5
+    assert len(problems) == 6
 
 
 def test_load_survives_corrupt_file():
