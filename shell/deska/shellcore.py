@@ -8,7 +8,7 @@ import logging
 import threading
 from typing import Any, Protocol
 
-from . import __version__, kbmanager, paths
+from . import __version__, contextmenu, converter, ingest, kbmanager, paths
 from . import settings as settings_module
 from .client import ApiError
 from .modeltest import test_model
@@ -23,6 +23,7 @@ WINDOW_ORB = "orb"
 WINDOW_VIEWER = "viewer"
 WINDOW_CHAT = "chat"
 WINDOW_SETTINGS = "settings"
+WINDOW_ADD = "addkb"
 
 
 class Ui(Protocol):
@@ -33,6 +34,7 @@ class Ui(Protocol):
     def pick_folder(self) -> str | None: ...
     def set_hotkey(self, hotkey: str) -> str | None: ...
     def set_tray_state(self, running: int, unread: int) -> None: ...
+    def pick_files(self) -> list[str]: ...
 
 
 class ShellCore:
@@ -53,6 +55,9 @@ class ShellCore:
         self._hotkey_error: str | None = None
         self._initial_tab: str | None = None
         self._restart_lock = threading.Lock()
+        self.ingest = ingest.IngestManager(lambda: self.settings, self._on_ingest_change)
+        self._add_paths: list[str] = []
+        self._ingest_states: dict[str, str] = {}
 
     # ---- 啟動與結束 ----
 
@@ -75,6 +80,7 @@ class ShellCore:
         self._publish_state()
 
     def shutdown(self) -> None:
+        self.ingest.stop()
         self.coordinator.stop()
 
     # ---- 視窗 ----
@@ -84,7 +90,7 @@ class ShellCore:
         self.ui.emit(WINDOW_INPUT, "shown", {})
 
     def hide_window(self, name: str) -> None:
-        if name not in (WINDOW_INPUT, WINDOW_ORB, WINDOW_VIEWER, WINDOW_CHAT, WINDOW_SETTINGS):
+        if name not in (WINDOW_INPUT, WINDOW_ORB, WINDOW_VIEWER, WINDOW_CHAT, WINDOW_SETTINGS, WINDOW_ADD):
             return
         self.ui.hide(name)
         if name == WINDOW_CHAT:
@@ -191,7 +197,12 @@ class ShellCore:
         self._publish_activity()
 
     def activity(self) -> dict[str, Any]:
-        return {"running": self.coordinator.running_count(), "unread": len(self._unread), "failed": self._last_failed}
+        """呼吸圖示與系統匣顯示的狀態。入庫中算「工作中」，等待確認合併的入庫算「未讀」。"""
+        return {
+            "running": self.coordinator.running_count() + self.ingest.active_count(),
+            "unread": len(self._unread) + self.ingest.ready_count(),
+            "failed": self._last_failed,
+        }
 
     def _publish_activity(self) -> None:
         state = self.activity()
@@ -202,8 +213,9 @@ class ShellCore:
     def _refresh_orb(self) -> None:
         """呼吸圖示只在「設定為呼吸圖示」、聊天面板沒開著、而且有事可看（工作中或有未讀）時出現。"""
         state = self.activity()
-        wanted = (self.settings.window.after_send == AFTER_SEND_ORB and not self._chat_visible
-                  and (state["running"] > 0 or state["unread"] > 0))
+        chat_work = self.coordinator.running_count() > 0 or len(self._unread) > 0
+        ingest_work = self.ingest.active_count() > 0 or self.ingest.ready_count() > 0
+        wanted = self.settings.window.after_send == AFTER_SEND_ORB and ((chat_work and not self._chat_visible) or ingest_work)
         if wanted:
             self.ui.show(WINDOW_ORB)
         else:
@@ -219,7 +231,97 @@ class ShellCore:
         self.ui.set_tray_state(state["running"], state["unread"])
 
     def orb_click(self) -> None:
-        self.open_chat(None)
+        # 有入庫在等確認、又沒有未讀的回答時，點圖示是去看入庫結果。
+        if self.ingest.ready_count() > 0 and not self._unread:
+            self.open_add([])
+        else:
+            self.open_chat(None)
+
+    # ---- 加入我的知識庫 ----
+
+    def open_add(self, new_paths: list[str]) -> None:
+        """開啟「加入我的知識庫」視窗。一次選很多檔案按右鍵時會被呼叫很多次，路徑累加在同一個清單。"""
+        for path in new_paths:
+            if path and path not in self._add_paths:
+                self._add_paths.append(path)
+        self.ui.show(WINDOW_ADD)
+        self.ui.emit(WINDOW_ADD, "add-state", self.add_state())
+
+    def add_state(self) -> dict[str, Any]:
+        items = converter.scan(self._add_paths)
+        try:
+            targets, targets_error = ingest.targets(), ""
+        except ingest.IngestError as err:
+            targets, targets_error = [], str(err)
+        precise, precise_reason = converter.precise_ready(self.settings.model)
+        tomd, tomd_reason = converter.tomd_available()
+        return {
+            "paths": list(self._add_paths),
+            "items": [{"name": item.source.name, "path": str(item.source), "kind": item.kind, "reason": item.reason} for item in items],
+            "truncated": len(items) >= converter.MAX_FILES,
+            "targets": targets, "targetsError": targets_error,
+            "needsConversion": any(item.kind == "convert" for item in items),
+            "converter": {"available": tomd, "reason": tomd_reason},
+            "precise": {"available": precise, "reason": precise_reason},
+            "jobs": self.ingest.jobs(),
+        }
+
+    def add_pick(self, folder: bool) -> dict[str, Any]:
+        picked = [self.ui.pick_folder()] if folder else self.ui.pick_files()
+        for path in picked:
+            if path and path not in self._add_paths:
+                self._add_paths.append(path)
+        return self.add_state()
+
+    def add_remove_path(self, path: str) -> dict[str, Any]:
+        """從清單拿掉一個項目。path 可以是使用者選的檔案或資料夾，也可以是資料夾展開後的某個檔案所屬的那一筆。"""
+        self._add_paths = [item for item in self._add_paths if item != path]
+        return self.add_state()
+
+    def add_clear(self) -> dict[str, Any]:
+        self._add_paths = []
+        return self.add_state()
+
+    def add_submit(self, target: str, mode: str) -> dict[str, Any]:
+        if not self._add_paths:
+            return {"ok": False, "error": "還沒有選擇要加入的檔案或資料夾"}
+        if mode not in (converter.MODE_FAST, converter.MODE_PRECISE):
+            return {"ok": False, "error": "請選擇轉檔方式：快速或精準"}
+        try:
+            self.ingest.submit(self._add_paths, str(target), mode)
+        except ingest.IngestError as err:
+            return {"ok": False, "error": str(err)}
+        self._add_paths = []
+        return {"ok": True, "state": self.add_state()}
+
+    def ingest_action(self, action: str, job_id: str) -> dict[str, Any]:
+        if action == "merge":
+            ok, message = self.ingest.merge(job_id)
+        elif action == "discard":
+            ok, message = self.ingest.discard(job_id)
+        else:
+            self.ingest.dismiss(job_id)
+            ok, message = True, ""
+        self._publish_activity()
+        return {"ok": ok, "message": message, "state": self.add_state()}
+
+    def _on_ingest_change(self, job: ingest.Job) -> None:
+        previous = self._ingest_states.get(job.id)
+        self._ingest_states[job.id] = job.state
+        self.ui.emit(WINDOW_ADD, "add-state", self.add_state())
+        self._publish_activity()
+        # 入庫完成或失敗時把視窗叫出來：完成要問使用者要不要合併，失敗要讓使用者知道原因。
+        if job.state != previous and job.state in (ingest.STATE_READY, ingest.STATE_FAILED):
+            self.ui.show(WINDOW_ADD)
+
+    def context_menu(self, enable: bool | None = None) -> dict[str, Any]:
+        """查詢或切換檔案總管的右鍵選單。"""
+        problem = ""
+        if enable is True:
+            problem = contextmenu.install()
+        elif enable is False:
+            problem = contextmenu.uninstall()
+        return {"supported": contextmenu.is_supported(), "installed": contextmenu.is_installed(), "error": problem}
 
     # ---- 設定 ----
 

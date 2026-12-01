@@ -96,3 +96,36 @@ class Api:
 
     def kb_browse(self) -> str | None:
         return self._core.ui.pick_folder()
+
+    def context_menu(self, enable: bool | None = None) -> dict[str, Any]:
+        return self._core.context_menu(enable if isinstance(enable, bool) else None)
+
+    # 加入我的知識庫
+    def open_add(self) -> None:
+        self._core.open_add([])
+
+    def add_state(self) -> dict[str, Any]:
+        return self._core.add_state()
+
+    def add_pick(self, folder: bool = False) -> dict[str, Any]:
+        return self._core.add_pick(bool(folder))
+
+    def add_remove_path(self, path: str) -> dict[str, Any]:
+        return self._core.add_remove_path(str(path))
+
+    def add_clear(self) -> dict[str, Any]:
+        return self._core.add_clear()
+
+    def add_submit(self, target: str, mode: str) -> dict[str, Any]:
+        try:
+            return self._core.add_submit(str(target), str(mode))
+        except Exception as err:  # noqa: BLE001 - 見模組說明
+            log.exception("add_submit 失敗")
+            return {"ok": False, "error": f"加入時發生未預期的錯誤：{err}"}
+
+    def ingest_action(self, action: str, job_id: str) -> dict[str, Any]:
+        try:
+            return self._core.ingest_action(str(action), str(job_id))
+        except Exception as err:  # noqa: BLE001
+            log.exception("ingest_action 失敗")
+            return {"ok": False, "message": f"發生未預期的錯誤：{err}", "state": self._core.add_state()}

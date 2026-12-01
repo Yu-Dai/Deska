@@ -91,6 +91,16 @@ body{overflow-y:auto}
         <div class="empty" id="kb-empty" hidden><svg class="icon"><use href="#i-book"/></svg><b>還沒有加入任何知識庫</b><span class="muted">在上面填入知識庫位置後按「加入知識庫」。</span></div>
       </div>
       <p class="hint">開關知識庫會立即生效。進行中的回答會在背景接續，不會中斷。</p>
+
+      <div class="panel">
+        <div class="panel-head"><h3>把檔案加入知識庫</h3></div>
+        <div class="panel-body stack">
+          <p class="muted">把文字檔、PDF、Office 檔整理成知識庫頁面。整理在背景進行，完成後由你確認才會合併。</p>
+          <div class="row"><button type="button" class="btn btn-secondary" id="open-add"><svg class="icon"><use href="#i-plus"/></svg>加入檔案到知識庫</button></div>
+          <label class="switch" id="menu-switch"><input type="checkbox" id="menu-toggle"><span class="track"></span>在檔案總管的右鍵選單顯示「加入我的知識庫」</label>
+          <span class="hint" id="menu-hint">Windows 11 上會出現在右鍵選單的「顯示其他選項」裡。</span>
+        </div>
+      </div>
     </div>
 
     <div id="tab-model" class="section" hidden>

@@ -15,7 +15,7 @@ import subprocess
 import sys
 from typing import Callable
 
-from . import __version__, kbmanager, paths, secretstore
+from . import __version__, converter, kbmanager, paths, secretstore
 from .hotkey import HotkeyListener
 from .service import AgentService, ServiceError
 from .settings import DEFAULT_HOTKEY, Settings, apply_update
@@ -80,6 +80,18 @@ def check_llm_wiki() -> str:
     return f"kb 指令可用，目前掛載設定裡有 {len(listed)} 個知識庫"
 
 
+def check_converter() -> str:
+    available, reason = converter.tomd_available()
+    if not available:
+        raise Failed(reason + "。沒有它仍可加入文字檔，但 PDF 與 Office 檔無法轉檔")
+    try:
+        import pdfplumber  # noqa: F401
+        import pypdfium2  # noqa: F401
+    except ImportError as err:
+        raise Failed(f"轉檔工具在，但缺少 PDF 套件（{err.name}）。Office 檔可以轉，PDF 不行。請安裝 requirements.txt 裡的套件") from err
+    return f"to-markdown 可用（{paths.tomd_dir()}），PDF 套件已安裝"
+
+
 def check_git() -> str:
     git = shutil.which("git")
     if not git:
@@ -136,6 +148,7 @@ CHECKS: list[Check] = [
     ("Node.js", check_node),
     ("Agent 服務可啟動", check_agent_service),
     ("知識庫工具（llm-wiki）", check_llm_wiki),
+    ("轉檔工具（to-markdown）", check_converter),
     ("git", check_git),
     ("WebView2 Runtime", check_webview2),
     ("金鑰加密", check_key_storage),
@@ -150,6 +163,7 @@ MANUAL_ITEMS = [
     "回答完成後圓形圖示停止起伏並顯示未讀數字，點它會開啟聊天面板",
     "圓形圖示與輸入框都不會在工作列多出按鈕",
     "聊天面板與設定頁的文字清晰，沒有因為螢幕縮放（125%、150%）而模糊或位置跑掉",
+    "系統匣右鍵選「加入我的知識庫」會開啟視窗；在設定頁打開右鍵選單後，檔案總管對檔案按右鍵（Windows 11 要先點「顯示其他選項」）看得到「加入我的知識庫」",
     "防毒或應用程式管制沒有攔下 Deska.exe 與 runtime\\node\\node.exe",
 ]
 

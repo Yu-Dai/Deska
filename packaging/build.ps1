@@ -1,11 +1,11 @@
 <#
 在「可以連外網」的 Windows 電腦上執行，產生可帶進內網的 Deska 資料夾與 zip。
 
-  powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -LlmWikiPath D:\src\my_test
+  powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -LlmWikiPath D:\src\my_test -ToMarkdownPath D:\src\MySkill_Repo\to-markdown
 
 步驟：
   1. 下載可攜版 Node.js 到 runtime\node
-  2. 把 llm-wiki（kb 指令與 wiki MCP）複製到 runtime\llm-wiki 並安裝它的相依套件
+  2. 把 llm-wiki（kb 指令與 wiki MCP）複製到 runtime\llm-wiki 並安裝它的相依套件，把轉檔腳本複製到 runtime\to-markdown
   3. 建立 Python 虛擬環境、安裝相依套件、用 PyInstaller 打包
   4. 輸出 dist\Deska\ 與 dist\Deska-<版本>.zip
 
@@ -13,6 +13,7 @@
 #>
 param(
     [Parameter(Mandatory = $true)][string]$LlmWikiPath,
+    [Parameter(Mandatory = $true)][string]$ToMarkdownPath,
     [string]$NodeVersion = "22.23.5",
     [string]$Python = "python"
 )
@@ -50,6 +51,14 @@ Push-Location $WikiDir
 & (Join-Path $NodeDir "npm.cmd") ci --omit=dev --no-audit --no-fund
 if ($LASTEXITCODE -ne 0) { throw "安裝 llm-wiki 的相依套件失敗" }
 Pop-Location
+
+if (-not (Test-Path (Join-Path $ToMarkdownPath "scripts\to_markdown.py"))) {
+    throw "在 $ToMarkdownPath 找不到 scripts\to_markdown.py。-ToMarkdownPath 要指到 MySkill_Repo 的 to-markdown 資料夾"
+}
+$TomdDir = Join-Path $Root "runtime\to-markdown"
+if (Test-Path $TomdDir) { Remove-Item $TomdDir -Recurse -Force }
+New-Item -ItemType Directory -Force $TomdDir | Out-Null
+Copy-Item (Join-Path $ToMarkdownPath "scripts") $TomdDir -Recurse
 
 Step "3/4 打包"
 $Venv = Join-Path $Root "build\venv"

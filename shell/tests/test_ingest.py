@@ -230,3 +230,41 @@ def test_submit_rejects_bad_requests(lab, tmp_path):
     job = wait_for(manager, manager.submit([str(tmp_path / "missing.bin")], str(kb_root), "fast").id)
     assert job["state"] == STATE_FAILED and "沒有可以加入的檔案" in job["error"]
     assert any("找不到這個檔案" in line for line in job["messages"])
+
+
+def test_whole_flow_through_the_shell(lab):
+    """從殼層走一遍：右鍵送進路徑 → 選知識庫送出 → 完成時視窗跳出 → 合併。"""
+    from test_shellcore import FakeUi, wait_until
+    from deska.bridge import Api
+    from deska.shellcore import WINDOW_ADD, WINDOW_ORB, ShellCore
+
+    kb_root, source, _ = lab
+    fake = FakeOpenAI(good_model)
+    ui = FakeUi()
+    core = ShellCore(ui)
+    api = Api(core)
+    try:
+        assert api.save_settings({"model": {"base_url": fake.base_url, "model": "fake", "api_key": "k", "api_key_header": "api-key"}})["ok"]
+        core.open_add([str(source)])
+        state = api.add_state()
+        assert [target["writable"] for target in state["targets"]] == [True] and state["needsConversion"] is False
+
+        result = api.add_submit(str(kb_root), "fast")
+        assert result["ok"] and result["state"]["paths"] == []
+        api.hide_window(WINDOW_ADD)  # 使用者關掉視窗去做別的事
+        assert api.get_activity()["running"] == 1 and WINDOW_ORB in ui.visible, "入庫中，呼吸圖示要出現"
+
+        # 完成時要把視窗叫出來問要不要合併
+        wait_until(lambda: core.ingest.ready_count() == 1 and WINDOW_ADD in ui.visible, seconds=60)
+        assert api.get_activity() == {"running": 0, "unread": 1, "failed": False}
+        job = api.add_state()["jobs"][0]
+        assert job["state"] == "ready" and not (kb_root / "wiki" / "uart").exists()
+
+        merged = api.ingest_action("merge", job["id"])
+        assert merged["ok"] and "已合併" in merged["message"]
+        assert (kb_root / "wiki" / "uart" / "baud.md").exists()
+        assert api.get_activity()["unread"] == 0 and WINDOW_ORB not in ui.visible
+        assert api.ingest_action("dismiss", job["id"])["state"]["jobs"] == []
+    finally:
+        core.shutdown()
+        fake.close()

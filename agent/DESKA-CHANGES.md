@@ -28,5 +28,6 @@
 ## 其他
 
 - `agent.config.ts` 改成 Deska 問答服務的設定，全部由環境變數帶入。
+- 新增 `ingest.config.ts`（入庫服務的設定）與 `tools/kbtools.ts`（入庫用的自訂工具，走骨幹的 `defineTool` 擴充點，沒有改 `src/core/`）。
 - 刪除了範例 skill。
 - 新增 `test/images.test.ts`；`test/fixtures/echo-mcp.mjs` 多一個回傳圖片的工具。

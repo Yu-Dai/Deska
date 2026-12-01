@@ -9,12 +9,13 @@ Agent 本體沿用 MySkill_Repo 的 AgentCreator 骨幹，介面風格依 sam-br
 
 | 項目 | 狀態 |
 | --- | --- |
-| Agent 服務（骨幹加上圖片、附件、輸出上限、內建工具開關） | 可用，57 項測試通過 |
-| 殼層核心：設定、金鑰加密、服務管理、任務協調、知識庫掛載 | 可用，26 項測試通過（含真實啟動服務與 wiki MCP 的端到端測試） |
+| Agent 服務（骨幹加上圖片、附件、輸出上限、內建工具開關；問答與入庫兩份設定） | 可用，61 項測試通過 |
+| 殼層核心：設定、金鑰加密、服務管理、任務協調、知識庫掛載 | 可用，39 項測試通過（含真實啟動服務與 wiki MCP 的端到端測試） |
 | 介面：輸入框、呼吸圖示、聊天面板、放大檢視、設定頁 | 可用，已在瀏覽器實測（示範資料與真實後端各一輪） |
 | Windows 視窗、系統匣、全域熱鍵（`winapp.py`、`hotkey.py`） | 已在 Windows 11 實際使用過 |
 | 打包腳本（`packaging/`） | **已寫好，尚未在 Windows 上執行過** |
-| 右鍵「加入我的知識庫」、轉檔、背景入庫、合併確認 | 尚未開始。已實測在 git worktree 內執行 `kb ingest` 到合併可行 |
+| 加入我的知識庫：轉檔、獨立 worktree 入庫、確認後合併 | 可用，端到端測試通過（真的 kb 與 git，模型用假端點照劇本呼叫工具）。**尚未用真實模型跑過** |
+| 檔案總管右鍵選單（`contextmenu.py`） | **已寫好，尚未在 Windows 上執行過** |
 | 安裝程式、開機自動啟動 | 尚未開始 |
 
 ## 架構
@@ -29,10 +30,14 @@ shell/deska/   殼層（Python）
   service.py     啟動與停止背景的 Agent 服務
   client.py      Agent 服務的 HTTP 用戶端
   kbmanager.py   知識庫掛載（包裝 kb mount 指令）
+  converter.py   把要加入的檔案準備成文字檔（PDF、Office 用 to-markdown 轉）
+  ingest.py      入庫流程：worktree、派工給作者與檢查者、合併或捨棄
+  contextmenu.py 檔案總管右鍵選單
   settings.py    設定檔；secretstore.py 金鑰加密（DPAPI）
   envcheck.py    環境檢查
   devserver.py   開發用：在瀏覽器裡使用介面
 agent/         Agent 服務（Node，AgentCreator 骨幹）。殼層用 HTTP 與事件流和它溝通
+               agent.config.ts 是問答服務；ingest.config.ts 是入庫服務（另一個行程，工具在 tools/kbtools.ts）
 packaging/     打包腳本
 tools/ui-check 介面的自動化檢查
 ```
@@ -44,13 +49,14 @@ tools/ui-check 介面的自動化檢查
 
 ## 第一次在 Windows 上執行
 
-需要：Python 3.11 以上、Node.js 22.18 以上、git、llm-wiki 倉庫（已執行過 `npm install`）。
+需要：Python 3.11 以上、Node.js 22.18 以上、git、llm-wiki 倉庫（已執行過 `npm install`）、MySkill_Repo 的 to-markdown 資料夾（要轉 PDF 與 Office 檔才需要）。
 
 ```
 cd shell
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
 set DESKA_LLM_WIKI=D:\src\my_test
+set DESKA_TOMD=D:\src\MySkill_Repo\to-markdown
 .venv\Scripts\python -m deska.envcheck
 .venv\Scripts\python -m deska
 ```
@@ -64,6 +70,21 @@ set DESKA_LLM_WIKI=D:\src\my_test
 然後在「知識庫」加入知識庫。之後按 `Ctrl+Alt+Space` 提問。
 
 Deska 連模型時不經過系統的代理伺服器（Node 的預設行為）。模型閘道必須能從這台電腦直接連到。
+
+## 加入我的知識庫
+
+入口有三個：系統匣圖示右鍵的「加入我的知識庫」、設定頁「知識庫」分頁的按鈕、檔案總管的右鍵選單
+（在設定頁打開開關後才有；Windows 11 上在「顯示其他選項」裡）。
+
+1. 選檔案或資料夾。文字檔原樣加入；PDF、docx、xlsx、pptx、csv 先轉成 Markdown；其他格式會標示不加入與原因。
+2. 選一個知識庫。只能選本機知識庫；純掛載的共享知識庫是唯讀的（要先 `kb clone` 成工作複本再加入 Deska）。
+3. 有需要轉檔的檔案時，選快速或精準。這一步一定要自己選。
+4. 按「開始加入」後可以關掉視窗。整理在背景進行，期間照常可以提問。
+5. 完成後視窗會再出現，列出新增與修改的頁面。按「合併到知識庫」才會生效；按「捨棄這次入庫」則知識庫完全不變。
+
+整理是在知識庫的一個獨立 git worktree 裡做的（位置在 `%LOCALAPPDATA%\Deska\ingest`），所以合併之前，問答讀到的內容不會變。
+合併只做快轉。如果這段期間知識庫的主資料夾被別的方式改過（例如用 Kilo Code 入庫），合併會被拒絕並說明原因。
+Deska 不會幫你 `kb push`；共享知識庫的工作複本要推送時請自己到那個資料夾執行。
 
 ## 不開視窗也能用：瀏覽器模式
 
@@ -97,10 +118,10 @@ node tools\ui-check\mock-check.js ui 輸出資料夾        介面檢查，需�
 在可以連外網的 Windows 電腦執行，產物帶進內網：
 
 ```
-powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -LlmWikiPath D:\src\my_test
+powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -LlmWikiPath D:\src\my_test -ToMarkdownPath D:\src\MySkill_Repo\to-markdown
 ```
 
-輸出 `dist\Deska\`（內含 Node 與 llm-wiki）與 zip。目標電腦仍需要自行安裝 git。
+輸出 `dist\Deska\`（內含 Node、llm-wiki 與轉檔腳本）與 zip。目標電腦仍需要自行安裝 git。
 解壓後先執行 `Deska.exe --check`。
 
 ## 對 AgentCreator 骨幹的修改
@@ -113,5 +134,7 @@ powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -LlmWikiPath D:\src
 - `ui/assets/logo.png` 是 sam-brand 內附的圖檔，目前是空白的佔位圖，所以 Logo 的位置顯示成白色方塊。換成正式圖檔即可。
 - 呼吸圖示預設是白色圓底加 Logo。想換成去背的品牌圖，把透明背景的 PNG（建議 192×192）存成 `ui/assets/orb.png`，就會改用那張圖、不畫圓底。
 - 呼吸圖示固定出現在主螢幕右下角，還不能拖到別處後記住位置。
-- 文字附件只接受 UTF-8。PDF、Office 檔要等「加入我的知識庫」的轉檔功能。
+- 提問時的文字附件只接受 UTF-8；PDF、Office 檔不能直接附在問題裡，要先加入知識庫。
+- 入庫一次只處理一個工作，其餘排隊。同一個知識庫有等待確認的入庫時，再加入的檔案會接在它後面，一次合併。
+- pptx 含圖解的投影片截圖需要本機安裝 PowerPoint（轉檔技能的限制）。
 - 使用者關閉「這個模型看得懂圖片」時，知識庫的圖片也不會送給模型。

@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>加入我的知識庫</title>
+<link rel="stylesheet" href="assets/sam-brand.css">
+<link rel="stylesheet" href="assets/sam-ui.css">
+<link rel="stylesheet" href="css/deska.css">
+<style>
+body{overflow-y:auto}
+.masthead{background:var(--navy);color:var(--on-navy)}
+.masthead-in{display:flex;align-items:center;gap:12px;padding:12px clamp(16px,3vw,28px)}
+.masthead b{font-size:15px;font-weight:600}
+.masthead span{color:var(--on-navy-2);font-size:13px}
+.masthead .logo-slot{border:0}
+.page{display:flex;flex-direction:column;gap:18px;max-width:760px;margin:0 auto;padding:18px clamp(16px,3vw,28px) 40px}
+.list{display:flex;flex-direction:column;margin:0;padding:0;list-style:none}
+.list>li{display:flex;align-items:flex-start;gap:10px;padding:9px 16px;border-top:1px solid var(--line)}
+.list>li:first-child{border-top:0}
+.item-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.item-name{overflow-wrap:anywhere}
+.item-note{font-size:12px;color:var(--ink-3);overflow-wrap:anywhere}
+.choice{align-items:flex-start}
+.choice-text{display:flex;flex-direction:column;gap:2px;min-width:0}
+.choice-text small{font-size:12px;color:var(--ink-3);overflow-wrap:anywhere}
+.choice.is-disabled{color:var(--ink-3);cursor:not-allowed}
+.job{display:flex;flex-direction:column;gap:10px}
+.job-sources{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none;font-size:13px}
+.job-sources li{display:flex;flex-direction:column;gap:2px}
+.log{margin:0;padding:10px 12px;max-height:180px;overflow:auto;border-radius:var(--r-control);background:var(--sunken);font-family:var(--font-mono);font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.toggle{padding:0;border:0;background:none;color:var(--blue-strong);font-size:12px;cursor:pointer;align-self:flex-start}
+</style>
+</head>
+<body>
+<!-- 圖示集：assets/icons.html 的內容，不要刪 -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-chevron" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
+<symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></symbol>
+<symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+<symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 5"/></symbol>
+<symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+<symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/></symbol>
+<symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 7.2v3.6M8 5v.2"/></symbol>
+<symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 2.2l6.2 11H1.8z"/><path d="M8 6.5v3M8 11.4v.2"/></symbol>
+<symbol id="i-upload" viewBox="0 0 16 16"><path d="M8 10.5V2.5M4.8 5.5L8 2.5l3.2 3M2.5 10.5v3h11v-3"/></symbol>
+<symbol id="i-file" viewBox="0 0 16 16"><path d="M4 1.8h5l3 3v9.4H4z"/><path d="M9 1.8v3h3"/></symbol>
+<symbol id="i-book" viewBox="0 0 16 16"><path d="M2.5 3h4a1.5 1.5 0 011.5 1.5V13a1.2 1.2 0 00-1.2-1.2H2.5zM13.5 3h-4A1.5 1.5 0 008 4.5V13a1.2 1.2 0 011.2-1.2h4.3z"/></symbol>
+<symbol id="i-grid" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></symbol>
+<symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2 9l2-5.5h8L14 9v3.5H2z"/><path d="M2 9h3.5l1 1.8h3l1-1.8H14"/></symbol>
+<symbol id="i-pulse" viewBox="0 0 16 16"><path d="M1.5 8h3l1.8-4.5 3 9L11.2 8h3.3"/></symbol>
+<symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4L5 11M11 5l1.4-1.4"/></symbol>
+<symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.2l7 4.8-7 4.8z"/></symbol>
+<symbol id="i-calendar" viewBox="0 0 16 16"><rect x="2.2" y="3.2" width="11.6" height="10.6" rx="1.6"/><path d="M2.2 6.6h11.6M5.3 1.8v2.6M10.7 1.8v2.6"/></symbol>
+</svg>
+<div class="brand-bar"></div>
+<header class="masthead"><div class="masthead-in">
+  <div class="logo-chip"><div class="logo-slot"><img src="assets/logo.png" alt=""></div></div>
+  <div><b>加入我的知識庫</b><br><span>在背景整理成知識庫頁面，完成後由你確認才會合併</span></div>
+</div></header>
+
+<main class="page">
+  <div id="jobs" class="stack"></div>
+
+  <div class="panel">
+    <div class="panel-head"><h3>要加入的檔案</h3>
+      <div class="row">
+        <button type="button" class="btn btn-secondary btn-sm" id="pick-files"><svg class="icon"><use href="#i-plus"/></svg>加入檔案</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="pick-folder"><svg class="icon"><use href="#i-plus"/></svg>加入資料夾</button>
+      </div>
+    </div>
+    <ul class="list" id="items"></ul>
+    <div class="empty" id="items-empty"><svg class="icon"><use href="#i-file"/></svg><b>還沒有選擇檔案</b><span class="muted">按上面的「加入檔案」或「加入資料夾」，或在檔案總管對檔案按右鍵選「加入我的知識庫」。</span></div>
+  </div>
+
+  <div id="form" class="stack" hidden>
+    <div class="panel">
+      <div class="panel-head"><h3>加入到哪個知識庫</h3></div>
+      <div class="panel-body stack" id="targets"></div>
+    </div>
+
+    <div class="panel" id="mode-panel" hidden>
+      <div class="panel-head"><h3>轉檔方式</h3></div>
+      <div class="panel-body stack">
+        <p class="muted">清單裡有 PDF 或 Office 檔，要先轉成 Markdown。轉檔在暫存資料夾進行，不會動到原檔。</p>
+        <label class="radio choice"><input type="radio" name="mode" id="mode-fast" value="fast"><span class="box"></span><span class="choice-text"><b>快速</b><small>只抽文字、表格、圖片，幾秒內完成。適合以文字與表格為主的文件：register table、protocol、規格書。</small></span></label>
+        <label class="radio choice" id="mode-precise-label"><input type="radio" name="mode" id="mode-precise" value="precise"><span class="box"></span><span class="choice-text"><b>精準</b><small id="mode-precise-note">另外請模型描述每張圖、補上抽不到的表格，圖多時要幾分鐘。適合以圖為主的文件：含方塊圖或時序圖的 datasheet、含流程圖的簡報、掃描的 PDF。</small></span></label>
+        <div class="alert bad" id="converter-alert" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="converter-alert-text"></div></div>
+      </div>
+    </div>
+
+    <div class="alert bad" id="submit-alert" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="submit-alert-text"></div></div>
+    <div class="row"><button type="button" class="btn btn-primary" id="submit">開始加入</button><button type="button" class="btn btn-ghost" id="clear">清空清單</button></div>
+  </div>
+</main>
+
+<script src="assets/sam-ui.js"></script>
+<script src="js/deska.js"></script>
+<script src="js/addkb.js"></script>
+</body>
+</html>

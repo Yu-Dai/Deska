@@ -173,6 +173,22 @@
     if (picked) el('kb-path').value = picked;
   });
 
+  // ---- 加入檔案與右鍵選單 ----
+
+  function showContextMenu(status) {
+    el('menu-toggle').checked = status.installed;
+    el('menu-toggle').disabled = !status.supported;
+    if (!status.supported) el('menu-hint').textContent = '右鍵選單只支援 Windows。';
+    if (status.error) SAM.toast(status.error, 10000);
+  }
+
+  el('open-add').addEventListener('click', () => Deska.call('open_add'));
+  el('menu-toggle').addEventListener('change', async () => {
+    const status = await Deska.call('context_menu', el('menu-toggle').checked);
+    showContextMenu(status);
+    if (!status.error) SAM.toast(status.installed ? '已加入右鍵選單' : '已從右鍵選單移除');
+  });
+
   // ---- 啟動 ----
 
   function selectTab(name) {
@@ -185,5 +201,6 @@
   Deska.ready
     .then(() => Deska.call('get_state'))
     .then((state) => { fill(state); if (state.initialTab) selectTab(state.initialTab); return refreshKnowledgeBases(); })
+    .then(() => Deska.call('context_menu', null)).then(showContextMenu)
     .catch((err) => SAM.toast(`讀取設定失敗：${err.message}`, 10000));
 })();

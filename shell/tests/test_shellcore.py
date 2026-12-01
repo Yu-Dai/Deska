@@ -44,6 +44,9 @@ class FakeUi:
         self.hotkeys.append(hotkey)
         return self.hotkey_error
 
+    def pick_files(self):
+        return list(getattr(self, "picked", []))
+
     def set_tray_state(self, running, unread):
         self.tray.append((running, unread))
 
@@ -233,3 +236,39 @@ def test_knowledge_base_changes_restart_service(shell):
     listed = api.kb_list()["knowledgeBases"]
     assert [kb["name"] for kb in listed] == ["sample-uart"] and listed[0]["enabled"]
     assert api.kb_browse() == "D:/kb/picked"
+
+
+def test_single_instance_hands_commands_to_the_first(tmp_path):
+    from deska import singleinstance
+
+    assert singleinstance.acquire() is True
+    received: list[dict] = []
+    got = threading.Event()
+    singleinstance.listen(lambda command: (received.append(command), got.set()))
+    assert singleinstance.acquire() is False, "同一個資料夾的第二次嘗試拿不到鎖"
+    assert singleinstance.hand_off({"action": "add", "paths": ["D:/a.pdf"]}, wait_seconds=3)
+    assert got.wait(3) and received == [{"action": "add", "paths": ["D:/a.pdf"]}]
+
+
+def test_add_window_collects_paths_and_reports_what_will_happen(shell, tmp_path):
+    core, ui, api, _ = shell
+    note = tmp_path / "note.md"
+    note.write_text("# 筆記\n", encoding="utf-8")
+    binary = tmp_path / "pic.bin"
+    binary.write_bytes(b"\x00\x01\x02")
+    core.open_add([str(note)])
+    core.open_add([str(binary), str(note)])
+    assert "addkb" in ui.visible
+    state = api.add_state()
+    assert state["paths"] == [str(note), str(binary)], "重複的路徑只留一筆"
+    assert [(item["name"], item["kind"]) for item in state["items"]] == [("note.md", "text"), ("pic.bin", "skip")]
+    assert state["needsConversion"] is False and state["precise"]["available"] is False
+    assert ui.events("addkb", "add-state")[-1]["paths"] == state["paths"]
+
+    ui.picked = [str(tmp_path / "more.txt")]
+    assert len(api.add_pick(False)["paths"]) == 3
+    assert api.add_remove_path(str(binary))["paths"] == [str(note), str(tmp_path / "more.txt")]
+    assert api.add_submit("D:/nope", "weird")["ok"] is False
+    assert api.add_clear()["paths"] == []
+    assert api.add_submit("D:/nope", "fast") == {"ok": False, "error": "還沒有選擇要加入的檔案或資料夾"}
+    assert api.context_menu()["supported"] is False

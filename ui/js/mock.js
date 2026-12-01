@@ -57,6 +57,26 @@
       window: { hotkey: 'Ctrl+Alt+Space', after_send: 'orb' }, key_storage_encrypted: true,
     },
   };
+  const addState = {
+    paths: ['D:\\doc\\uart-timing.pdf', 'D:\\doc\\notes'],
+    items: [
+      { name: 'uart-timing.pdf', path: 'D:\\doc\\uart-timing.pdf', kind: 'convert', reason: '' },
+      { name: 'bringup.md', path: 'D:\\doc\\notes\\bringup.md', kind: 'text', reason: '' },
+      { name: 'old-spec.doc', path: 'D:\\doc\\notes\\old-spec.doc', kind: 'skip', reason: '舊格式不能直接轉，請用 Office 開啟後另存成 .docx 再加入' },
+    ],
+    truncated: false, targetsError: '', needsConversion: true,
+    targets: [
+      { name: 'sample-uart', title: 'DB1 UART 範例知識庫', target: 'D:\\kb\\sample-kb', kind: 'local', enabled: true, writable: true, reason: '' },
+      { name: 'my-notes', title: '我的筆記', target: 'D:\\kb\\my-notes', kind: 'local', enabled: true, writable: true, reason: '' },
+      { name: 'touch-driver', title: '觸控驅動移植', target: '\\\\fileserver\\share\\kb\\touch-driver.git', kind: 'shared', enabled: true, writable: false, reason: '共享知識庫是唯讀的。要加入內容，請先用 kb clone 取得工作複本，再把那個資料夾加入 Deska' },
+    ],
+    converter: { available: true, reason: '' }, precise: { available: true, reason: '' },
+    jobs: [{
+      id: 'j-demo', kb_title: '我的筆記', state: 'ready', step: '完成 1 份，等你確認是否合併', error: '',
+      messages: ['[完成] gpio.docx -> gpio.md（tables=1，paragraphs=15，images=1）', '  [檢查] 文字覆蓋通過'],
+      sources: [{ name: 'gpio.md', ok: true, pages_added: ['gpio/pin-mux', 'gpio/summary'], pages_modified: ['guide/bringup'], author_report: '來源檔 raw/gpio.md，新增 2 頁，成功。', checker_report: '檢查了 3 頁，修正 1 處位址。', error: '' }],
+    }],
+  };
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   async function play(sessionId, question) {
@@ -111,6 +131,14 @@
     open_chat: async () => {}, open_settings: async () => {}, hide_window: async () => {}, resize_input: async () => {},
     orb_click: async () => {}, open_viewer: async () => {},
     get_view: async () => { try { return JSON.parse(localStorage.getItem('deska-view')); } catch (err) { return null; } },
+    context_menu: async (enable) => { if (typeof enable === 'boolean') state.menu = enable; return { supported: true, installed: !!state.menu, error: '' }; },
+    open_add: async () => {},
+    add_state: async () => addState,
+    add_pick: async () => addState,
+    add_remove_path: async (path) => { addState.paths = addState.paths.filter((p) => p !== path); addState.items = addState.items.filter((i) => i.path !== path); return addState; },
+    add_clear: async () => { addState.paths = []; addState.items = []; return addState; },
+    add_submit: async () => { addState.paths = []; addState.items = []; addState.jobs.push({ id: 'j-new', kb_title: 'DB1 UART 範例知識庫', state: 'working', step: '整理 uart-timing.md（1/2）', error: '', messages: [], sources: [] }); return { ok: true, state: addState }; },
+    ingest_action: async (action, id) => { const job = addState.jobs.find((j) => j.id === id); if (action === 'dismiss') addState.jobs = addState.jobs.filter((j) => j.id !== id); else { job.state = action === 'merge' ? 'merged' : 'discarded'; job.step = action === 'merge' ? '已合併到知識庫' : '已捨棄，知識庫沒有變動'; } return { ok: true, message: action === 'merge' ? '已合併到「DB1 UART 範例知識庫」。' : '', state: addState }; },
     get_activity: async () => ({ running: Number(new URLSearchParams(location.search).get('running') || 1), unread: Number(new URLSearchParams(location.search).get('unread') || 0), failed: false }),
   };
 

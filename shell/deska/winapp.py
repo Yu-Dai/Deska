@@ -15,7 +15,7 @@ import webview
 from . import paths
 from .bridge import Api
 from .hotkey import HotkeyListener
-from .shellcore import WINDOW_CHAT, WINDOW_INPUT, WINDOW_ORB, WINDOW_SETTINGS, WINDOW_VIEWER, ShellCore
+from .shellcore import WINDOW_ADD, WINDOW_CHAT, WINDOW_INPUT, WINDOW_ORB, WINDOW_SETTINGS, WINDOW_VIEWER, ShellCore
 
 log = logging.getLogger("deska")
 
@@ -74,6 +74,7 @@ class WinUi:
     def __init__(self) -> None:
         self.core: ShellCore | None = None
         self._windows: dict[str, Any] = {}
+        self._visible: dict[str, bool] = {}
         self._loaded: dict[str, threading.Event] = {}
         self._input_height = INPUT_MIN_HEIGHT
         self._hotkey = HotkeyListener(self._on_hotkey)
@@ -104,6 +105,7 @@ class WinUi:
         make(WINDOW_CHAT, "chat.html", width=560, height=min(820, height - 2 * SCREEN_MARGIN), x=right - 560,
              y=y + SCREEN_MARGIN, min_size=(400, 480), text_select=True)
         make(WINDOW_SETTINGS, "settings.html", width=920, height=min(760, height - 2 * SCREEN_MARGIN), min_size=(560, 480), text_select=True)
+        make(WINDOW_ADD, "addkb.html", width=680, height=min(780, height - 2 * SCREEN_MARGIN), min_size=(520, 480), text_select=True)
         make(WINDOW_VIEWER, "viewer.html", width=min(1200, width - 2 * SCREEN_MARGIN), height=min(860, height - 2 * SCREEN_MARGIN), min_size=(480, 360))
 
     def _on_closing(self, name: str) -> bool:
@@ -132,11 +134,13 @@ class WinUi:
             return
         if name == WINDOW_INPUT:
             self._place_input()
+        self._visible[name] = True
         window.show()
 
     def hide(self, name: str) -> None:
         window = self._windows.get(name)
         if window is not None:
+            self._visible[name] = False
             window.hide()
 
     def emit(self, name: str, event: str, payload: Any) -> None:
@@ -160,8 +164,14 @@ class WinUi:
         window.move(x + (width - INPUT_WIDTH) // 2, y + height - self._input_height - INPUT_BOTTOM_GAP)
 
     def pick_folder(self) -> str | None:
-        picked = self._windows[WINDOW_SETTINGS].create_file_dialog(webview.FileDialog.FOLDER)
+        # 對話框掛在目前看得到的那個視窗底下。
+        owner = self._windows[WINDOW_ADD] if self._visible.get(WINDOW_ADD) else self._windows[WINDOW_SETTINGS]
+        picked = owner.create_file_dialog(webview.FileDialog.FOLDER)
         return str(picked[0]) if picked else None
+
+    def pick_files(self) -> list[str]:
+        picked = self._windows[WINDOW_ADD].create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True)
+        return [str(path) for path in picked] if picked else []
 
     def set_hotkey(self, hotkey: str) -> str | None:
         return self._hotkey.start(hotkey)
@@ -191,6 +201,7 @@ class WinUi:
         menu = pystray.Menu(
             pystray.MenuItem("提問", lambda: core.show_input(), default=True),
             pystray.MenuItem("開啟對話", lambda: core.open_chat(None)),
+            pystray.MenuItem("加入我的知識庫", lambda: core.open_add([])),
             pystray.MenuItem("設定", lambda: core.open_settings(None)),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("結束 Deska", lambda: self.quit()),
@@ -224,9 +235,13 @@ def run_with_commands(pending: list[dict]) -> None:
     ui.create_windows(Api(core))
 
     def handle(command: dict) -> None:
-        if command.get("action") == "settings":
+        action = command.get("action")
+        if action == "settings":
             core.open_settings(None)
-        else:
+        elif action == "add":
+            paths_to_add = command.get("paths")
+            core.open_add([str(item) for item in paths_to_add] if isinstance(paths_to_add, list) else [])
+        elif action == "ask":
             core.show_input()
 
     def after_start() -> None:

@@ -65,6 +65,9 @@ class BrowserUi:
     def set_hotkey(self, hotkey: str) -> str | None:
         return None
 
+    def pick_files(self) -> list[str]:
+        return []
+
     def set_tray_state(self, running: int, unread: int) -> None:
         return
 

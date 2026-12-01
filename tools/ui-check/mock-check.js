@@ -25,6 +25,8 @@ const server = http.createServer((req, res) => {
     ['settings-kb', '/settings.html?mock', 900, 700, 'light', 600],
     ['settings-model', '/settings.html?mock&tab=model', 900, 760, 'light', 600],
     ['settings-window-dark', '/settings.html?mock&tab=window', 900, 520, 'dark', 600],
+    ['addkb', '/addkb.html?mock', 680, 980, 'light', 600],
+    ['addkb-dark', '/addkb.html?mock', 680, 980, 'dark', 600],
     ['input', '/input.html?mock', 720, 130, 'light', 400],
     ['orb', '/orb.html?mock&unread=2', 96, 96, 'light', 700],
   ];
@@ -94,6 +96,20 @@ const server = http.createServer((req, res) => {
   if (!(await s.locator('#w-after-hint').innerText()).includes('不收起')) problems.push('送出後行為的說明沒有跟著切換');
   if (await s.locator('#tabbtn-notify').count() !== 0) problems.push('通知分頁應該已移除');
   await s.screenshot({ path: path.join(out, 'settings-window.png') });
+  // 加入我的知識庫：沒選知識庫或轉檔方式時要擋下並說明；合併後狀態更新
+  const a = await browser.newPage({ viewport: { width: 680, height: 980 } });
+  a.on('pageerror', (e) => problems.push(`addkb: ${e.message}`));
+  await a.goto(base + '/addkb.html?mock'); await a.waitForTimeout(500);
+  await a.click('#submit'); await a.waitForTimeout(100);
+  if (!(await a.locator('#submit-alert-text').innerText()).includes('選擇要加入哪個知識庫')) problems.push('沒選知識庫時沒有提示');
+  if (!(await a.locator('#target-2').isDisabled())) problems.push('共享知識庫應該不能選');
+  await a.locator('#target-0').evaluate((n) => n.click()); await a.click('#submit'); await a.waitForTimeout(100);
+  if (!(await a.locator('#submit-alert-text').innerText()).includes('選擇轉檔方式')) problems.push('沒選轉檔方式時沒有提示（不能替使用者決定）');
+  await a.locator('#mode-fast').evaluate((n) => n.click()); await a.click('#submit'); await a.waitForTimeout(300);
+  if (await a.locator('#form').isVisible()) problems.push('送出後表單應該收起');
+  if (await a.locator('#jobs .panel').count() !== 2) problems.push('送出後應該多一筆入庫工作');
+  await a.click('text=合併到知識庫'); await a.waitForTimeout(300);
+  if (!(await a.locator('#jobs').innerText()).includes('已合併')) problems.push('合併後狀態沒有更新');
   await browser.close(); server.close();
   console.log(problems.length ? problems.join('\n') : '沒有發現問題');
 })();
