@@ -207,6 +207,22 @@ body{overflow-y:auto}
   </div>
 </div>
 
+<!-- 刪除本機知識庫 -->
+<div class="dialog-backdrop" id="dlg-delete" role="dialog" aria-modal="true" aria-labelledby="dlg-delete-t">
+  <div class="dialog" style="--dialog-w:560px">
+    <div class="dialog-head"><h3 id="dlg-delete-t">刪除知識庫？</h3><button type="button" class="btn btn-ghost btn-icon btn-sm" data-close aria-label="關閉"><svg class="icon"><use href="#i-x"/></svg></button></div>
+    <div class="dialog-body">
+      <div class="alert bad"><svg class="icon"><use href="#i-alert"/></svg><div>會刪除整個資料夾，包含所有頁面、原始來源、圖片與變更紀錄。<span id="delete-recycle"></span></div></div>
+      <p><b id="delete-title"></b><br><span class="mono kb-path" id="delete-path"></span><br><span class="muted" id="delete-counts"></span></p>
+      <div class="alert warn" id="delete-unpushed" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="delete-unpushed-text"></div></div>
+      <div class="alert warn" id="delete-blocked" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="delete-blocked-text"></div></div>
+      <div class="field" id="delete-confirm-field"><label class="label" for="delete-name">為了避免誤刪，請輸入這個知識庫的代號：<span class="mono" id="delete-expected"></span></label><input class="input mono" id="delete-name" autocomplete="off" spellcheck="false"></div>
+      <div class="alert bad" id="delete-error" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="delete-error-text"></div></div>
+    </div>
+    <div class="dialog-foot"><button type="button" class="btn btn-secondary" data-close>保留知識庫</button><button type="button" class="btn btn-danger" id="delete-submit" disabled>刪除知識庫</button></div>
+  </div>
+</div>
+
 <!-- 取回共享知識庫的可編輯複本 -->
 <div class="dialog-backdrop" id="dlg-clone" role="dialog" aria-modal="true" aria-labelledby="dlg-clone-t">
   <div class="dialog" style="--dialog-w:600px">

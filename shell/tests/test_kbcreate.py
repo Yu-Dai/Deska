@@ -110,3 +110,65 @@ def test_clone_failure_keeps_the_shared_mount(tmp_path):
     result = kbmanager.clone_shared(str(tmp_path / "nope.git"), str(tmp_path / "copy"))
     assert not result.ok and "無法從" in result.message
     assert not (tmp_path / "copy").exists() or not any((tmp_path / "copy").iterdir())
+
+
+def test_delete_requires_typed_name_and_moves_folder_to_trash(tmp_path):
+    kbmanager.set_git_identity("Sam", "sam@example.invalid")
+    root = Path(kbmanager.create(**form()).message)
+    (root / "wiki" / "uart").mkdir(parents=True)
+    (root / "wiki" / "uart" / "a.md").write_text("x", encoding="utf-8")
+    (root / "raw" / "spec.md").write_text("x", encoding="utf-8")
+
+    info = kbmanager.delete_info(str(root))
+    assert (info["ok"], info["name"], info["path"], info["pages"], info["sources"], info["unpushed"]) == (True, "uart-notes", str(root), 1, 1, None)
+
+    for wrong in ("", "uart", "UART-NOTES", "uart-notes2"):
+        refused = kbmanager.delete(str(root), wrong)
+        assert not refused.ok and "uart-notes" in refused.message
+        assert root.exists() and kbmanager.find_local(str(root)) is not None, "代號不對時什麼都不能動"
+
+    done = kbmanager.delete(str(root), " uart-notes ")
+    assert done.ok, done.message
+    assert not root.exists()
+    assert kbmanager.list_knowledge_bases() == ([], "")
+    trashed = list((paths.data_dir() / "trash").iterdir())
+    assert len(trashed) == 1 and (trashed[0] / "kb.json").exists(), "資料夾是移走而不是直接消失，誤刪還救得回來"
+
+
+def test_delete_only_accepts_mounted_local_knowledge_bases(tmp_path):
+    kbmanager.set_git_identity("Sam", "sam@example.invalid")
+    stray = tmp_path / "stray"
+    (stray / "sub").mkdir(parents=True)
+    (stray / "kb.json").write_text("{}", encoding="utf-8")
+    assert not kbmanager.delete(str(stray), "anything").ok, "不在清單裡的資料夾不能刪"
+    assert not kbmanager.delete(str(Path.home()), "x").ok
+    assert not kbmanager.delete_info(str(stray))["ok"]
+    assert stray.exists()
+
+
+def test_shell_blocks_delete_while_ingest_is_pending_and_restarts_service(tmp_path, monkeypatch):
+    from test_shellcore import FakeUi
+
+    from deska.bridge import Api
+    from deska.ingest import Job, STATE_READY
+    from deska.shellcore import ShellCore
+
+    kbmanager.set_git_identity("Sam", "sam@example.invalid")
+    root = Path(kbmanager.create(**form()).message)
+    core = ShellCore(FakeUi())
+    api = Api(core)
+    try:
+        core.ingest._jobs["j1"] = Job(id="j1", kb_name="uart-notes", kb_title="UART 筆記", kb_root=str(root), inputs=[], mode="fast", state=STATE_READY)
+        info = api.kb_delete_info(str(root))
+        assert info["ok"] and "整理中或等待確認" in info["blocked"]
+        blocked = api.kb_delete(str(root), "uart-notes")
+        assert not blocked["ok"] and root.exists()
+
+        core.ingest._jobs.clear()
+        assert api.kb_delete_info(str(root))["blocked"] == ""
+        assert not api.kb_delete(str(root), "wrong")["ok"] and root.exists()
+        done = api.kb_delete(str(root), "uart-notes")
+        assert done["ok"] and "已刪除" in done["message"], done
+        assert not root.exists() and api.kb_list() == {"ok": True, "knowledgeBases": []}
+    finally:
+        core.shutdown()

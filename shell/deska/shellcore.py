@@ -464,6 +464,29 @@ class ShellCore:
             outcome["message"] = f"已取回可編輯的複本：{result.message}"
         return outcome
 
+    def kb_delete_info(self, target: str) -> dict[str, Any]:
+        info = kbmanager.delete_info(str(target))
+        if info.get("ok"):
+            busy = [job for job in self.ingest.jobs() if job["kb_root"] == info["path"] and job["state"] not in ingest.FINAL_STATES]
+            # 有整理中或等確認的入庫時先不讓刪：那些工作的暫存區掛在這個知識庫底下。
+            info["blocked"] = ("這個知識庫有整理中或等待確認的入庫。請先到「查看整理進度」完成合併或捨棄，再回來刪除"
+                               if busy else "")
+        return info
+
+    def kb_delete(self, target: str, typed_name: str) -> dict[str, Any]:
+        info = self.kb_delete_info(target)
+        if not info.get("ok"):
+            return {"ok": False, "message": info.get("message", "")}
+        if info["blocked"]:
+            return {"ok": False, "message": info["blocked"]}
+        if typed_name.strip() != info["name"]:
+            return {"ok": False, "message": f"輸入的代號不對。要刪除請輸入：{info['name']}"}
+        # 先停掉問答服務，釋放它可能開著的檔案，資料夾才搬得走；刪完再照新的清單啟動。
+        self.service.stop()
+        result = kbmanager.delete(str(target), typed_name)
+        self._restart_service()
+        return {"ok": result.ok, "message": result.message}
+
     def open_path(self, path: str) -> bool:
         """用系統預設的程式開啟知識庫裡的檔案或資料夾（例如用記事本開 SCHEMA.md）。只開已掛載知識庫底下的路徑。"""
         found, _ = kbmanager.list_knowledge_bases()

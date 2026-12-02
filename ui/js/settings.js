@@ -143,6 +143,13 @@
       remove.type = 'button';
       remove.setAttribute('data-tip', '只從清單移除，不會刪除知識庫的檔案');
       actions.appendChild(remove);
+      if (kb.kind === 'local' && kb.name && !kb.problem) {
+        const erase = node('button', 'btn btn-danger btn-sm', '刪除');
+        erase.type = 'button';
+        erase.setAttribute('data-tip', '刪除整個知識庫資料夾（會先請你確認）');
+        erase.addEventListener('click', () => openDelete(kb));
+        actions.appendChild(erase);
+      }
 
       input.addEventListener('change', async () => {
         input.disabled = true;
@@ -236,6 +243,45 @@
     if (!opened) SAM.toast(`無法自動開啟，請自己到 ${createdPath} 開啟 SCHEMA.md`, 9000);
   });
   el('created-add').addEventListener('click', () => Deska.call('open_add'));
+
+  // ---- 刪除本機知識庫 ----
+  // 刪除是救不太回來的動作：先顯示會刪掉什麼，並要求親手輸入代號，「刪除知識庫」按鈕才能按。
+
+  let deleteTarget = null;
+  let deleteExpected = '';
+
+  async function openDelete(kb) {
+    const info = await Deska.call('kb_delete_info', kb.target);
+    if (!info.ok) { SAM.toast(info.message, 9000); return; }
+    deleteTarget = kb.target;
+    deleteExpected = info.name;
+    el('delete-title').textContent = info.title;
+    el('delete-path').textContent = info.path;
+    el('delete-counts').textContent = `${info.pages} 個頁面，${info.sources} 份原始來源`;
+    el('delete-recycle').textContent = info.recycle ? '資料夾會移到資源回收筒。' : '';
+    el('delete-unpushed').hidden = !info.unpushed;
+    if (info.unpushed) el('delete-unpushed-text').textContent = `有 ${info.unpushed.count} 筆變更還沒推送到共享位置，刪除後這些變更就沒有了。`;
+    el('delete-blocked').hidden = !info.blocked;
+    el('delete-blocked-text').textContent = info.blocked || '';
+    el('delete-confirm-field').hidden = Boolean(info.blocked);
+    el('delete-expected').textContent = info.name;
+    el('delete-name').value = '';
+    el('delete-submit').disabled = true;
+    showError('delete', '');
+    SAM.openDialog('dlg-delete');
+    if (!info.blocked) el('delete-name').focus();
+  }
+
+  el('delete-name').addEventListener('input', () => {
+    el('delete-submit').disabled = el('delete-name').value.trim() !== deleteExpected || !el('delete-blocked').hidden;
+  });
+  el('delete-submit').addEventListener('click', () => busy(el('delete-submit'), async () => {
+    const outcome = await Deska.call('kb_delete', deleteTarget, el('delete-name').value);
+    if (!outcome.ok) { showError('delete', outcome.message); await refreshKnowledgeBases(); return; }
+    SAM.closeDialog(el('dlg-delete'));
+    SAM.toast(outcome.message, 8000);
+    await refreshKnowledgeBases();
+  }));
 
   // ---- 取回共享知識庫的可編輯複本 ----
 

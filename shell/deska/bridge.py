@@ -120,6 +120,16 @@ class Api:
             log.exception("kb_clone 失敗")
             return {"ok": False, "message": f"取回複本時發生未預期的錯誤：{err}"}
 
+    def kb_delete_info(self, target: str) -> dict[str, Any]:
+        return self._core.kb_delete_info(str(target))
+
+    def kb_delete(self, target: str, typed_name: str) -> dict[str, Any]:
+        try:
+            return self._core.kb_delete(str(target), str(typed_name))
+        except Exception as err:  # noqa: BLE001 - 見模組說明
+            log.exception("kb_delete 失敗")
+            return {"ok": False, "message": f"刪除時發生未預期的錯誤：{err}"}
+
     def open_path(self, path: str) -> bool:
         return self._core.open_path(str(path))
 

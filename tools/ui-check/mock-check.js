@@ -125,6 +125,20 @@ const server = http.createServer((req, res) => {
   if (!(await s.locator('#dlg-created').isVisible())) problems.push('建立成功後沒有顯示下一步');
   await s.click('#dlg-created [data-close]'); await s.waitForTimeout(200);
   if (await s.locator('.kb-item').count() !== 4) problems.push('建立後清單應該多一筆');
+  // 刪除知識庫：沒輸入正確的代號之前不能按；輸入後才刪得掉
+  const beforeDelete = await s.locator('.kb-item').count();
+  await s.locator('.kb-actions >> text=刪除').first().click(); await s.waitForTimeout(300);
+  const dialogText = await s.locator('#dlg-delete').innerText();
+  if (!dialogText.includes('D:\\kb\\sample-kb') || !dialogText.includes('12 個頁面') || !dialogText.includes('3 筆變更還沒推送') || !dialogText.includes('資源回收筒')) problems.push('刪除確認沒有顯示完整資訊：' + dialogText);
+  if (!(await s.locator('#delete-submit').isDisabled())) problems.push('還沒輸入代號，刪除按鈕應該不能按');
+  await s.fill('#delete-name', 'sample'); await s.waitForTimeout(100);
+  if (!(await s.locator('#delete-submit').isDisabled())) problems.push('代號輸入不完整，刪除按鈕應該不能按');
+  await s.screenshot({ path: path.join(out, 'settings-delete.png') });
+  await s.fill('#delete-name', 'sample-uart'); await s.waitForTimeout(100);
+  if (await s.locator('#delete-submit').isDisabled()) problems.push('輸入正確代號後，刪除按鈕應該可以按');
+  await s.click('#delete-submit'); await s.waitForTimeout(400);
+  if (await s.locator('.kb-item').count() !== beforeDelete - 1) problems.push('刪除後清單應該少一筆');
+  if (await s.locator('.kb-actions >> text=刪除').count() !== 1) problems.push('共享與有問題的知識庫不應該有刪除按鈕');
   // 取回共享知識庫的複本
   await s.click('.kb-actions >> text=取得可編輯的複本'); await s.waitForTimeout(300);
   if (!(await s.inputValue('#clone-folder')).includes('touch-driver')) problems.push('複本的預設資料夾不對');

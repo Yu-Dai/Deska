@@ -147,6 +147,8 @@
     },
     kb_clone: async (remote, folder) => { const kb = knowledgeBases.find((item) => item.target === remote); Object.assign(kb, { kind: 'local', target: folder, enabled: true, cloneFolder: '' }); return { ok: true, message: `已取回可編輯的複本：${folder}` }; },
     open_path: async () => true,
+    kb_delete_info: async (target) => { const kb = knowledgeBases.find((item) => item.target === target); return { ok: true, name: kb.name, title: kb.title, path: kb.target, pages: 12, sources: 5, unpushed: kb.unpushed || null, recycle: true, blocked: '' }; },
+    kb_delete: async (target, typed) => { const index = knowledgeBases.findIndex((item) => item.target === target); if (typed !== knowledgeBases[index].name) return { ok: false, message: '輸入的代號不對' }; const [gone] = knowledgeBases.splice(index, 1); return { ok: true, message: `已刪除「${gone.title}」，資料夾在資源回收筒，需要時可以還原` }; },
     context_menu: async (enable) => { if (typeof enable === 'boolean') state.menu = enable; return { supported: true, installed: !!state.menu, error: '' }; },
     open_add: async () => {},
     ingest_summary: async () => ({ working: 1, ready: 1, failed: 0, step: '「我的筆記」：整理 gpio.md（1/2）' }),

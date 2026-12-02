@@ -234,3 +234,81 @@ def unpushed(root: str) -> dict | None:
         return None
     change_dir = f'cd /d "{root}"' if os.name == "nt" else f'cd "{root}"'
     return {"count": ahead, "origin": origin, "path": root, "commands": [change_dir, kb_command("push")]}
+
+
+# ---- 刪除本機知識庫 ----
+
+_MIN_PATH_PARTS = 3  # 例如 C:\Users\x：比這更淺的路徑（磁碟根目錄、使用者資料夾）一律不刪
+
+
+def find_local(target: str) -> KnowledgeBase | None:
+    """在掛載清單裡找這個本機知識庫。只有清單裡的才能刪，不接受任意路徑。"""
+    found, _ = list_knowledge_bases()
+    wanted = os.path.normcase(os.path.abspath(target))
+    return next((kb for kb in found if kb.kind == "local" and os.path.normcase(os.path.abspath(kb.target)) == wanted), None)
+
+
+def delete_info(target: str) -> dict:
+    """刪除前給使用者看的資訊：位置、有幾頁、有沒有還沒推送的變更。"""
+    kb = find_local(target)
+    if kb is None:
+        return {"ok": False, "message": "找不到這個本機知識庫，可能已經被移除"}
+    root = Path(kb.target)
+    pages = sum(1 for _ in (root / "wiki").rglob("*.md")) if (root / "wiki").is_dir() else 0
+    sources = sum(1 for item in (root / "raw").rglob("*") if item.is_file() and item.name != ".gitkeep") if (root / "raw").is_dir() else 0
+    return {"ok": True, "name": kb.name, "title": kb.title or kb.name, "path": str(root), "pages": pages, "sources": sources,
+            "unpushed": unpushed(kb.target), "recycle": os.name == "nt"}
+
+
+def _move_to_trash(folder: Path) -> str:
+    """把資料夾移到資源回收筒（Windows），誤刪時還救得回來。成功回傳空字串，失敗回傳原因。"""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        class FileOperation(ctypes.Structure):
+            _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR), ("pTo", wintypes.LPCWSTR),
+                        ("fFlags", ctypes.c_uint16), ("fAnyOperationsAborted", wintypes.BOOL), ("hNameMappings", ctypes.c_void_p),
+                        ("lpszProgressTitle", wintypes.LPCWSTR)]
+
+        fo_delete, allow_undo, no_confirmation, silent, no_error_ui = 0x0003, 0x0040, 0x0010, 0x0004, 0x0400
+        # 路徑清單要用兩個結尾的空字元表示結束。
+        operation = FileOperation(None, fo_delete, str(folder) + "\0\0", None, allow_undo | no_confirmation | silent | no_error_ui, False, None, None)
+        code = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(operation))
+        if code != 0 or operation.fAnyOperationsAborted or folder.exists():
+            return f"Windows 沒有完成刪除（代碼 {code}）。可能有程式正在使用裡面的檔案"
+        return ""
+    # 其他作業系統只用於開發與測試：移到 Deska 資料夾底下的 trash。
+    import shutil
+    import time
+
+    trash = paths.data_dir() / "trash"
+    trash.mkdir(parents=True, exist_ok=True)
+    try:
+        shutil.move(str(folder), str(trash / f"{folder.name}-{time.strftime('%Y%m%d-%H%M%S')}"))
+    except OSError as err:
+        return str(err)
+    return ""
+
+
+def delete(target: str, typed_name: str) -> KbResult:
+    """刪除本機知識庫：先從清單移除，再把資料夾移到資源回收筒。
+
+    typed_name 是使用者在確認對話框裡親手輸入的代號，必須和知識庫的代號完全一樣，避免誤按。
+    呼叫前，使用這個知識庫的服務要先停掉或重啟（由 shellcore 處理），否則檔案可能被佔用。"""
+    kb = find_local(target)
+    if kb is None:
+        return KbResult(False, "找不到這個本機知識庫，可能已經被移除")
+    if not kb.name or typed_name.strip() != kb.name:
+        return KbResult(False, f"輸入的代號不對。要刪除請輸入：{kb.name}")
+    root = Path(kb.target).resolve()
+    if len(root.parts) < _MIN_PATH_PARTS or not (root / "kb.json").exists() or root == Path.home().resolve():
+        return KbResult(False, f"{root} 看起來不是一個獨立的知識庫資料夾，為了安全不刪除。請自行確認後手動處理")
+    removed = remove(kb.target)
+    if not removed.ok:
+        return KbResult(False, f"無法從清單移除：{removed.message}")
+    problem = _move_to_trash(root)
+    if problem:
+        return KbResult(False, f"已經從清單移除，但資料夾沒有刪掉：{problem}。請關閉正在使用它的程式後，自己刪除 {root}")
+    where = "資源回收筒" if os.name == "nt" else "Deska 資料夾的 trash"
+    return KbResult(True, f"已刪除「{kb.title or kb.name}」，資料夾在{where}，需要時可以還原")
