@@ -30,6 +30,10 @@ _PAGE_LINE = re.compile(r"^- \[\[(?P<id>[^\]|]+)\]\]\s*(?P<rest>.*)$")
 _UNSAFE_CACHE_CHARS = re.compile(r"[^A-Za-z0-9._-]")
 
 
+# watched：上次整理目錄時看了哪些 index.md；written：當時這些檔案的狀態。
+_state: dict = {"watched": [], "written": None}
+
+
 @dataclass
 class Entry:
     name: str
@@ -116,11 +120,15 @@ def collect() -> list[Entry]:
     if error:
         return []
     entries = []
+    watched: list[Path] = []
+    _state["watched"] = watched
     for kb in found:
         if not kb.enabled or not kb.name or kb.problem:
             continue
+        index = _root_of(kb) / "index.md"
+        watched.append(index)
         try:
-            categories = parse_index((_root_of(kb) / "index.md").read_text(encoding="utf-8"))
+            categories = parse_index(index.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError):
             categories = {}
         entries.append(Entry(name=kb.name, title=kb.title or kb.name, categories=categories))
@@ -137,4 +145,22 @@ def write(context_length: int | None) -> Path:
     """把目錄寫成檔案交給問答服務。不用環境變數直接帶，是因為 Windows 的環境變數有長度上限。"""
     target = paths.data_dir() / "kb-catalog.md"
     target.write_text(build(context_length), encoding="utf-8")
+    _state["written"] = fingerprint()
     return target
+
+
+def fingerprint() -> str:
+    """目前各知識庫目錄檔的狀態（修改時間與大小）。只看檔案資訊、不讀內容，可以常常呼叫。"""
+    parts = []
+    for index in _state["watched"]:
+        try:
+            info = index.stat()
+            parts.append(f"{index}|{info.st_mtime_ns}|{info.st_size}")
+        except OSError:
+            parts.append(f"{index}|missing")
+    return "\n".join(parts)
+
+
+def is_stale() -> bool:
+    """上次寫出目錄之後，有沒有知識庫的目錄檔變了（例如在 Deska 以外入庫，或共享知識庫同步到新版）。"""
+    return _state["written"] is not None and fingerprint() != _state["written"]

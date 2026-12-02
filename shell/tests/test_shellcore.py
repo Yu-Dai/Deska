@@ -273,3 +273,39 @@ def test_add_window_collects_paths_and_reports_what_will_happen(shell, tmp_path)
     assert api.add_clear()["paths"] == []
     assert api.add_submit("D:/nope", "fast") == {"ok": False, "error": "還沒有選擇要加入的檔案或資料夾"}
     assert api.context_menu()["supported"] is False
+
+
+@NEEDS_NODE
+def test_catalog_refreshes_when_knowledge_base_changes_outside_deska(shell, tmp_path):
+    import shutil as files
+    from deska import kbmanager
+
+    core, ui, api, configure = shell
+    kb_root = tmp_path / "kb"
+    files.copytree(llm_wiki_dir() / "examples" / "sample-kb", kb_root)
+    assert kbmanager.add(str(kb_root)).ok
+    fake = configure(lambda body, index: {"text": "好", "delay": 1.5 if index == 1 else 0})
+    core.catalog_check_seconds = 0.2
+    core.start()
+    wait_until(lambda: core.service.running)
+
+    assert api.submit({"text": "第一題"})["ok"]
+    wait_until(lambda: api.get_activity()["running"] == 0)
+    assert "新加的頁面" not in fake.requests[0]["body"]["messages"][0]["content"]
+    generation = core.service.generation
+
+    # 模擬在 Deska 以外入庫：目錄檔多了一頁。這時剛好有一題正在回答，要等它結束才更新。
+    assert api.submit({"text": "第二題"})["ok"]
+    index = kb_root / "index.md"
+    index.write_text(index.read_text(encoding="utf-8") + "- [[uart/new-page]] 新加的頁面 — 在別處入庫的\n", encoding="utf-8")
+    threading.Event().wait(0.8)
+    assert core.service.generation == generation, "回答進行中不重啟"
+    wait_until(lambda: api.get_activity()["running"] == 0)
+    wait_until(lambda: core.service.generation > generation and core.service.running)
+
+    assert api.submit({"text": "第三題"})["ok"]
+    wait_until(lambda: api.get_activity()["running"] == 0)
+    assert "- uart/new-page：新加的頁面 — 在別處入庫的" in fake.requests[-1]["body"]["messages"][0]["content"]
+    stable = core.service.generation
+    threading.Event().wait(0.8)
+    assert core.service.generation == stable, "目錄沒變時不會一直重啟"

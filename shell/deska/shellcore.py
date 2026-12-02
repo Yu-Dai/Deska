@@ -8,7 +8,7 @@ import logging
 import threading
 from typing import Any, Protocol
 
-from . import __version__, contextmenu, converter, ingest, kbmanager, paths
+from . import __version__, catalog, contextmenu, converter, ingest, kbmanager, paths
 from . import settings as settings_module
 from .client import ApiError
 from .modeltest import test_model
@@ -24,6 +24,8 @@ WINDOW_VIEWER = "viewer"
 WINDOW_CHAT = "chat"
 WINDOW_SETTINGS = "settings"
 WINDOW_ADD = "addkb"
+# 每隔多久檢查一次知識庫的目錄有沒有在 Deska 以外被更新。只看檔案的修改時間，成本很低。
+CATALOG_CHECK_SECONDS = 60
 
 
 class Ui(Protocol):
@@ -58,6 +60,8 @@ class ShellCore:
         self.ingest = ingest.IngestManager(lambda: self.settings, self._on_ingest_change)
         self._add_paths: list[str] = []
         self._ingest_states: dict[str, str] = {}
+        self._stop = threading.Event()
+        self.catalog_check_seconds = CATALOG_CHECK_SECONDS
 
     # ---- 啟動與結束 ----
 
@@ -69,6 +73,18 @@ class ShellCore:
             threading.Thread(target=self._start_service_quietly, name="deska-service-start", daemon=True).start()
         else:
             self.open_settings("model")
+        threading.Thread(target=self._watch_catalog, name="deska-catalog-watch", daemon=True).start()
+
+    def _watch_catalog(self) -> None:
+        """知識庫在 Deska 以外被更新時（例如用 Kilo Code 入庫、共享知識庫同步到新版），
+        重啟問答服務讓系統提示裡的目錄跟上。有回答正在進行時先不動，等空閒再更新。"""
+        while not self._stop.wait(self.catalog_check_seconds):
+            try:
+                if self.service.running and catalog.is_stale() and self.coordinator.running_count() == 0:
+                    log.info("知識庫目錄有更新，重新載入")
+                    self._restart_service()
+            except Exception:  # noqa: BLE001 - 背景檢查出錯不能影響主要功能，下一輪再試
+                log.exception("檢查知識庫目錄時發生錯誤")
 
     def _start_service_quietly(self) -> None:
         try:
@@ -80,6 +96,7 @@ class ShellCore:
         self._publish_state()
 
     def shutdown(self) -> None:
+        self._stop.set()
         self.ingest.stop()
         self.coordinator.stop()
 
