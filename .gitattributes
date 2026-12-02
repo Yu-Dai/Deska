@@ -1,3 +1,5 @@
 agent/vendor/deps.mjs -diff -text
 ui/vendor/*.js -diff
 ui/assets/vendor/*.js -diff
+packaging/*.ps1 text eol=crlf
+packaging/*.cmd text eol=crlf

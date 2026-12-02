@@ -1,6 +1,6 @@
 # PyInstaller 設定：產生 dist/Deska/ 資料夾（不是單一 exe，啟動較快，也較不會被防毒攔）。
 # 由 packaging/build.ps1 呼叫；執行前 runtime/ 要先準備好（Node 與 llm-wiki）。
-# 注意：這份設定尚未在 Windows 上實際執行過。
+# 注意：這份設定在 Linux 上試打包過（可啟動、--check 可執行），尚未在 Windows 上實際執行過。
 import os
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
@@ -21,7 +21,9 @@ def tree(relative, skip=()):
 datas = (
     tree("ui")
     + tree("agent", skip=("sessions", "test", "node_modules"))
-    + tree("runtime", skip=("test", "examples", ".git"))
+    # runtime/ 由 build.ps1 準備，裡面已經只有要帶走的東西。這裡不能再依名稱略過資料夾：
+    # llm-wiki 的 node_modules 裡可能有剛好叫 test 的資料夾，略過會讓套件壞掉。
+    + tree("runtime", skip=(".git", "__pycache__"))
 )
 
 analysis = Analysis(

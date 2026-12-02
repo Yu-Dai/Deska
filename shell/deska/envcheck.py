@@ -84,6 +84,10 @@ def check_converter() -> str:
     available, reason = converter.tomd_available()
     if not available:
         raise Failed(reason + "。沒有它仍可加入文字檔，但 PDF 與 Office 檔無法轉檔")
+    # 真的把轉檔腳本載入一次：打包後它用到的模組有沒有一起帶進來，只有實際載入才知道。
+    code, output = converter._run_tomd(["--help"], "")  # noqa: SLF001 - 同一個套件內的檢查
+    if code != 0 or "to_markdown" not in output:
+        raise Failed(f"轉檔腳本無法載入：{output.strip()[-300:]}")
     try:
         import pdfplumber  # noqa: F401
         import pypdfium2  # noqa: F401
