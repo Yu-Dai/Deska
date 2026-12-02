@@ -16,6 +16,7 @@ const TOKENS_PER_STEP_BUDGET = 60_000;
 // 入庫的步驟比問答多（讀來源、寫多頁、修到通過驗證），上限給得比問答寬。
 const INGEST_MAX_STEPS = 80;
 const INGEST_MAX_MINUTES = 45;
+const KB_MAX_OUTPUT_CHARS = 60_000;
 
 function positiveInt(value: string | undefined): number | null {
   const parsed = Number(value);
@@ -30,10 +31,11 @@ const maxContextTokens = contextLength
 
 const SYSTEM_PROMPT = [
   '你負責維護一個 LLM Wiki 知識庫，照 wiki-maintain skill 的規則工作。開始前先用 load_skill 載入 wiki-maintain。',
-  '這裡沒有終端機，和 skill 的說明有三點不同：',
-  '1. 所有 kb 指令都用 kb 工具執行，args 填 kb 後面的部分。知識庫位置已經固定，不要加 --kb。',
-  '2. 新增或修改頁面用 write_page（一次寫整個檔案），讀頁面用 read_page，列出頁面用 list_pages。',
-  '3. 你沒有辦法開 subagent，也不需要：你收到的任務已經指定你是作者或檢查者，只做那個角色的事。',
+  '這裡沒有終端機，也沒有一般的讀檔寫檔工具，和 skill 的說明有四點不同：',
+  '1. 所有 kb 指令都用 kb 工具執行，args 填 kb 後面的部分。kb 已經安裝好、一定可以用，不需要先執行 kb --help 確認。知識庫位置已經固定，不要加 --kb。',
+  '2. 知識庫裡的檔案用 read_page 讀，路徑從知識庫根目錄寫起：SCHEMA.md、index.md、wiki/<分類>/<名稱>.md。不要寫絕對路徑，也不要猜資料夾在哪裡。',
+  '3. 新增或修改頁面用 write_page（一次寫整個檔案），列出頁面用 list_pages。來源（raw/）的內容由 kb ingest start、kb ingest part、kb resolve 提供。',
+  '4. 你沒有辦法開 subagent，也不需要：你收到的任務已經指定你是作者或檢查者，只做那個角色的事。skill 裡「派工者」「建立新的知識庫」「共享知識庫」的部分和你無關。',
   '只寫來源裡有的內容。kb 的輸出會告訴你下一步，照輸出的「下一步」做。',
 ].join('\n');
 
@@ -43,8 +45,9 @@ export default defineConfig({
   systemPrompt: SYSTEM_PROMPT,
   sessionsDir: env.DESKA_SESSIONS_DIR ?? './sessions-ingest',
   skillsDirs: env.DESKA_SKILLS_DIR ? [env.DESKA_SKILLS_DIR] : [],
-  // read_file 只用來分段讀回過長的工具輸出（例如很長的來源內容）。不提供寫檔與執行指令。
-  builtinTools: ['read_file'],
+  // 不提供骨幹內建的檔案工具。它們以「這段對話自己的暫存資料夾」為基準，系統提示也會寫出那個資料夾的路徑，
+  // 模型會以為知識庫在那裡而去讀一個空資料夾。知識庫的檔案一律透過上面的自訂工具存取。
+  builtinTools: false,
   tools: createKbTools({ workspace, node: process.execPath, kbCli }),
   subagents: { enabled: false },
   // 沒有人在旁邊核准；工具本身已經把能做的事限制在這一次入庫的工作區內。
@@ -53,5 +56,6 @@ export default defineConfig({
     maxOutputTokens, maxSteps: INGEST_MAX_STEPS, maxTurnMs: INGEST_MAX_MINUTES * MS_PER_MINUTE,
     maxTurnTokens: INGEST_MAX_STEPS * TOKENS_PER_STEP_BUDGET,
   },
-  context: { maxContextTokens, sendImages: env.DESKA_SEND_IMAGES !== '0' },
+  // kb 的輸出本身有長度上限（來源一段最多 300 行），所以直接給模型，不截斷成「請另外讀檔」。
+  context: { maxContextTokens, maxInlineToolOutputChars: KB_MAX_OUTPUT_CHARS, sendImages: env.DESKA_SEND_IMAGES !== '0' },
 });

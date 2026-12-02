@@ -11,6 +11,7 @@ const KB_TIMEOUT_MS = 120_000;
 const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 const MAX_PAGE_CHARS = 200_000;
 const WIKI_DIR = 'wiki';
+const READABLE_FILES = new Set(['SCHEMA.md', 'index.md', 'log.md', 'kb.json']);
 const PAGE_PATH_PATTERN = /^wiki\/[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
 
 // 允許的 kb 指令。不在這裡的（init、share、push、pull、clone、mount、config、undo、trust…）一律拒絕：
@@ -27,6 +28,15 @@ const ALLOWED: Record<string, readonly string[] | null> = {
   info: null,
 };
 const FORBIDDEN_FLAGS = ['--kb', '--config', '--trust', '--yes'];
+// wiki-maintain skill 的第一步是「先執行 kb --help 確認指令可以用」。這裡一定可以用，所以直接回覆可以繼續，
+// 不要回錯誤：skill 寫著指令不能用時要停下來請使用者安裝，回錯誤會讓模型以為真的不能用。
+const HELP_WORDS = new Set(['--help', '-h', 'help']);
+const HELP_REPLY = [
+  'kb 指令可以使用，不需要安裝任何東西，可以直接開始。',
+  '這裡可用的指令：ingest start [來源檔]、ingest part <N>、ingest keep <頁面代號>、ingest commit、ingest status、ingest abort、',
+  'resolve <來源引用>、validate <頁面檔>、search <關鍵字>、lint、test add / remove、commit "<說明>"、info、check。',
+  '知識庫位置已經固定，不要加 --kb。',
+].join('\n');
 
 /** 把一行指令拆成參數。支援單引號與雙引號，不經過 shell，所以 ; | & 之類的符號沒有特殊意義。 */
 export function splitArgs(line: string): string[] | string {
@@ -103,6 +113,7 @@ export function createKbTools(options: { workspace: string; node: string; kbCli:
       const line = input.args.trim().replace(/^kb\s+/, '');
       const args = splitArgs(line);
       if (typeof args === 'string') throw new Error(args);
+      if (args.length > 0 && HELP_WORDS.has(args[0])) return HELP_REPLY;
       const problem = checkKbArgs(args);
       if (problem) throw new Error(problem);
       return await new Promise<string>((done) => {
@@ -143,13 +154,23 @@ export function createKbTools(options: { workspace: string; node: string; kbCli:
 
   const readPage = defineTool({
     name: 'read_page',
-    description: '讀取知識庫內的一個檔案：wiki/ 的頁面、SCHEMA.md、index.md。要看來源的內容請用 kb 工具（ingest start、ingest part、resolve）。',
+    description: '讀取知識庫內的一個檔案：SCHEMA.md、index.md、wiki/ 的頁面。路徑從知識庫根目錄寫起（例如 SCHEMA.md、wiki/uart/baud-rate.md），不要寫絕對路徑。要看來源（raw/）的內容請用 kb 工具（ingest start、ingest part、resolve）。',
     risk: 'read',
-    inputSchema: z.object({ path: z.string().describe('例如 wiki/uart/baud-rate.md 或 SCHEMA.md') }),
+    inputSchema: z.object({ path: z.string().describe('例如 SCHEMA.md 或 wiki/uart/baud-rate.md') }),
     async execute(input: { path: string }) {
-      const path = input.path.trim().replace(/\\/g, '/');
-      if (!(path.startsWith(`${WIKI_DIR}/`) || path === 'SCHEMA.md' || path === 'index.md')) {
-        throw new Error('只能讀 wiki/ 裡的頁面、SCHEMA.md、index.md');
+      let path = input.path.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+      // 模型有時會自己拼出絕對路徑。落在這個知識庫裡的就換算成相對路徑照常讀；其他的說明正確寫法。
+      const root = realpathSync(workspace).replace(/\\/g, '/');
+      const lowered = path.toLowerCase();
+      if (lowered.startsWith(`${root.toLowerCase()}/`)) path = path.slice(root.length + 1);
+      else if (/^([a-z]:)?\//i.test(path)) {
+        const tail = path.match(/(?:^|\/)(wiki\/.+|SCHEMA\.md|index\.md)$/);
+        if (!tail) throw new Error(`不要用絕對路徑。路徑從知識庫根目錄寫起，例如 SCHEMA.md、wiki/uart/baud-rate.md。目前的頁面：${listPages(workspace).join('、') || '（還沒有頁面）'}`);
+        path = tail[1];
+      }
+      if (path.startsWith('raw/')) throw new Error('來源檔不用 read_page 讀。請用 kb 工具：ingest start <來源檔> 會給內容，較長的用 ingest part <N> 讀下一段，查某一段用 resolve <來源引用>');
+      if (!(path.startsWith(`${WIKI_DIR}/`) || READABLE_FILES.has(path))) {
+        throw new Error('只能讀 SCHEMA.md、index.md、wiki/ 裡的頁面。路徑從知識庫根目錄寫起');
       }
       const target = insideWorkspace(workspace, path);
       if (!target || !existsSync(target) || !statSync(target).isFile()) {

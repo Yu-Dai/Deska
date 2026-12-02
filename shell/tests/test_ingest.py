@@ -152,7 +152,9 @@ def test_ingest_in_worktree_then_merge(lab):
 
     # 工具只會被問答以外的入庫服務使用：確認模型拿到的是受限的工具
     names = [tool["function"]["name"] for tool in fake.requests[0]["body"]["tools"]]
-    assert set(names) == {"kb", "write_page", "read_page", "list_pages", "read_file", "load_skill"}
+    assert set(names) == {"kb", "write_page", "read_page", "list_pages", "load_skill"}
+    system = fake.requests[0]["body"]["messages"][0]["content"]
+    assert "workspace" not in system, "系統提示不能提到對話的暫存資料夾，模型會誤以為知識庫在那裡"
 
     ok, message = manager.merge(job_id)
     assert ok, message

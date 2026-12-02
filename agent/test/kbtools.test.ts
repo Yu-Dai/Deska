@@ -40,7 +40,13 @@ test('write_page 只能寫 wiki/<分類>/<名稱>.md，read_page 讀不到工作
     }
     assert.equal(await readPage.execute({ path: 'SCHEMA.md' }, CONTEXT), '規則');
     assert.equal(await readPage.execute({ path: 'wiki/uart/baud-rate.md' }, CONTEXT), 'c');
-    for (const path of ['../secret', 'raw/x.md', 'wiki/../../etc/passwd', 'kb.json']) {
+    // 模型常自己拼絕對路徑：在知識庫裡的照常讀；猜錯資料夾但結尾看得出是哪個檔案的，也讀得到
+    assert.equal(await readPage.execute({ path: join(workspace, 'SCHEMA.md') }, CONTEXT), '規則');
+    assert.equal(await readPage.execute({ path: 'C:\\Users\\x\\AppData\\Local\\Deska\\sessions\\s1\\workspace\\SCHEMA.md' }, CONTEXT), '規則');
+    assert.equal(await readPage.execute({ path: '/somewhere/else/wiki/uart/baud-rate.md' }, CONTEXT), 'c');
+    await assert.rejects(() => readPage.execute({ path: 'raw/x.md' }, CONTEXT), /kb 工具/);
+    await assert.rejects(() => readPage.execute({ path: '/etc/passwd' }, CONTEXT), /不要用絕對路徑/);
+    for (const path of ['../secret', 'wiki/../../etc/passwd', 'secrets.txt']) {
       await assert.rejects(() => readPage.execute({ path }, CONTEXT), undefined, path);
     }
   } finally {
@@ -55,6 +61,12 @@ test('kb 工具拒絕白名單以外的指令，並回傳指令輸出與結束�
     writeFileSync(fakeCli, 'console.log(JSON.stringify(process.argv.slice(2))); process.exit(process.argv.includes("lint") ? 1 : 0);');
     const [kb] = createKbTools({ workspace, node: process.execPath, kbCli: fakeCli });
     await assert.rejects(() => kb.execute({ args: 'push' }, CONTEXT), /不能執行 kb push/);
+    // skill 的第一步是 kb --help：要回「可以用」，不能回錯誤（否則模型會照 skill 停下來請使用者安裝）
+    for (const args of ['--help', 'kb --help', '-h', 'help']) {
+      const reply = await kb.execute({ args }, CONTEXT) as string;
+      assert.match(reply, /kb 指令可以使用/);
+      assert.doesNotMatch(reply, /結束碼/);
+    }
     const ok = await kb.execute({ args: 'kb ingest start raw/spec.md' }, CONTEXT) as string;
     assert.match(ok, /"--kb"/);
     assert.match(ok, /"ingest","start","raw\/spec.md"\]/);
