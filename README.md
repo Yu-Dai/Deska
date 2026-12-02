@@ -10,7 +10,7 @@ Agent 本體沿用 MySkill_Repo 的 AgentCreator 骨幹，介面風格依 sam-br
 | 項目 | 狀態 |
 | --- | --- |
 | Agent 服務（骨幹加上圖片、附件、輸出上限、內建工具開關；問答與入庫兩份設定） | 可用，61 項測試通過 |
-| 殼層核心：設定、金鑰加密、服務管理、任務協調、知識庫掛載 | 可用，39 項測試通過（含真實啟動服務與 wiki MCP 的端到端測試） |
+| 殼層核心：設定、金鑰加密、服務管理、任務協調、知識庫掛載 | 可用，46 項測試通過（含真實啟動服務與 wiki MCP 的端到端測試） |
 | 介面：輸入框、呼吸圖示、聊天面板、放大檢視、設定頁 | 可用，已在瀏覽器實測（示範資料與真實後端各一輪） |
 | Windows 視窗、系統匣、全域熱鍵（`winapp.py`、`hotkey.py`） | 已在 Windows 11 實際使用過 |
 | 打包腳本（`packaging/`） | **已寫好，尚未在 Windows 上執行過** |
@@ -30,6 +30,7 @@ shell/deska/   殼層（Python）
   service.py     啟動與停止背景的 Agent 服務
   client.py      Agent 服務的 HTTP 用戶端
   kbmanager.py   知識庫掛載（包裝 kb mount 指令）
+  catalog.py     放進系統提示的知識庫目錄（有預算上限）
   converter.py   把要加入的檔案準備成文字檔（PDF、Office 用 to-markdown 轉）
   ingest.py      入庫流程：worktree、派工給作者與檢查者、合併或捨棄
   contextmenu.py 檔案總管右鍵選單
@@ -46,6 +47,9 @@ tools/ui-check 介面的自動化檢查
 - 模型金鑰用 Windows DPAPI 加密後存在 `%LOCALAPPDATA%\Deska\settings.json`，啟動服務時才以環境變數交給子行程，不寫進其他檔案。
 - 知識庫掛載設定是 Deska 自己的 `%LOCALAPPDATA%\Deska\wiki-config.json`，不動 `~/.llm-wiki/config.json`，所以不影響 Kilo Code。
 - 開關知識庫或改模型設定會重啟 Agent 服務；進行中的對話重啟後接著做。
+- 問答服務啟動時，殼層會把已啟用知識庫的目錄放進系統提示（`catalog.py`）：100 頁以內的知識庫列出每一頁的代號、標題、摘要，
+  更大的只列分類。目錄最多佔 context length 的 15%（沒填時約 8000 token），超過就從最大的知識庫開始降成只列分類。
+  入庫合併、開關知識庫後會重啟服務來更新目錄；在 Deska 以外修改知識庫（例如用 Kilo Code 入庫）要重新啟動 Deska 目錄才會更新，但搜尋與閱讀不受影響。
 
 ## 第一次在 Windows 上執行
 

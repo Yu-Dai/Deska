@@ -9,7 +9,7 @@ import subprocess
 import threading
 from typing import Callable
 
-from . import kbmanager, paths
+from . import catalog, paths
 from .settings import Settings
 
 STARTUP_TIMEOUT_SECONDS = 40
@@ -40,7 +40,7 @@ def build_env(settings: Settings, token: str) -> dict[str, str]:
         "DESKA_SEND_IMAGES": "1" if model.supports_images else "0",
         "DESKA_MAX_TURN_MINUTES": str(model.max_turn_minutes or ""),
         "DESKA_MAX_STEPS": str(model.max_steps or ""),
-        "DESKA_KB_SUMMARY": kbmanager.mounted_summary(),
+        "DESKA_KB_CATALOG_FILE": str(catalog.write(model.context_length)),
         "DESKA_SESSIONS_DIR": str(paths.sessions_dir()),
         "LLM_WIKI_CONFIG": str(paths.wiki_config_file()),
         # 服務只連本機與公司內的模型閘道；避免 Node 把 127.0.0.1 也送進系統代理。
@@ -57,7 +57,7 @@ def build_env(settings: Settings, token: str) -> dict[str, str]:
 def build_ingest_env(settings: Settings, token: str, workspace: str) -> dict[str, str]:
     """入庫服務的環境變數：同一組模型設定，加上這一次入庫的工作區。"""
     env = build_env(settings, token)
-    for name in ("DESKA_WIKI_MCP", "DESKA_WIKI_CONFIG", "DESKA_KB_SUMMARY", "DESKA_CUSTOM_PROMPT"):
+    for name in ("DESKA_WIKI_MCP", "DESKA_WIKI_CONFIG", "DESKA_KB_CATALOG_FILE", "DESKA_CUSTOM_PROMPT"):
         env.pop(name, None)
     env.update({
         "DESKA_INGEST_WORKSPACE": workspace,

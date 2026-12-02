@@ -107,14 +107,6 @@ def list_knowledge_bases() -> tuple[list[KnowledgeBase], str]:
     return parse_mount_list(result.message), ""
 
 
-def mounted_summary() -> str:
-    """已掛載知識庫的清單，一行一個。啟動 Agent 服務時放進系統提示，模型就不用每個問題都先查一次有哪些知識庫。"""
-    found, error = list_knowledge_bases()
-    if error:
-        return ""
-    return "\n".join(f"- {kb.name}：{kb.title}" for kb in found if kb.enabled and kb.name and not kb.problem)
-
-
 def add(path: str, trust: bool = False) -> KbResult:
     target = path.strip().strip('"')
     if not target:

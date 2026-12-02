@@ -303,6 +303,9 @@ class ShellCore:
             self.ingest.dismiss(job_id)
             ok, message = True, ""
         self._publish_activity()
+        if action == "merge" and ok:
+            # 知識庫多了頁面：重啟問答服務，讓系統提示裡的目錄跟著更新。進行中的回答會接續。
+            threading.Thread(target=self._restart_service, name="deska-service-restart", daemon=True).start()
         return {"ok": ok, "message": message, "state": self.add_state()}
 
     def _on_ingest_change(self, job: ingest.Job) -> None:
