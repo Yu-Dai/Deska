@@ -57,6 +57,9 @@ class Api:
     def orb_click(self) -> None:
         self._core.orb_click()
 
+    def reset_positions(self) -> dict[str, Any]:
+        return self._core.reset_positions()
+
     def orb_drag(self, dx: Any, dy: Any, done: bool = False) -> None:
         try:
             self._core.orb_drag(int(dx), int(dy), bool(done))

@@ -91,6 +91,7 @@
     SAM.toast(result.message, result.ok ? 3600 : 12000);
   }));
 
+  el('w-reset').addEventListener('click', async () => { await Deska.call('reset_positions'); SAM.toast('已放回預設位置'); });
   el('w-after').addEventListener('change', (event) => { afterSend = event.detail; showAfterSend(); });
 
   // ---- 知識庫 ----

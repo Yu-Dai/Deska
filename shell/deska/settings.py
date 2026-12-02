@@ -15,7 +15,9 @@ AFTER_SEND_STAY = "stay"
 AFTER_SEND_CHOICES = (AFTER_SEND_ORB, AFTER_SEND_HIDE, AFTER_SEND_STAY)
 DEFAULT_MAX_TURN_MINUTES = 30
 DEFAULT_MAX_STEPS = 60
-DEFAULT_REQUEST_TIMEOUT_SECONDS = 120
+# 模型在輸出很長的內容（例如寫一整頁）時，有些閘道會整段產生完才送出，中間一兩分鐘沒有資料是正常的。
+# 所以預設給得寬一點；每個請求都用新連線之後，這個時限只是最後一道防線。
+DEFAULT_REQUEST_TIMEOUT_SECONDS = 300
 MAX_PARALLEL_INGEST = 5
 DEFAULT_HOTKEY = "Ctrl+Alt+Space"
 
@@ -50,6 +52,9 @@ class WindowSettings:
     # 呼吸圖示被使用者拖到的位置（螢幕座標）。None 表示還沒拖過，用預設的右下角。
     orb_x: int | None = None
     orb_y: int | None = None
+    # 輸入框被拖到的位置：左邊界與下邊界（輸入框變高時往上長，所以記下邊界）。
+    input_x: int | None = None
+    input_bottom: int | None = None
 
 
 @dataclass
@@ -76,7 +81,7 @@ def _positive_int(value: Any) -> int | None:
     return number if number > 0 else None
 
 
-_COORDINATE_FIELDS = ("orb_x", "orb_y")
+_COORDINATE_FIELDS = ("orb_x", "orb_y", "input_x", "input_bottom")
 _INT_FIELDS = ("context_length", "max_output_tokens", "max_turn_minutes", "max_steps", "request_timeout_seconds", "max_parallel_ingest")
 
 

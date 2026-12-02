@@ -48,6 +48,8 @@ STOP_BY_SHUTDOWN = "Deska 上次關閉時這筆工作還在進行"
 GIT_TIMEOUT_SECONDS = 120
 KB_TIMEOUT_SECONDS = 300
 REPORT_CHARS = 1200
+# 模型回應到一半中斷（網路或閘道的問題）時，接續同一段對話再試幾次。接續不會重做已經完成的步驟。
+ERROR_RESUMES = 2
 _INGEST_STATE_FILE = ".kb/ingest-state.json"
 _CREATE_NO_WINDOW = 0x08000000
 
@@ -645,7 +647,7 @@ class IngestManager:
         except (ApiError, OSError) as err:
             self._check_stop(job)
             return "error", f"無法交辦：{err}"
-        last_seq, report, error, steps = 0, "", "", 0
+        last_seq, report, error, steps, resumes = 0, "", "", 0, 0
         job.activity = "等待模型回應"
         self._changed(job)
         while True:
@@ -665,6 +667,17 @@ class IngestManager:
                         error = event.get("message", "")
                     elif kind == "turn.finished":
                         reason = event.get("reason", "done")
+                        if reason == "error" and resumes < ERROR_RESUMES:
+                            resumes += 1
+                            try:
+                                client.resume(session["id"])
+                            except (ApiError, OSError):
+                                pass
+                            else:
+                                log.info("ingest: 模型回應中斷（%s），接續同一段對話重試第 %d 次", error, resumes)
+                                job.activity = f"模型回應中斷，重試第 {resumes} 次"
+                                self._changed(job)
+                                continue
                         text = report[-REPORT_CHARS:] + (f"\n（錯誤：{error}）" if reason == "error" and error else "")
                         return reason, text
                     self._check_stop(job)

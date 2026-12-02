@@ -71,6 +71,9 @@ class BrowserUi:
     def move_orb(self, dx: int, dy: int) -> tuple[int, int] | None:
         return None
 
+    def reset_positions(self) -> None:
+        return
+
     def set_tray_state(self, running: int, unread: int) -> None:
         return
 

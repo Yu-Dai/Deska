@@ -60,7 +60,7 @@
   const state = {
     version: '0.1.0（示範資料）', serviceError: null, warnings: [], hotkeyError: null, initialTab: new URLSearchParams(location.search).get('tab'),
     settings: {
-      model: { base_url: 'https://gateway.example/v1', model: 'demo-model', api_key_set: true, api_key_header: 'api-key', context_length: 32000, max_output_tokens: 4000, custom_prompt: '', supports_images: true, max_turn_minutes: 30, max_steps: 60, request_timeout_seconds: 120, max_parallel_ingest: 5 },
+      model: { base_url: 'https://gateway.example/v1', model: 'demo-model', api_key_set: true, api_key_header: 'api-key', context_length: 32000, max_output_tokens: 4000, custom_prompt: '', supports_images: true, max_turn_minutes: 30, max_steps: 60, request_timeout_seconds: 300, max_parallel_ingest: 5 },
       window: { hotkey: 'Ctrl+Alt+Space', after_send: 'orb' }, key_storage_encrypted: true,
     },
   };
@@ -153,6 +153,7 @@
     open_add: async () => {},
     ingest_summary: async () => ({ working: 1, ready: 1, failed: 0, queued: 0, stopped: 0, step: '「我的筆記」：整理 gpio.md（1/2）' }),
     orb_drag: async () => {},
+    reset_positions: async () => ({ ok: true }),
     add_state: async () => addState,
     add_pick: async () => addState,
     add_remove_path: async (path) => { addState.paths = addState.paths.filter((p) => p !== path); addState.items = addState.items.filter((i) => i.path !== path); return addState; },

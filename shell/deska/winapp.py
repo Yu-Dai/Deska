@@ -249,6 +249,8 @@ class WinUi:
     def hide(self, name: str) -> None:
         window = self._windows.get(name)
         if window is not None:
+            if name == WINDOW_INPUT:
+                self._remember_input()
             self._visible[name] = False
             window.hide()
 
@@ -262,15 +264,48 @@ class WinUi:
             log.debug("emit 失敗：%s %s", name, event, exc_info=True)
 
     def set_input_height(self, height: int) -> None:
+        # 先記下使用者可能剛拖過的位置，再依新的高度重新擺放，否則會被拉回舊位置。
+        self._remember_input()
         self._input_height = max(INPUT_MIN_HEIGHT, min(INPUT_MAX_HEIGHT, height))
         self._place_input()
 
-    def _place_input(self) -> None:
-        """輸入框貼著螢幕底部，內容變多時往上長。"""
-        window = self._windows[WINDOW_INPUT]
+    def _input_anchor(self) -> tuple[int, int]:
+        """輸入框的左邊界與下邊界。使用者拖過就用記住的位置，否則放在主螢幕底部中間。"""
+        saved = self.core.settings.window if self.core is not None else None
+        if saved is not None and saved.input_x is not None and saved.input_bottom is not None:
+            if _on_any_screen(saved.input_x + INPUT_WIDTH // 2 - INPUT_MIN_HEIGHT // 2, saved.input_bottom - INPUT_MIN_HEIGHT, INPUT_MIN_HEIGHT):
+                return saved.input_x, saved.input_bottom
         x, y, width, height = _work_area()
+        return x + (width - INPUT_WIDTH) // 2, y + height - INPUT_BOTTOM_GAP
+
+    def _place_input(self) -> None:
+        """把輸入框放到定位。內容變多時往上長，下邊界不動。"""
+        window = self._windows[WINDOW_INPUT]
+        left, bottom = self._input_anchor()
         window.resize(INPUT_WIDTH, self._input_height)
-        window.move(x + (width - INPUT_WIDTH) // 2, y + height - self._input_height - INPUT_BOTTOM_GAP)
+        window.move(left, bottom - self._input_height)
+        self._input_placed = (left, bottom - self._input_height)
+
+    def _remember_input(self) -> None:
+        """收起輸入框之前看它是不是被拖到別的地方了；是的話記下來，下次在同一個位置出現（包含第二個螢幕）。"""
+        if not self._visible.get(WINDOW_INPUT) or self.core is None:
+            return
+        try:
+            window = self._windows[WINDOW_INPUT]
+            x, y = int(window.x), int(window.y)
+        except Exception:  # noqa: BLE001 - 讀不到位置就不記
+            return
+        placed = getattr(self, "_input_placed", None)
+        if placed is not None and (abs(x - placed[0]) > 2 or abs(y - placed[1]) > 2):
+            self.core.remember_input_position(x, y + self._input_height)
+
+    def reset_positions(self) -> None:
+        x, y, width, height = _work_area()
+        self._positions[WINDOW_ORB] = (x + width - SCREEN_MARGIN - ORB_SIZE, y + height - SCREEN_MARGIN - ORB_SIZE)
+        if self._visible.get(WINDOW_ORB):
+            self._windows[WINDOW_ORB].move(*self._positions[WINDOW_ORB])
+        if self._visible.get(WINDOW_INPUT):
+            self._place_input()
 
     def pick_folder(self) -> str | None:
         # 對話框掛在目前看得到的那個視窗底下。

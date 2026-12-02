@@ -22,6 +22,7 @@ STATUS_FAILED = "failed"
 STATUS_STOPPED = "stopped"
 RECONNECT_DELAY_SECONDS = 1.0
 PREVIEW_CHARS = 140
+ERROR_RESUMES = 1
 _MARKDOWN_NOISE = re.compile(r"```.*?```|[#*_`>|]|\[\[|\]\]", re.DOTALL)
 _REASON_TEXT = {
     "max_steps": "步數達到上限，還沒做完。可以在對話中請它繼續",
@@ -42,6 +43,7 @@ class Task:
     error: str = ""
     unread: bool = False
     last_seq: int = 0
+    error_resumes: int = 0
     stop_feed: threading.Event = field(default_factory=threading.Event)
 
     def summary(self) -> dict[str, Any]:
@@ -112,6 +114,7 @@ class Coordinator:
                 task.stop_feed.set()
                 task.stop_feed = threading.Event()
             task.status, task.draft, task.error, task.unread = STATUS_RUNNING, "", "", False
+            task.error_resumes = 0
         threading.Thread(target=self._follow, args=(task, task.stop_feed), name=f"deska-feed-{task.session_id}", daemon=True).start()
         self._notify_activity()
         return task.session_id
@@ -207,6 +210,15 @@ class Coordinator:
         self.on_event(task.session_id, event)
         if kind == "turn.finished":
             reason = event.get("reason", "done")
+            if reason == "error" and task.error_resumes < ERROR_RESUMES:
+                # 模型回應到一半中斷：接續同一段對話再試一次，使用者不用自己重問。
+                task.error_resumes += 1
+                try:
+                    self.client().resume(task.session_id)
+                    task.error = ""
+                    return
+                except (ApiError, ServiceError, OSError):
+                    pass
             if reason == "done":
                 self._finish(task, STATUS_DONE, preview_of(task.last_text) or "已完成")
             elif reason == "interrupted":

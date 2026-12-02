@@ -214,3 +214,55 @@ def test_long_wiki_output_goes_to_the_model_directly(rig_factory):
     assert len(tool_message["content"]) > 8_000, "這個測試要用超過舊門檻的輸出才有意義"
     assert "tool-results" not in tool_message["content"] and "read_file" not in tool_message["content"]
     assert "status-register" in tool_message["content"], "最後一頁也要在給模型的內容裡"
+
+
+def test_stream_that_stalls_midway_is_resumed_automatically(rig_factory):
+    """模型回應到一半停住（開始回應後就沒有資料）：放棄後自動接續同一段對話，使用者不用重問。"""
+    import socket
+    import threading as th
+
+    # 第一個請求：送出回應的開頭後就不再送任何資料。之後的請求交給正常的假端點。
+    real = None
+
+    def responder(body, index):
+        return {"text": "接續後成功"}
+
+    rig = rig_factory(responder, request_timeout_seconds=2)
+    real = rig.fake.base_url
+    stall = socket.socket()
+    stall.bind(("127.0.0.1", 0))
+    stall.listen(8)
+    count = {"n": 0}
+
+    def handle(connection, number):
+        connection.recv(65536)
+        if number == 1:
+            connection.sendall(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n")
+            th.Event().wait(30)  # 開始回應後停住
+        else:
+            connection.sendall(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n")
+            payload = '{"id":"f","object":"chat.completion.chunk","created":0,"model":"f","choices":[{"index":0,"delta":{"role":"assistant","content":"接續後成功"},"finish_reason":null}]}'
+            done = '{"id":"f","object":"chat.completion.chunk","created":0,"model":"f","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}'
+            connection.sendall(f"data: {payload}\n\ndata: {done}\n\ndata: [DONE]\n\n".encode())
+        connection.close()
+
+    def serve():
+        while True:
+            try:
+                connection, _ = stall.accept()
+            except OSError:
+                return
+            count["n"] += 1
+            # 每條連線各自處理：第一條會停住很久，不能擋到後面重試的連線
+            th.Thread(target=handle, args=(connection, count["n"]), daemon=True).start()
+
+    th.Thread(target=serve, daemon=True).start()
+    rig.settings.model.base_url = f"http://127.0.0.1:{stall.getsockname()[1]}/v1"
+    try:
+        session_id = rig.coordinator.submit("問題")
+        rig.wait()
+        assert rig.finished[-1] == (session_id, STATUS_DONE, "接續後成功"), rig.finished
+        assert any("回應到一半停住" in line for line in rig.logs)
+        assert count["n"] >= 2
+    finally:
+        stall.close()

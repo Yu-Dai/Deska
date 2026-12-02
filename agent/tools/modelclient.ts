@@ -14,7 +14,7 @@ import { Readable } from 'node:stream';
 import { createOpenAICompatible } from '#deps';
 import type { LanguageModel } from '#deps';
 
-const DEFAULT_IDLE_TIMEOUT_SECONDS = 120;
+const DEFAULT_IDLE_TIMEOUT_SECONDS = 300;
 const MS_PER_SECOND = 1000;
 const NO_BODY_STATUSES = new Set([204, 205, 304]);
 let requestSerial = 0;

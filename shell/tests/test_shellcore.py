@@ -49,6 +49,9 @@ class FakeUi:
         self.orb = (getattr(self, "orb", (100, 100))[0] + dx, getattr(self, "orb", (100, 100))[1] + dy)
         return self.orb
 
+    def reset_positions(self):
+        self.positions_reset = True
+
     def pick_files(self):
         return list(getattr(self, "picked", []))
 
@@ -326,3 +329,16 @@ def test_orb_can_be_dragged_and_position_is_remembered(shell):
     assert (core.settings.window.orb_x, core.settings.window.orb_y) == (-70, 93), "座標可以是負數（副螢幕在左邊）"
     assert settings_module.load(paths.settings_file()).window.orb_x == -70
     api.orb_drag("x", None, True)  # 介面送來壞資料時不出錯
+
+
+def test_input_position_is_remembered_and_can_be_reset(shell):
+    from deska import settings as settings_module
+
+    core, ui, api, _ = shell
+    core.remember_input_position(-1500, 900)  # 拖到左邊的第二個螢幕
+    saved = settings_module.load(paths.settings_file()).window
+    assert (saved.input_x, saved.input_bottom) == (-1500, 900)
+    api.orb_drag(10, 10, True)
+    assert api.reset_positions() == {"ok": True} and ui.positions_reset
+    cleared = settings_module.load(paths.settings_file()).window
+    assert (cleared.input_x, cleared.input_bottom, cleared.orb_x, cleared.orb_y) == (None, None, None, None)

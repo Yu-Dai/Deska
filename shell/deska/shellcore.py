@@ -39,6 +39,7 @@ class Ui(Protocol):
     def set_tray_state(self, running: int, unread: int) -> None: ...
     def pick_files(self) -> list[str]: ...
     def move_orb(self, dx: int, dy: int) -> tuple[int, int] | None: ...
+    def reset_positions(self) -> None: ...
 
 
 class ShellCore:
@@ -255,6 +256,20 @@ class ShellCore:
         if done and position is not None:
             self.settings.window.orb_x, self.settings.window.orb_y = position
             settings_module.save(paths.settings_file(), self.settings)
+
+    def remember_input_position(self, x: int, bottom: int) -> None:
+        """輸入框被拖到新位置（由視窗層在收起時回報）。記下來，下次在同一個地方出現。"""
+        if (self.settings.window.input_x, self.settings.window.input_bottom) != (x, bottom):
+            self.settings.window.input_x, self.settings.window.input_bottom = x, bottom
+            settings_module.save(paths.settings_file(), self.settings)
+
+    def reset_positions(self) -> dict[str, Any]:
+        """把輸入框與呼吸圖示放回預設位置。"""
+        window = self.settings.window
+        window.orb_x = window.orb_y = window.input_x = window.input_bottom = None
+        settings_module.save(paths.settings_file(), self.settings)
+        self.ui.reset_positions()
+        return {"ok": True}
 
     def orb_click(self) -> None:
         # 有入庫在等確認、又沒有未讀的回答時，點圖示是去看入庫結果。
