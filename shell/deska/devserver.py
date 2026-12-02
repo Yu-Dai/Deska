@@ -44,7 +44,7 @@ class BrowserUi:
             if channel in self._subscribers.get(name, []):
                 self._subscribers[name].remove(channel)
 
-    def show(self, name: str) -> None:
+    def show(self, name: str, focus: bool = True) -> None:
         self.visible.add(name)
 
     def hide(self, name: str) -> None:

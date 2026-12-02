@@ -50,7 +50,7 @@ const server = http.createServer((req, res) => {
   await page.goto(base + '/chat.html?mock&session=s-demo');
   await page.waitForTimeout(1500);
   const diagrams = await page.locator('.diagram svg').count();
-  if (diagrams !== 1) problems.push(`mermaid 圖數量 ${diagrams}`);
+  if (diagrams !== 2) problems.push(`mermaid 圖數量 ${diagrams}`);
   await page.fill('#message', '那奇偶校驗呢');
   await page.keyboard.press('Shift+Enter');
   await page.keyboard.type('第二行');
@@ -70,8 +70,10 @@ const server = http.createServer((req, res) => {
   }
   await page.screenshot({ path: path.join(out, 'chat-tip.png') });
   // 點流程圖：在放大檢視的分頁開啟，可以縮放
-  const [viewer] = await Promise.all([page.context().waitForEvent('page'), page.click('.diagram.is-zoomable')]);
+  const [viewer] = await Promise.all([page.context().waitForEvent('page'), page.locator('.diagram.is-zoomable').first().click()]);
   await viewer.waitForTimeout(800);
+  // 第一張是流程圖：放大後框裡的文字要還在（流程圖的文字是 HTML，曾經被清掉只剩空框）
+  if (!(await viewer.locator('#canvas').innerText()).includes('驅動程式初始化')) problems.push('放大檢視的流程圖沒有文字');
   viewer.on('pageerror', (e) => problems.push(`viewer: ${e.message}`));
   if (await viewer.locator('#canvas svg').count() !== 1) problems.push('放大檢視沒有顯示圖');
   const before = (await viewer.locator('#canvas svg').boundingBox()).width;

@@ -256,6 +256,7 @@ def test_whole_flow_through_the_shell(lab):
 
         # 完成時要把視窗叫出來問要不要合併
         wait_until(lambda: core.ingest.ready_count() == 1 and WINDOW_ADD in ui.visible, seconds=60)
+        assert ui.focus_requests[-1] == (WINDOW_ADD, False), "自動跳出的視窗不能搶走鍵盤焦點"
         assert api.get_activity() == {"running": 0, "unread": 1, "failed": False}
         job = api.add_state()["jobs"][0]
         assert job["state"] == "ready" and not (kb_root / "wiki" / "uart").exists()

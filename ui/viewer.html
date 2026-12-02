@@ -102,7 +102,10 @@ body{display:flex;flex-direction:column;overflow:hidden}
     content = null;
     document.getElementById('title').textContent = payload.title || '檢視';
     if (payload.kind === 'svg') {
-      canvas.innerHTML = DOMPurify.sanitize(payload.content, { USE_PROFILES: { svg: true, svgFilters: true, html: true }, ADD_TAGS: ['foreignObject'] });
+      // 流程圖的文字是放在 foreignObject 裡的 HTML。要明確告訴 DOMPurify 那裡可以有 HTML，否則文字會被整個清掉、只剩空框。
+      canvas.innerHTML = DOMPurify.sanitize(payload.content, {
+        USE_PROFILES: { svg: true, svgFilters: true, html: true }, ADD_TAGS: ['foreignObject'], HTML_INTEGRATION_POINTS: { foreignobject: true },
+      });
       const svg = canvas.querySelector('svg');
       if (svg) measure(svg);
     } else {

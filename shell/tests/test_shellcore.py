@@ -25,8 +25,9 @@ class FakeUi:
         self.tray: list[tuple[int, int]] = []
         self.hotkey_error: str | None = None
 
-    def show(self, name):
+    def show(self, name, focus=True):
         self.visible.add(name)
+        self.focus_requests = getattr(self, "focus_requests", []) + [(name, focus)]
 
     def hide(self, name):
         self.visible.discard(name)

@@ -30,7 +30,7 @@ CATALOG_CHECK_SECONDS = 60
 
 
 class Ui(Protocol):
-    def show(self, name: str) -> None: ...
+    def show(self, name: str, focus: bool = True) -> None: ...
     def hide(self, name: str) -> None: ...
     def emit(self, name: str, event: str, payload: Any) -> None: ...
     def set_input_height(self, height: int) -> None: ...
@@ -346,8 +346,9 @@ class ShellCore:
         self.ui.emit(WINDOW_SETTINGS, "ingest-summary", self.ingest_summary())
         self._publish_activity()
         # 入庫完成或失敗時把視窗叫出來：完成要問使用者要不要合併，失敗要讓使用者知道原因。
+        # 這是程式自己跳出來的，不是使用者叫出來的，所以不取得鍵盤焦點：使用者可能正在別的視窗打字。
         if job.state != previous and job.state in (ingest.STATE_READY, ingest.STATE_FAILED):
-            self.ui.show(WINDOW_ADD)
+            self.ui.show(WINDOW_ADD, focus=False)
 
     def ingest_summary(self) -> dict[str, Any]:
         """設定頁顯示的入庫概況：有幾個在整理、幾個等確認、幾個沒完成，以及目前在做什麼。"""

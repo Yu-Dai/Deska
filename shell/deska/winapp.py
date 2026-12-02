@@ -31,6 +31,8 @@ ICON_SIZES = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (256, 256)]
 _GWL_EXSTYLE = -20
 _WS_EX_TOOLWINDOW = 0x00000080
 _WS_EX_APPWINDOW = 0x00040000
+_WS_EX_NOACTIVATE = 0x08000000
+_SW_SHOWNOACTIVATE = 4
 
 
 def _primary_scale() -> float:
@@ -97,7 +99,20 @@ def app_icon() -> str | None:
         return None
 
 
-def _hide_from_taskbar(window: Any) -> None:
+def _show_without_focus(window: Any) -> bool:
+    """顯示視窗但不把鍵盤焦點搶過來。pywebview 的 show() 一定會啟用視窗，使用者正在別處打字時會被打斷。"""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+
+        return bool(ctypes.windll.user32.ShowWindow(int(window.native.Handle.ToInt64()), _SW_SHOWNOACTIVATE)) or True
+    except Exception:  # noqa: BLE001 - 失敗時退回一般的顯示方式
+        log.warning("無法以不搶焦點的方式顯示視窗", exc_info=True)
+        return False
+
+
+def _hide_from_taskbar(window: Any, no_activate: bool = False) -> None:
     """浮動小視窗不該在工作列出現按鈕。pywebview 沒有這個選項，所以兩種做法都做：
     先請 WinForms 把視窗的 ShowInTaskbar 關掉（正規做法），再把視窗樣式改成工具視窗（Alt+Tab 也不會出現）。"""
     if sys.platform != "win32":
@@ -123,7 +138,9 @@ def _hide_from_taskbar(window: Any) -> None:
         get_style = getattr(user32, "GetWindowLongPtrW", user32.GetWindowLongW)
         set_style = getattr(user32, "SetWindowLongPtrW", user32.SetWindowLongW)
         style = get_style(handle, _GWL_EXSTYLE)
-        set_style(handle, _GWL_EXSTYLE, (style | _WS_EX_TOOLWINDOW) & ~_WS_EX_APPWINDOW)
+        # 上面改 ShowInTaskbar 會讓 Windows 重新建立視窗，pywebview 原本設好的「點了也不取得焦點」會消失，這裡補回去。
+        extra = _WS_EX_TOOLWINDOW | (_WS_EX_NOACTIVATE if no_activate else 0)
+        set_style(handle, _GWL_EXSTYLE, (style | extra) & ~_WS_EX_APPWINDOW)
     except Exception:  # noqa: BLE001 - 失敗只是多一個工作列按鈕，不影響功能
         log.warning("無法把浮動視窗從工作列隱藏", exc_info=True)
 
@@ -195,22 +212,37 @@ class WinUi:
 
     def after_start(self) -> None:
         """GUI 迴圈開始後執行（在背景執行緒）。"""
-        for name in (WINDOW_INPUT, WINDOW_ORB):
-            _hide_from_taskbar(self._windows[name])
+        _hide_from_taskbar(self._windows[WINDOW_INPUT])
+        _hide_from_taskbar(self._windows[WINDOW_ORB], no_activate=True)
         self._start_tray()
         assert self.core is not None
         self.core.start()
 
     # ---- shellcore.Ui ----
 
-    def show(self, name: str) -> None:
+    def show(self, name: str, focus: bool = True) -> None:
         window = self._windows.get(name)
         if window is None:
             return
+        if not focus and name != WINDOW_ORB:
+            # 程式自己跳出來的視窗：顯示但不搶鍵盤焦點。已經開著就不動它。
+            if not self._visible.get(name):
+                self._visible[name] = True
+                if not _show_without_focus(window):
+                    window.show()
+            return
+        if name == WINDOW_ORB:
+            # 呼吸圖示常駐在角落，狀態一有變化就會被要求「顯示」。已經在畫面上就什麼都不做；
+            # 第一次出現時也不取得焦點。否則使用者正在別的視窗打字時，焦點會被搶走。
+            if self._visible.get(name):
+                return
+            window.move(*self._positions[name])
+            self._visible[name] = True
+            if not _show_without_focus(window):
+                window.show()
+            return
         if name == WINDOW_INPUT:
             self._place_input()
-        elif name in self._positions:
-            window.move(*self._positions[name])
         self._visible[name] = True
         window.show()
 
