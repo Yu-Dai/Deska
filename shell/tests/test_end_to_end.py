@@ -174,3 +174,23 @@ def test_bad_request_is_reported(rig_factory):
     rig = rig_factory(lambda body, index: {"text": "好"})
     with pytest.raises(ApiError):
         rig.coordinator.submit("   ")
+
+
+def test_stuck_model_request_is_abandoned_and_retried(rig_factory):
+    """模型端點卡住（收到請求但不回應）時，不能一直等：超過設定的秒數就放棄並重試。"""
+    import time
+
+    def responder(body, index):
+        if index == 0:
+            return {"text": "這個回覆太晚，不會被用到", "delay": 20}
+        return {"text": "重試後成功"}
+
+    rig = rig_factory(responder, request_timeout_seconds=2)
+    started = time.monotonic()
+    session_id = rig.coordinator.submit("問題")
+    rig.wait()
+    elapsed = time.monotonic() - started
+    assert rig.finished[-1] == (session_id, STATUS_DONE, "重試後成功")
+    assert elapsed < 15, f"應該在逾時後很快重試成功，實際花了 {elapsed:.1f} 秒"
+    assert any("超過 2 秒沒有回應" in line for line in rig.logs), "逾時要記在紀錄裡，方便事後查"
+    assert any("[model #" in line and "開始回應" in line for line in rig.logs), "每個模型請求的時間要記在紀錄裡"

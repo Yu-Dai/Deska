@@ -41,6 +41,7 @@
     el('w-hotkey').value = win.hotkey;
     el('m-minutes').value = model.max_turn_minutes || '';
     el('m-steps').value = model.max_steps || '';
+    el('m-timeout').value = model.request_timeout_seconds || '';
     afterSend = win.after_send;
     showAfterSend();
     el('version').textContent = `知識庫助理 ${state.version || ''}`;
@@ -59,7 +60,7 @@
         base_url: el('m-base-url').value, model: el('m-model').value, api_key: el('m-api-key').value,
         api_key_header: el('m-api-key-header').value, context_length: el('m-context').value,
         max_output_tokens: el('m-output').value, supports_images: el('m-images').checked, custom_prompt: el('m-prompt').value,
-        max_turn_minutes: el('m-minutes').value, max_steps: el('m-steps').value,
+        max_turn_minutes: el('m-minutes').value, max_steps: el('m-steps').value, request_timeout_seconds: el('m-timeout').value,
       },
       window: { hotkey: el('w-hotkey').value, after_send: afterSend },
     };

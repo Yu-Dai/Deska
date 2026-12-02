@@ -15,6 +15,7 @@ AFTER_SEND_STAY = "stay"
 AFTER_SEND_CHOICES = (AFTER_SEND_ORB, AFTER_SEND_HIDE, AFTER_SEND_STAY)
 DEFAULT_MAX_TURN_MINUTES = 30
 DEFAULT_MAX_STEPS = 60
+DEFAULT_REQUEST_TIMEOUT_SECONDS = 120
 DEFAULT_HOTKEY = "Ctrl+Alt+Space"
 
 
@@ -31,6 +32,8 @@ class ModelSettings:
     # 一個問題最多做多久、最多呼叫模型幾次。超過就停下來，可以在對話中請它繼續。
     max_turn_minutes: int | None = DEFAULT_MAX_TURN_MINUTES
     max_steps: int | None = DEFAULT_MAX_STEPS
+    # 模型端點超過這麼久沒有送來任何資料，就放棄這一次請求並重試。
+    request_timeout_seconds: int | None = DEFAULT_REQUEST_TIMEOUT_SECONDS
 
     @property
     def is_configured(self) -> bool:
@@ -71,7 +74,7 @@ def _positive_int(value: Any) -> int | None:
 
 
 _COORDINATE_FIELDS = ("orb_x", "orb_y")
-_INT_FIELDS = ("context_length", "max_output_tokens", "max_turn_minutes", "max_steps")
+_INT_FIELDS = ("context_length", "max_output_tokens", "max_turn_minutes", "max_steps", "request_timeout_seconds")
 
 
 def _fill(target: Any, source: dict[str, Any]) -> None:
@@ -108,6 +111,8 @@ def validate(settings: Settings) -> list[str]:
         problems.append("送出後的行為只能是「縮成呼吸圖示」「縮起」「留在畫面上」其中之一")
     if not settings.model.max_turn_minutes or not settings.model.max_steps:
         problems.append("時間上限與步數上限都要填大於 0 的整數")
+    if not settings.model.request_timeout_seconds:
+        problems.append("模型沒有回應的等待時間要填大於 0 的整數（秒）")
     try:
         parse_hotkey(settings.window.hotkey)
     except ValueError as err:

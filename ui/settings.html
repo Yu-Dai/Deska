@@ -131,6 +131,7 @@ body{overflow-y:auto}
       <div class="field"><label class="label" for="m-prompt">自訂 Prompt</label><textarea class="textarea" id="m-prompt" placeholder="例如：回答盡量簡短；暫存器位址一律用十六進位。"></textarea><span class="hint">會加在 Deska 內建的指示後面。留空不加。</span></div>
       <div class="grid">
         <div class="field"><label class="label" for="m-minutes">單一問題的時間上限（分鐘）</label><input class="input mono num" id="m-minutes" inputmode="numeric" autocomplete="off"><span class="hint">超過就停下來，可以在對話中請它繼續。預設 30。</span></div>
+        <div class="field"><label class="label" for="m-timeout">模型沒有回應時，等多久放棄（秒）</label><input class="input mono num" id="m-timeout" inputmode="numeric" autocomplete="off"><span class="hint">超過這麼久沒收到任何資料，就放棄這一次請求並自動重試。預設 120。模型常常要想很久才開始回答的話可以調高。</span></div>
         <div class="field"><label class="label" for="m-steps">單一問題的步數上限</label><input class="input mono num" id="m-steps" inputmode="numeric" autocomplete="off"><span class="hint">一步是呼叫模型一次（查一次知識庫大約一步）。預設 60。</span></div>
       </div>
       <div class="row"><button type="button" class="btn btn-secondary" id="m-test">測試連線</button><span class="status" id="m-test-result" hidden></span></div>

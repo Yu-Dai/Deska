@@ -31,3 +31,4 @@
 - 新增 `ingest.config.ts`（入庫服務的設定）與 `tools/kbtools.ts`（入庫用的自訂工具，走骨幹的 `defineTool` 擴充點，沒有改 `src/core/`）。
 - 刪除了範例 skill。
 - 新增 `test/images.test.ts`；`test/fixtures/echo-mcp.mjs` 多一個回傳圖片的工具。
+- 新增 `tools/modelclient.ts`：自訂連模型的方式（每個請求用新連線、無回應逾時後重試、記錄每個請求的時間）。透過設定的 `model` 欄位帶入，沒有改 `src/core/`。

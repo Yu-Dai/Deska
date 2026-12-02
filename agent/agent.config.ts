@@ -2,10 +2,9 @@
 // 使用者不會直接編輯這個檔案；要改行為請改殼層的設定頁。
 import { readFileSync } from 'node:fs';
 import { defineConfig } from './src/core/config.ts';
+import { createDeskaModel } from './tools/modelclient.ts';
 
 const env = process.env;
-const apiKey = env.AGENT_API_KEY ?? '';
-const apiKeyHeader = env.AGENT_API_KEY_HEADER ?? '';
 
 const DEFAULT_MAX_CONTEXT_TOKENS = 60_000;
 // 送給模型的內容要比模型的上下文長度小，留空間給回覆與估算誤差。
@@ -66,11 +65,8 @@ const wikiServer = env.DESKA_WIKI_MCP
   : {};
 
 export default defineConfig({
-  model: {
-    baseURL: env.AGENT_BASE_URL ?? '',
-    modelId: env.AGENT_MODEL ?? '',
-    ...(apiKeyHeader ? { headers: { [apiKeyHeader]: apiKey } } : { apiKey }),
-  },
+  // 連線方式見 tools/modelclient.ts：每個請求用新連線，超過時限沒回應就放棄並重試。
+  model: createDeskaModel(env),
 
   // 目錄放在最後面：前面的守則比較短，不會被長目錄擠到看不見。
   systemPrompt: [

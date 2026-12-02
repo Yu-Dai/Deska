@@ -40,6 +40,7 @@ def build_env(settings: Settings, token: str, with_catalog: bool = True) -> dict
         "DESKA_SEND_IMAGES": "1" if model.supports_images else "0",
         "DESKA_MAX_TURN_MINUTES": str(model.max_turn_minutes or ""),
         "DESKA_MAX_STEPS": str(model.max_steps or ""),
+        "DESKA_MODEL_TIMEOUT_SECONDS": str(model.request_timeout_seconds or ""),
         "DESKA_SESSIONS_DIR": str(paths.sessions_dir()),
         "LLM_WIKI_CONFIG": str(paths.wiki_config_file()),
         # 服務只連本機與公司內的模型閘道；避免 Node 把 127.0.0.1 也送進系統代理。

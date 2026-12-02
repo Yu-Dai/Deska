@@ -2,10 +2,9 @@
 // 和問答服務是不同的行程，所以入庫再久也不會佔用問答。
 import { defineConfig } from './src/core/config.ts';
 import { createKbTools } from './tools/kbtools.ts';
+import { createDeskaModel } from './tools/modelclient.ts';
 
 const env = process.env;
-const apiKey = env.AGENT_API_KEY ?? '';
-const apiKeyHeader = env.AGENT_API_KEY_HEADER ?? '';
 const workspace = env.DESKA_INGEST_WORKSPACE ?? '';
 const kbCli = env.DESKA_KB_CLI ?? '';
 if (!workspace || !kbCli) throw new Error('入庫服務需要 DESKA_INGEST_WORKSPACE 與 DESKA_KB_CLI');
@@ -39,11 +38,8 @@ const SYSTEM_PROMPT = [
 ].join('\n');
 
 export default defineConfig({
-  model: {
-    baseURL: env.AGENT_BASE_URL ?? '',
-    modelId: env.AGENT_MODEL ?? '',
-    ...(apiKeyHeader ? { headers: { [apiKeyHeader]: apiKey } } : { apiKey }),
-  },
+  // 連線方式見 tools/modelclient.ts：每個請求用新連線，超過時限沒回應就放棄並重試。
+  model: createDeskaModel(env),
   systemPrompt: SYSTEM_PROMPT,
   sessionsDir: env.DESKA_SESSIONS_DIR ?? './sessions-ingest',
   skillsDirs: env.DESKA_SKILLS_DIR ? [env.DESKA_SKILLS_DIR] : [],
