@@ -68,6 +68,9 @@ class BrowserUi:
     def pick_files(self) -> list[str]:
         return []
 
+    def move_orb(self, dx: int, dy: int) -> tuple[int, int] | None:
+        return None
+
     def set_tray_state(self, running: int, unread: int) -> None:
         return
 

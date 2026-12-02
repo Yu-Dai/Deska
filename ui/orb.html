@@ -18,6 +18,8 @@
 .orb.is-working::after{animation:orb-ring 2.8s ease-out 1.4s infinite}
 .orb .count{position:absolute;top:-4px;right:-4px}
 .orb.is-failed{border-color:var(--bad)}
+.orb{touch-action:none}
+.orb.is-dragging{cursor:grabbing;animation:none}
 /* 有放自訂圖示（assets/orb.png，去背 PNG）時：不畫白色圓底，整張圖就是圖示 */
 .orb.is-custom{border:0;background:transparent;box-shadow:none;border-radius:0}
 .orb.is-custom .logo-slot{width:52px;height:52px}
@@ -53,8 +55,8 @@
 <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.2l7 4.8-7 4.8z"/></symbol>
 <symbol id="i-calendar" viewBox="0 0 16 16"><rect x="2.2" y="3.2" width="11.6" height="10.6" rx="1.6"/><path d="M2.2 6.6h11.6M5.3 1.8v2.6M10.7 1.8v2.6"/></symbol>
 </svg>
-<div class="orb-wrap pywebview-drag-region">
-  <button type="button" class="orb is-working" id="orb" aria-label="Deska 正在處理，點擊開啟對話">
+<div class="orb-wrap">
+  <button type="button" class="orb is-working" id="orb" aria-label="Deska 正在處理，點擊開啟對話" data-tip="點擊開啟，按住可拖曳">
     <span class="logo-slot"><img src="assets/logo.png" alt=""></span>
     <span class="count" id="unread" hidden>1</span>
   </button>
@@ -86,7 +88,52 @@
   custom.onload = () => { orb.classList.add('is-custom'); orb.querySelector('img').src = custom.src; };
   custom.src = 'assets/orb.png';
 
-  orb.addEventListener('click', () => Deska.call('orb_click'));
+  // 按住拖曳可以把圖示擺到喜歡的位置（位置會記住）；沒有移動就是點擊，開啟對話。
+  const DRAG_THRESHOLD_PX = 5;
+  let press = null;
+  let dragged = false;
+  let pending = { dx: 0, dy: 0 };
+  let flushing = false;
+
+  function flush(done) {
+    if (flushing && !done) return;
+    flushing = true;
+    requestAnimationFrame(() => {
+      const { dx, dy } = pending;
+      pending = { dx: 0, dy: 0 };
+      flushing = false;
+      if (dx !== 0 || dy !== 0 || done) Deska.call('orb_drag', dx, dy, done).catch(() => {});
+    });
+  }
+
+  orb.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    orb.setPointerCapture(event.pointerId);
+    press = { startX: event.screenX, startY: event.screenY, lastX: event.screenX, lastY: event.screenY, moving: false };
+  });
+  orb.addEventListener('pointermove', (event) => {
+    if (!press) return;
+    if (!press.moving && Math.hypot(event.screenX - press.startX, event.screenY - press.startY) < DRAG_THRESHOLD_PX) return;
+    press.moving = true;
+    orb.classList.add('is-dragging');
+    pending.dx += event.screenX - press.lastX;
+    pending.dy += event.screenY - press.lastY;
+    press.lastX = event.screenX;
+    press.lastY = event.screenY;
+    flush(false);
+  });
+  const release = () => {
+    if (!press) return;
+    if (press.moving) { dragged = true; flush(true); }
+    orb.classList.remove('is-dragging');
+    press = null;
+  };
+  orb.addEventListener('pointerup', release);
+  orb.addEventListener('pointercancel', release);
+  orb.addEventListener('click', () => {
+    if (dragged) { dragged = false; return; }
+    Deska.call('orb_click');
+  });
   Deska.on('activity', show);
   Deska.ready.then(() => Deska.call('get_activity')).then(show).catch(() => {});
 })();

@@ -33,14 +33,52 @@ _WS_EX_TOOLWINDOW = 0x00000080
 _WS_EX_APPWINDOW = 0x00040000
 
 
-def _work_area() -> tuple[int, int, int, int]:
-    """主螢幕扣掉工作列後的可用範圍（x, y, 寬, 高），單位是 pywebview 使用的邏輯像素。"""
-    screen = webview.screens[0]
-    frame = getattr(screen, "frame", None)
+def _primary_scale() -> float:
+    """主螢幕的顯示縮放比例（100% 是 1.0，150% 是 1.5）。"""
     try:
-        return int(frame.X), int(frame.Y), int(frame.Width), int(frame.Height)
-    except AttributeError:
-        return screen.x, screen.y, screen.width, screen.height - FALLBACK_TASKBAR_HEIGHT
+        import ctypes
+
+        return max(1.0, ctypes.windll.user32.GetDpiForSystem() / 96)
+    except Exception:  # noqa: BLE001 - 舊版 Windows 沒有這個函式
+        return 1.0
+
+
+def _work_area() -> tuple[int, int, int, int]:
+    """主螢幕扣掉工作列後的可用範圍（x, y, 寬, 高），單位是 pywebview 使用的邏輯像素。
+
+    直接問 Windows 主螢幕的工作區，不用 pywebview 的螢幕清單：那份清單的第一個不一定是主螢幕，
+    而且在有顯示縮放或多螢幕時，算出來的右下角會落在螢幕外。"""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            rect = wintypes.RECT()
+            spi_getworkarea = 0x0030
+            if ctypes.windll.user32.SystemParametersInfoW(spi_getworkarea, 0, ctypes.byref(rect), 0):
+                scale = _primary_scale()
+                return (int(rect.left / scale), int(rect.top / scale),
+                        int((rect.right - rect.left) / scale), int((rect.bottom - rect.top) / scale))
+        except Exception:  # noqa: BLE001 - 失敗時退回 pywebview 的資訊
+            log.warning("無法取得主螢幕的工作區", exc_info=True)
+    screen = webview.screens[0]
+    return screen.x, screen.y, screen.width, screen.height - FALLBACK_TASKBAR_HEIGHT
+
+
+def _on_any_screen(x: int, y: int, size: int) -> bool:
+    """這個位置是不是還在某個螢幕上。螢幕配置變了（例如拔掉外接螢幕）時，記住的位置可能已經看不到。"""
+    if sys.platform != "win32":
+        return True
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        scale = _primary_scale()
+        center = wintypes.POINT(int((x + size / 2) * scale), int((y + size / 2) * scale))
+        monitor_defaulttonull = 0
+        return bool(ctypes.windll.user32.MonitorFromPoint(center, monitor_defaulttonull))
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def app_icon() -> str | None:
@@ -120,7 +158,12 @@ class WinUi:
             # 關閉按鈕只是把視窗收起來；真正結束要從系統匣選「結束 Deska」。
             window.events.closing += lambda: self._on_closing(name)
 
-        self._positions[WINDOW_ORB] = (right - ORB_SIZE, bottom - ORB_SIZE)
+        default_orb = (right - ORB_SIZE, bottom - ORB_SIZE)
+        saved = self.core.settings.window if self.core is not None else None
+        if saved is not None and saved.orb_x is not None and saved.orb_y is not None and _on_any_screen(saved.orb_x, saved.orb_y, ORB_SIZE):
+            self._positions[WINDOW_ORB] = (saved.orb_x, saved.orb_y)
+        else:
+            self._positions[WINDOW_ORB] = default_orb
         make(WINDOW_INPUT, "input.html", width=INPUT_WIDTH, height=INPUT_MIN_HEIGHT, x=OFFSCREEN, y=OFFSCREEN,
              frameless=True, on_top=True, transparent=True, resizable=False, shadow=False, easy_drag=False)
         make(WINDOW_ORB, "orb.html", width=ORB_SIZE, height=ORB_SIZE, x=OFFSCREEN, y=OFFSCREEN,
@@ -203,6 +246,13 @@ class WinUi:
         picked = owner.create_file_dialog(webview.FileDialog.FOLDER)
         return str(picked[0]) if picked else None
 
+    def move_orb(self, dx: int, dy: int) -> tuple[int, int] | None:
+        x, y = self._positions[WINDOW_ORB]
+        self._positions[WINDOW_ORB] = (x + dx, y + dy)
+        if self._visible.get(WINDOW_ORB):
+            self._windows[WINDOW_ORB].move(x + dx, y + dy)
+        return self._positions[WINDOW_ORB]
+
     def pick_files(self) -> list[str]:
         picked = self._windows[WINDOW_ADD].create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True)
         return [str(path) for path in picked] if picked else []
@@ -235,7 +285,7 @@ class WinUi:
         menu = pystray.Menu(
             pystray.MenuItem("提問", lambda: core.show_input(), default=True),
             pystray.MenuItem("開啟對話", lambda: core.open_chat(None)),
-            pystray.MenuItem("加入我的知識庫", lambda: core.open_add([])),
+            pystray.MenuItem("加入我的知識庫／整理進度", lambda: core.open_add([])),
             pystray.MenuItem("設定", lambda: core.open_settings(None)),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("結束 Deska", lambda: self.quit()),

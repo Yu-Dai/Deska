@@ -57,6 +57,12 @@ class Api:
     def orb_click(self) -> None:
         self._core.orb_click()
 
+    def orb_drag(self, dx: Any, dy: Any, done: bool = False) -> None:
+        try:
+            self._core.orb_drag(int(dx), int(dy), bool(done))
+        except (TypeError, ValueError):
+            pass
+
     def get_activity(self) -> dict[str, Any]:
         return self._core.activity()
 
@@ -142,6 +148,9 @@ class Api:
         except Exception as err:  # noqa: BLE001 - 見模組說明
             log.exception("add_submit 失敗")
             return {"ok": False, "error": f"加入時發生未預期的錯誤：{err}"}
+
+    def ingest_summary(self) -> dict[str, Any]:
+        return self._core.ingest_summary()
 
     def ingest_action(self, action: str, job_id: str) -> dict[str, Any]:
         try:

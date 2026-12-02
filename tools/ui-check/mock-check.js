@@ -92,6 +92,16 @@ const server = http.createServer((req, res) => {
   if (await s.locator('.kb-item').count() !== 3) problems.push('知識庫清單數量不對');
   await s.locator('#kb-switch-1').evaluate((n) => n.click()); await s.waitForTimeout(300);
   if (!(await s.locator('#kb-count').innerText()).includes('已啟用 3 個')) problems.push('切換開關後計數沒更新：' + await s.locator('#kb-count').innerText());
+  if (!(await s.locator('#ingest-badge').innerText()).includes('整理中 1、等你確認合併 1')) problems.push('設定頁沒有顯示入庫概況：' + await s.locator('#ingest-badge').innerText());
+  // 需要等待的操作：按鈕要顯示轉圈、不能連按，頂端出現進度線
+  await s.click('#tabbtn-model');
+  await s.click('#m-test'); await s.waitForTimeout(350);
+  if (!(await s.locator('#m-test.is-busy .spinner').count())) problems.push('測試連線等待中，按鈕沒有顯示轉圈');
+  if (!(await s.locator('.busy-bar').isVisible())) problems.push('等待中沒有顯示頂端的進度線');
+  await s.waitForTimeout(600);
+  if (await s.locator('#m-test.is-busy').count()) problems.push('完成後按鈕沒有恢復');
+  if (await s.locator('.busy-bar').isVisible()) problems.push('完成後進度線沒有消失');
+  await s.click('#tabbtn-kb');
   // 尚未推送的提醒要有路徑與指令
   const push = await s.locator('.kb-push').first().innerText();
   if (!push.includes('3 筆變更尚未推送') || !push.includes('cd /d') || !push.includes('kb.js" push') || !push.includes('不會代為推送')) problems.push('推送提醒內容不完整：' + push);
@@ -126,6 +136,14 @@ const server = http.createServer((req, res) => {
   const a = await browser.newPage({ viewport: { width: 680, height: 980 } });
   a.on('pageerror', (e) => problems.push(`addkb: ${e.message}`));
   await a.goto(base + '/addkb.html?mock'); await a.waitForTimeout(500);
+  if (await a.locator('#items').isVisible()) problems.push('檔案清單應該預設收起');
+  if (!(await a.locator('#items-count').innerText()).includes('共 4 個檔案')) problems.push('檔案統計不對：' + await a.locator('#items-count').innerText());
+  if (await a.locator('#picked li').count() !== 2) problems.push('上方只列使用者選的 2 個項目');
+  await a.click('#items-toggle'); await a.waitForTimeout(100);
+  if (await a.locator('#items li').count() !== 4) problems.push('展開後應該列出 4 個檔案');
+  await a.click('text=顯示轉檔訊息與回報'); await a.waitForTimeout(200);
+  if (await a.locator('.report .md strong').count() < 2) problems.push('回報沒有排版成 Markdown');
+  await a.screenshot({ path: path.join(out, 'addkb-open.png') });
   await a.click('#submit'); await a.waitForTimeout(100);
   if (!(await a.locator('#submit-alert-text').innerText()).includes('選擇要加入哪個知識庫')) problems.push('沒選知識庫時沒有提示');
   if (!(await a.locator('#target-2').isDisabled())) problems.push('共享知識庫應該不能選');
@@ -134,6 +152,9 @@ const server = http.createServer((req, res) => {
   await a.waitForTimeout(200);
   if (await a.locator('#form').isVisible()) problems.push('送出後表單應該收起');
   if (await a.locator('#jobs .panel').count() !== 2) problems.push('送出後應該多一筆入庫工作');
+  await a.waitForTimeout(1200);
+  const activity = await a.locator('.activity').first().innerText();
+  if (!/已進行 1 分 \d+ 秒，最近的動作：第 4 步/.test(activity)) problems.push('整理中沒有顯示經過時間與最近動作：' + activity);
   await a.click('text=合併到知識庫'); await a.waitForTimeout(300);
   if (!(await a.locator('#jobs').innerText()).includes('已合併')) problems.push('合併後狀態沒有更新');
   await browser.close(); server.close();

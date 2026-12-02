@@ -44,6 +44,10 @@ class FakeUi:
         self.hotkeys.append(hotkey)
         return self.hotkey_error
 
+    def move_orb(self, dx, dy):
+        self.orb = (getattr(self, "orb", (100, 100))[0] + dx, getattr(self, "orb", (100, 100))[1] + dy)
+        return self.orb
+
     def pick_files(self):
         return list(getattr(self, "picked", []))
 
@@ -309,3 +313,15 @@ def test_catalog_refreshes_when_knowledge_base_changes_outside_deska(shell, tmp_
     stable = core.service.generation
     threading.Event().wait(0.8)
     assert core.service.generation == stable, "目錄沒變時不會一直重啟"
+
+
+def test_orb_can_be_dragged_and_position_is_remembered(shell):
+    from deska import settings as settings_module
+
+    core, ui, api, _ = shell
+    api.orb_drag(30, -12, False)
+    assert ui.orb == (130, 88) and core.settings.window.orb_x is None, "拖曳途中不存檔"
+    api.orb_drag(-200, 5, True)
+    assert (core.settings.window.orb_x, core.settings.window.orb_y) == (-70, 93), "座標可以是負數（副螢幕在左邊）"
+    assert settings_module.load(paths.settings_file()).window.orb_x == -70
+    api.orb_drag("x", None, True)  # 介面送來壞資料時不出錯

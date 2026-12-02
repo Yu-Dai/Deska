@@ -268,3 +268,37 @@ def test_whole_flow_through_the_shell(lab):
     finally:
         core.shutdown()
         fake.close()
+
+
+def test_folder_keeps_structure_and_images_are_filed_with_the_document(lab, tmp_path):
+    """選資料夾時保留原本的結構，文件用相對路徑引用的圖片才找得到；kb ingest start 會把它歸檔到 assets。"""
+    from deska import converter
+    from deska.settings import ModelSettings
+
+    kb_root, _, _ = lab
+    folder = tmp_path / "notes"
+    (folder / "img").mkdir(parents=True)
+    (folder / "guide.md").write_text("# 接線\n\n## 1. 圖\n\n![接線圖](img/wiring.png)\n", encoding="utf-8")
+    png = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082")
+    (folder / "img" / "wiring.png").write_bytes(png)
+    (folder / "img" / "unused.png").write_bytes(png)
+    lonely = tmp_path / "alone.png"
+    lonely.write_bytes(png)
+
+    items = converter.scan([str(folder), str(lonely)])
+    assert {(item.rel, item.kind) for item in items} == {
+        ("notes/guide.md", "text"), ("notes/img/wiring.png", "asset"), ("notes/img/unused.png", "asset"), ("alone.png", "skip")}
+    assert "引用它的文件所在的資料夾" in next(item.reason for item in items if item.kind == "skip")
+
+    prepared = converter.prepare(items, tmp_path / "work", "fast", ModelSettings())
+    assert prepared.sources == ["notes/guide.md"], "圖片不是來源，只是跟著文件"
+    assert (prepared.folder / "notes" / "img" / "wiring.png").exists()
+
+    import shutil as files
+    files.copytree(prepared.folder, kb_root / "raw", dirs_exist_ok=True)
+    code, output = ingest.kb(str(kb_root), "ingest", "start", "raw/notes/guide.md")
+    assert code == 0, output
+    filed = [path.relative_to(kb_root).as_posix() for path in (kb_root / "assets").rglob("*.png")]
+    assert len(filed) == 1 and filed[0].startswith("assets/"), f"被引用的圖片要搬到 assets：{filed}"
+    assert "assets/" in (kb_root / "raw" / "notes" / "guide.md").read_text(encoding="utf-8")
+    assert (kb_root / "raw" / "notes" / "img" / "unused.png").exists(), "沒被引用的圖片留在原地，入庫結束時由 Deska 清掉"

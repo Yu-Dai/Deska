@@ -61,9 +61,10 @@
   const addState = {
     paths: ['D:\\doc\\uart-timing.pdf', 'D:\\doc\\notes'],
     items: [
-      { name: 'uart-timing.pdf', path: 'D:\\doc\\uart-timing.pdf', kind: 'convert', reason: '' },
-      { name: 'bringup.md', path: 'D:\\doc\\notes\\bringup.md', kind: 'text', reason: '' },
-      { name: 'old-spec.doc', path: 'D:\\doc\\notes\\old-spec.doc', kind: 'skip', reason: '舊格式不能直接轉，請用 Office 開啟後另存成 .docx 再加入' },
+      { name: 'uart-timing.pdf', path: 'D:\\doc\\uart-timing.pdf', rel: 'uart-timing.pdf', kind: 'convert', reason: '' },
+      { name: 'bringup.md', path: 'D:\\doc\\notes\\bringup.md', rel: 'notes/bringup.md', kind: 'text', reason: '' },
+      { name: 'wiring.png', path: 'D:\\doc\\notes\\img\\wiring.png', rel: 'notes/img/wiring.png', kind: 'asset', reason: '圖片：被同一批的文件引用時，會一起歸檔到知識庫的 assets' },
+      { name: 'old-spec.doc', path: 'D:\\doc\\notes\\old-spec.doc', rel: 'notes/old-spec.doc', kind: 'skip', reason: '舊格式不能直接轉，請用 Office 開啟後另存成 .docx 再加入' },
     ],
     truncated: false, targetsError: '', needsConversion: true,
     targets: [
@@ -75,7 +76,7 @@
     jobs: [{
       id: 'j-demo', kb_title: '我的筆記', state: 'ready', step: '完成 1 份，等你確認是否合併', error: '',
       messages: ['[完成] gpio.docx -> gpio.md（tables=1，paragraphs=15，images=1）', '  [檢查] 文字覆蓋通過'],
-      sources: [{ name: 'gpio.md', ok: true, pages_added: ['gpio/pin-mux', 'gpio/summary'], pages_modified: ['guide/bringup'], author_report: '來源檔 raw/gpio.md，新增 2 頁，成功。', checker_report: '檢查了 3 頁，修正 1 處位址。', error: '' }],
+      sources: [{ name: 'gpio.md', ok: true, pages_added: ['gpio/pin-mux', 'gpio/summary'], pages_modified: ['guide/bringup'], author_report: '**來源檔**：raw/gpio.md\n\n- 新增 `gpio/pin-mux`\n- 新增 `gpio/summary`\n\n成功。', checker_report: '**檢查了 3 頁**，修正 1 處位址。\n\n**沒解決的問題：** 無。', error: '' }],
     }],
   };
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -142,11 +143,13 @@
     open_path: async () => true,
     context_menu: async (enable) => { if (typeof enable === 'boolean') state.menu = enable; return { supported: true, installed: !!state.menu, error: '' }; },
     open_add: async () => {},
+    ingest_summary: async () => ({ working: 1, ready: 1, failed: 0, step: '「我的筆記」：整理 gpio.md（1/2）' }),
+    orb_drag: async () => {},
     add_state: async () => addState,
     add_pick: async () => addState,
     add_remove_path: async (path) => { addState.paths = addState.paths.filter((p) => p !== path); addState.items = addState.items.filter((i) => i.path !== path); return addState; },
     add_clear: async () => { addState.paths = []; addState.items = []; return addState; },
-    add_submit: async () => { addState.paths = []; addState.items = []; addState.jobs.push({ id: 'j-new', kb_title: 'DB1 UART 範例知識庫', state: 'working', step: '整理 uart-timing.md（1/2）', error: '', messages: [], sources: [] }); return { ok: true, state: addState }; },
+    add_submit: async () => { addState.paths = []; addState.items = []; addState.jobs.push({ id: 'j-new', kb_title: 'DB1 UART 範例知識庫', state: 'working', step: '整理 uart-timing.md（1/2）', step_started_at: Date.now() / 1000 - 95, activity: '第 4 步：寫入頁面 wiki/uart/timing.md', error: '', messages: [], sources: [] }); return { ok: true, state: addState }; },
     ingest_action: async (action, id) => { const job = addState.jobs.find((j) => j.id === id); if (action === 'dismiss') addState.jobs = addState.jobs.filter((j) => j.id !== id); else { job.state = action === 'merge' ? 'merged' : 'discarded'; job.step = action === 'merge' ? '已合併到知識庫' : '已捨棄，知識庫沒有變動'; } return { ok: true, message: action === 'merge' ? '已合併到「DB1 UART 範例知識庫」。' : '', state: addState }; },
     get_activity: async () => ({ running: Number(new URLSearchParams(location.search).get('running') || 1), unread: Number(new URLSearchParams(location.search).get('unread') || 0), failed: false }),
   };

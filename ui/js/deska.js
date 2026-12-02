@@ -57,7 +57,14 @@
     async call(name, ...args) {
       const api = await ready;
       if (!isDev && typeof api[name] !== 'function') throw new Error('殼層沒有這個方法：' + name);
-      return api[name](...args);
+      if (QUIET_CALLS.has(name)) return api[name](...args);
+      const button = clickedButton;
+      beginBusy(button);
+      try {
+        return await api[name](...args);
+      } finally {
+        endBusy(button);
+      }
     },
     on(event, handler) {
       if (!handlers.has(event)) handlers.set(event, new Set());
@@ -70,6 +77,74 @@
       }
     },
   };
+
+  // ---- 處理中的回饋 ----
+  // 很多操作要等殼層做完（啟動服務、執行 kb 指令、開檔案對話框）。等待期間：
+  //   被按下的按鈕顯示轉圈並暫時不能再按，避免以為卡住而連按好幾次；
+  //   視窗頂端出現一條進度線，讓不是按鈕觸發的等待也看得出來。
+  // 不需要回饋的呼叫（很快、或一直在發生的）列在這裡。
+  const QUIET_CALLS = new Set(['resize_input', 'hide_window', 'orb_drag', 'orb_click', 'get_activity', 'get_view', 'chat_ready', 'open_viewer']);
+  const BAR_DELAY_MS = 250;
+  let clickedButton = null;
+  let pendingCalls = 0;
+  let barTimer = null;
+  let bar = null;
+  const busyCounts = new WeakMap();
+
+  // 記下這一次點擊的是哪個按鈕。只在同一輪事件處理內有效，之後清掉。
+  document.addEventListener('click', (event) => {
+    const button = event.target instanceof Element ? event.target.closest('button, .btn') : null;
+    if (button && button.classList.contains('is-busy')) {
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      return;
+    }
+    clickedButton = button;
+    setTimeout(() => { if (clickedButton === button) clickedButton = null; }, 0);
+  }, true);
+
+  function beginBusy(button) {
+    pendingCalls += 1;
+    if (pendingCalls === 1) {
+      barTimer = setTimeout(() => {
+        if (!bar) {
+          bar = document.createElement('div');
+          bar.className = 'busy-bar';
+          bar.setAttribute('role', 'progressbar');
+          bar.setAttribute('aria-label', '處理中');
+          document.body.appendChild(bar);
+        }
+        bar.hidden = false;
+      }, BAR_DELAY_MS);
+    }
+    if (!button) return;
+    const count = (busyCounts.get(button) || 0) + 1;
+    busyCounts.set(button, count);
+    if (count === 1) {
+      button.classList.add('is-busy');
+      button.setAttribute('aria-busy', 'true');
+      const spinner = document.createElement('span');
+      spinner.className = 'spinner busy-spinner';
+      button.insertBefore(spinner, button.firstChild);
+    }
+  }
+
+  function endBusy(button) {
+    pendingCalls -= 1;
+    if (pendingCalls === 0) {
+      clearTimeout(barTimer);
+      if (bar) bar.hidden = true;
+    }
+    if (!button) return;
+    const count = (busyCounts.get(button) || 1) - 1;
+    busyCounts.set(button, count);
+    if (count === 0) {
+      button.classList.remove('is-busy');
+      button.removeAttribute('aria-busy');
+      const spinner = button.querySelector(':scope > .busy-spinner');
+      if (spinner) spinner.remove();
+    }
+  }
 
   // ---- 提示文字 ----
   // 元件包的提示固定出現在元件正上方，靠近視窗邊緣時會被切掉。這裡改成一個會自己找位置的提示：

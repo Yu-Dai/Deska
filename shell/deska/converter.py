@@ -26,6 +26,8 @@ MODE_FAST = "fast"
 MODE_PRECISE = "precise"
 CONVERTIBLE = {".pdf", ".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".pptm", ".ppsx", ".csv"}
 LEGACY = {".xls": ".xlsx", ".xlsb": ".xlsx", ".ppt": ".pptx", ".pps": ".pptx", ".doc": ".docx", ".rtf": ".docx"}
+# 與 llm-wiki 認得的圖片格式相同。文件引用到的圖片，kb ingest start 會搬到知識庫的 assets/。
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
 MAX_TEXT_BYTES = 20 * 1024 * 1024
 MAX_FILES = 200
 _SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv"}
@@ -36,8 +38,10 @@ _tomd_lock = threading.Lock()
 @dataclass
 class Item:
     source: Path
-    kind: str  # "text" 原樣使用；"convert" 需要轉檔；"skip" 不處理
+    kind: str  # "text" 原樣使用；"convert" 需要轉檔；"asset" 隨文件帶入的圖片；"skip" 不處理
     reason: str = ""
+    # 放進 raw/ 之後的相對路徑。選資料夾時保留原本的資料夾結構，文件裡用相對路徑引用的圖片才找得到。
+    rel: str = ""
 
 
 @dataclass
@@ -61,8 +65,12 @@ def _is_text(path: Path) -> bool:
         return False
 
 
-def classify(path: Path) -> Item:
+def classify(path: Path, in_folder: bool = False) -> Item:
     extension = path.suffix.lower()
+    if extension in IMAGE_EXTENSIONS:
+        if in_folder:
+            return Item(path, "asset", "圖片：被同一批的文件引用時，會一起歸檔到知識庫的 assets")
+        return Item(path, "skip", "單獨的圖片不能加入。請選擇引用它的文件所在的資料夾，圖片會跟著文件一起歸檔")
     if path.name.startswith("~$"):
         return Item(path, "skip", "Office 的暫存檔")
     if extension in LEGACY:
@@ -91,11 +99,15 @@ def scan(inputs: list[str]) -> list[Item]:
             for folder, folders, names in os.walk(path):
                 folders[:] = sorted(name for name in folders if name not in _SKIP_DIRS and not name.startswith("."))
                 for name in sorted(names):
-                    items.append(classify(Path(folder) / name))
+                    item = classify(Path(folder) / name, in_folder=True)
+                    item.rel = (Path(path.name) / item.source.relative_to(path)).as_posix()
+                    items.append(item)
                     if len(items) >= MAX_FILES:
                         return items
         elif path.is_file():
-            items.append(classify(path))
+            item = classify(path)
+            item.rel = path.name
+            items.append(item)
         else:
             items.append(Item(path, "skip", "找不到這個檔案或資料夾"))
     return items
@@ -159,11 +171,11 @@ def _vision_config(model: ModelSettings, folder: Path) -> Path:
 
 
 def _unique_name(folder: Path, name: str) -> str:
-    """同一批裡檔名相同（來自不同資料夾）時加上編號，避免互相覆蓋。"""
+    """同一批裡路徑相同時加上編號，避免互相覆蓋。name 可以含子資料夾。"""
     candidate, index = name, 2
-    stem, suffix = Path(name).stem, Path(name).suffix
+    relative = Path(name)
     while (folder / candidate).exists():
-        candidate = f"{stem}-{index}{suffix}"
+        candidate = relative.with_name(f"{relative.stem}-{index}{relative.suffix}").as_posix()
         index += 1
     return candidate
 
@@ -180,9 +192,15 @@ def prepare(items: list[Item], work_dir: Path, mode: str, model: ModelSettings) 
         if item.kind == "skip":
             prepared.messages.append(f"[略過] {item.source.name}：{item.reason}")
         elif item.kind == "text":
-            name = _unique_name(out, item.source.name)
+            name = _unique_name(out, item.rel or item.source.name)
+            (out / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(item.source, out / name)
             prepared.sources.append(name)
+        elif item.kind == "asset":
+            # 圖片照原本的相對位置放，文件裡的相對路徑才對得上。
+            target = out / (item.rel or item.source.name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(item.source, target)
 
     to_convert = [item for item in items if item.kind == "convert"]
     if not to_convert:
@@ -214,11 +232,13 @@ def prepare(items: list[Item], work_dir: Path, mode: str, model: ModelSettings) 
         if not produced.exists():
             prepared.failed.append(item.source.name)
             continue
-        name = _unique_name(out, produced.name)
+        folder = Path(item.rel).parent if item.rel else Path()
+        name = _unique_name(out, (folder / produced.name).as_posix())
+        (out / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(produced), out / name)
         assets = converted / f"{item.source.stem}_assets"
         if assets.is_dir():
             # 圖片資料夾要和 .md 放在一起，kb ingest start 會把它搬到 assets/ 並改好路徑。
-            shutil.move(str(assets), out / assets.name)
+            shutil.move(str(assets), (out / name).parent / assets.name)
         prepared.sources.append(name)
     return prepared

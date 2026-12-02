@@ -41,6 +41,9 @@ class ModelSettings:
 class WindowSettings:
     hotkey: str = DEFAULT_HOTKEY
     after_send: str = AFTER_SEND_ORB
+    # 呼吸圖示被使用者拖到的位置（螢幕座標）。None 表示還沒拖過，用預設的右下角。
+    orb_x: int | None = None
+    orb_y: int | None = None
 
 
 @dataclass
@@ -67,6 +70,7 @@ def _positive_int(value: Any) -> int | None:
     return number if number > 0 else None
 
 
+_COORDINATE_FIELDS = ("orb_x", "orb_y")
 _INT_FIELDS = ("context_length", "max_output_tokens", "max_turn_minutes", "max_steps")
 
 
@@ -79,6 +83,9 @@ def _fill(target: Any, source: dict[str, Any]) -> None:
         current = getattr(target, item.name)
         if item.name in _INT_FIELDS:
             setattr(target, item.name, _positive_int(value))
+        elif item.name in _COORDINATE_FIELDS:
+            # 座標可以是負數（副螢幕在主螢幕左邊或上面）。
+            setattr(target, item.name, value if isinstance(value, int) and not isinstance(value, bool) else None)
         elif isinstance(current, bool):
             if isinstance(value, bool):
                 setattr(target, item.name, value)

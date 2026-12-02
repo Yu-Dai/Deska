@@ -110,7 +110,8 @@ body{overflow-y:auto}
         <div class="panel-head"><h3>把檔案加入知識庫</h3></div>
         <div class="panel-body stack">
           <p class="muted">把文字檔、PDF、Office 檔整理成知識庫頁面。整理在背景進行，完成後由你確認才會合併。</p>
-          <div class="row"><button type="button" class="btn btn-secondary" id="open-add"><svg class="icon"><use href="#i-plus"/></svg>加入檔案到知識庫</button></div>
+          <div class="row"><button type="button" class="btn btn-secondary" id="open-add"><svg class="icon"><use href="#i-plus"/></svg>加入檔案到知識庫</button><button type="button" class="btn btn-secondary" id="open-progress"><svg class="icon"><use href="#i-pulse"/></svg>查看整理進度</button></div>
+          <div class="row" id="ingest-status"><span class="status" id="ingest-badge">目前沒有整理中的工作</span><span class="muted" id="ingest-step"></span></div>
           <label class="switch" id="menu-switch"><input type="checkbox" id="menu-toggle"><span class="track"></span>在檔案總管的右鍵選單顯示「加入我的知識庫」</label>
           <span class="hint" id="menu-hint">Windows 11 上會出現在右鍵選單的「顯示其他選項」裡。</span>
         </div>

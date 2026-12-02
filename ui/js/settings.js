@@ -293,7 +293,21 @@
     if (status.error) SAM.toast(status.error, 10000);
   }
 
+  // 入庫概況：離開「加入我的知識庫」視窗後，在這裡也看得到進度，並可以回去看詳細內容。
+  function showIngest(summary) {
+    const badge = el('ingest-badge');
+    const parts = [];
+    if (summary.working > 0) parts.push(`整理中 ${summary.working}`);
+    if (summary.ready > 0) parts.push(`等你確認合併 ${summary.ready}`);
+    if (summary.failed > 0) parts.push(`沒有完成 ${summary.failed}`);
+    badge.className = 'status ' + (summary.ready > 0 ? 'ok' : summary.working > 0 ? 'info' : summary.failed > 0 ? 'bad' : '');
+    badge.textContent = parts.length > 0 ? parts.join('、') : '目前沒有整理中的工作';
+    el('ingest-step').textContent = summary.step || '';
+  }
+
   el('open-add').addEventListener('click', () => Deska.call('open_add'));
+  el('open-progress').addEventListener('click', () => Deska.call('open_add'));
+  Deska.on('ingest-summary', showIngest);
   el('menu-toggle').addEventListener('change', async () => {
     const status = await Deska.call('context_menu', el('menu-toggle').checked);
     showContextMenu(status);
@@ -313,5 +327,6 @@
     .then(() => Deska.call('get_state'))
     .then((state) => { fill(state); if (state.initialTab) selectTab(state.initialTab); return refreshKnowledgeBases(); })
     .then(() => Deska.call('context_menu', null)).then(showContextMenu)
+    .then(() => Deska.call('ingest_summary')).then(showIngest)
     .catch((err) => SAM.toast(`讀取設定失敗：${err.message}`, 10000));
 })();

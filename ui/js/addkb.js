@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const el = (id) => document.getElementById(id);
-  const KIND_TEXT = { text: ['', '文字檔'], convert: ['info', '需要轉檔'], skip: ['warn', '不會加入'] };
+  const KIND_TEXT = { text: ['', '文字檔'], convert: ['info', '需要轉檔'], asset: ['', '圖片'], skip: ['warn', '不會加入'] };
   const JOB_STATUS = {
     queued: ['', '排隊中'], converting: ['info', '轉檔中'], working: ['info', '整理中'], ready: ['ok', '等你確認'],
     merged: ['ok', '已合併'], discarded: ['', '已捨棄'], failed: ['bad', '沒有完成'],
@@ -28,27 +28,49 @@
   }
 
   // ---- 檔案清單 ----
+  // 上面只列使用者自己選的項目（檔案或資料夾）；資料夾展開後可能有上百個檔案，預設收起，只給統計。
+
+  let itemsOpen = false;
 
   function renderItems(state) {
+    const picked = el('picked');
+    picked.textContent = '';
+    for (const path of state.paths) {
+      const inside = state.items.filter((item) => item.path === path || item.path.startsWith(path + '\\') || item.path.startsWith(path + '/'));
+      const isFolder = !(inside.length === 1 && inside[0].path === path);
+      const row = node('li');
+      const main = node('div', 'item-main');
+      main.appendChild(node('span', 'item-name mono', path));
+      if (isFolder) main.appendChild(node('span', 'item-note', `資料夾，裡面有 ${inside.length} 個檔案`));
+      else if (inside[0] && inside[0].reason) main.appendChild(node('span', 'item-note', inside[0].reason));
+      row.appendChild(main);
+      if (!isFolder && inside[0]) { const [tone, label] = KIND_TEXT[inside[0].kind] || KIND_TEXT.skip; row.appendChild(node('span', 'status ' + tone, label)); }
+      const remove = button('btn btn-ghost btn-icon btn-sm', '', async () => render(await Deska.call('add_remove_path', path)));
+      remove.setAttribute('aria-label', `移除 ${path}`);
+      remove.innerHTML = '<svg class="icon"><use href="#i-x"/></svg>';
+      row.appendChild(remove);
+      picked.appendChild(row);
+    }
+
+    const count = (kind) => state.items.filter((item) => item.kind === kind).length;
+    const parts = [['text', '文字檔'], ['convert', '需要轉檔'], ['asset', '圖片'], ['skip', '不會加入']]
+      .filter(([kind]) => count(kind) > 0).map(([kind, label]) => `${label} ${count(kind)}`);
+    el('items-summary').hidden = state.items.length === 0;
+    el('items-count').textContent = `共 ${state.items.length} 個檔案：${parts.join('、')}` + (state.truncated ? '（檔案太多，只處理前 200 個，請分批加入）' : '');
+
     const list = el('items');
     list.textContent = '';
     for (const item of state.items) {
       const row = node('li');
       const [tone, label] = KIND_TEXT[item.kind] || KIND_TEXT.skip;
       const main = node('div', 'item-main');
-      main.appendChild(node('span', 'item-name mono', item.name));
+      main.appendChild(node('span', 'item-name mono', item.rel || item.name));
       if (item.reason) main.appendChild(node('span', 'item-note', item.reason));
       row.append(main, node('span', 'status ' + tone, label));
-      // 只有使用者直接選的項目可以個別移除；資料夾展開出來的檔案要移除整個資料夾。
-      if (state.paths.includes(item.path)) {
-        const remove = button('btn btn-ghost btn-icon btn-sm', '', async () => render(await Deska.call('add_remove_path', item.path)));
-        remove.setAttribute('aria-label', `移除 ${item.name}`);
-        remove.innerHTML = '<svg class="icon"><use href="#i-x"/></svg>';
-        row.appendChild(remove);
-      }
       list.appendChild(row);
     }
-    if (state.truncated) list.appendChild(node('li', 'item-note', '檔案太多，只列出前 200 個。請分批加入。'));
+    list.hidden = !itemsOpen || state.items.length === 0;
+    el('items-toggle').textContent = itemsOpen ? '收起檔案清單' : '顯示檔案清單';
     el('items-empty').hidden = state.paths.length > 0;
   }
 
@@ -111,6 +133,13 @@
       if (working) step.appendChild(node('span', 'spinner'));
       step.appendChild(node('span', working ? '' : 'muted', job.error || job.step));
       body.appendChild(step);
+      if (working) {
+        // 整理一份文件要來回呼叫模型很多次，常常要幾分鐘。顯示經過的時間與模型最近的動作，看得出來還在進行。
+        const activity = node('div', 'activity');
+        activity.dataset.started = String(job.step_started_at || 0);
+        activity.dataset.activity = job.activity || '';
+        body.appendChild(activity);
+      }
 
       if (job.sources.length > 0) {
         const sources = node('ul', 'job-sources');
@@ -127,12 +156,22 @@
         body.appendChild(sources);
       }
 
-      const details = [].concat(job.messages, job.sources.flatMap((source) => [
-        source.author_report ? `[作者回報 ${source.name}]\n${source.author_report}` : '',
-        source.checker_report ? `[檢查者回報 ${source.name}]\n${source.checker_report}` : '',
-      ])).filter(Boolean);
-      if (details.length > 0) {
-        const log = node('pre', 'log', details.join('\n'));
+      const reports = job.sources.flatMap((source) => [
+        source.author_report ? [`整理 ${source.name} 的回報`, source.author_report] : null,
+        source.checker_report ? [`檢查 ${source.name} 的回報`, source.checker_report] : null,
+      ]).filter(Boolean);
+      if (job.messages.length + reports.length > 0) {
+        const log = node('div', 'details');
+        // 轉檔訊息是程式印出的紀錄，照原樣顯示；回報是模型寫的 Markdown，要排版。
+        if (job.messages.length > 0) log.appendChild(node('pre', 'log', job.messages.join('\n')));
+        for (const [title, text] of reports) {
+          const box = node('div', 'report');
+          box.appendChild(node('div', 'report-title', title));
+          const content = node('div', 'md');
+          DeskaRender.markdown(content, text, { final: true });
+          box.appendChild(content);
+          log.appendChild(box);
+        }
         log.hidden = !openLogs.has(job.id);
         const toggle = button('toggle', log.hidden ? '顯示轉檔訊息與回報' : '隱藏轉檔訊息與回報', () => {
           log.hidden = !log.hidden;
@@ -162,13 +201,27 @@
     }
   }
 
+  function tick() {
+    for (const line of document.querySelectorAll('.activity')) {
+      const started = Number(line.dataset.started);
+      const seconds = started > 0 ? Math.max(0, Math.floor(Date.now() / 1000 - started)) : 0;
+      const elapsed = seconds >= 60 ? `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `${seconds} 秒`;
+      line.textContent = `這一步已進行 ${elapsed}` + (line.dataset.activity ? `，最近的動作：${line.dataset.activity}` : '');
+    }
+  }
+  setInterval(tick, 1000);
+
+  let lastState = null;
+
   function render(state) {
+    lastState = state;
     renderItems(state);
     renderTargets(state);
     renderMode(state);
     renderJobs(state);
     el('form').hidden = state.paths.length === 0;
     el('form').dataset.needsConversion = String(state.needsConversion);
+    tick();
   }
 
   function fail(message) {
@@ -176,6 +229,7 @@
     el('submit-alert-text').textContent = message || '';
   }
 
+  el('items-toggle').addEventListener('click', () => { itemsOpen = !itemsOpen; if (lastState) renderItems(lastState); });
   el('mode-fast').addEventListener('change', () => { selectedMode = 'fast'; });
   el('mode-precise').addEventListener('change', () => { selectedMode = 'precise'; });
   el('pick-files').addEventListener('click', async () => render(await Deska.call('add_pick', false)));

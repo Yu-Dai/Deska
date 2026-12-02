@@ -38,6 +38,7 @@ class Ui(Protocol):
     def set_hotkey(self, hotkey: str) -> str | None: ...
     def set_tray_state(self, running: int, unread: int) -> None: ...
     def pick_files(self) -> list[str]: ...
+    def move_orb(self, dx: int, dy: int) -> tuple[int, int] | None: ...
 
 
 class ShellCore:
@@ -248,6 +249,13 @@ class ShellCore:
         self.ui.emit(WINDOW_ORB, "activity", state)
         self.ui.set_tray_state(state["running"], state["unread"])
 
+    def orb_drag(self, dx: int, dy: int, done: bool) -> None:
+        """使用者拖曳呼吸圖示。done 為 True 時（放開滑鼠）把位置記下來，下次啟動還在同一個地方。"""
+        position = self.ui.move_orb(int(dx), int(dy))
+        if done and position is not None:
+            self.settings.window.orb_x, self.settings.window.orb_y = position
+            settings_module.save(paths.settings_file(), self.settings)
+
     def orb_click(self) -> None:
         # 有入庫在等確認、又沒有未讀的回答時，點圖示是去看入庫結果。
         if self.ingest.ready_count() > 0 and not self._unread:
@@ -275,7 +283,7 @@ class ShellCore:
         tomd, tomd_reason = converter.tomd_available()
         return {
             "paths": list(self._add_paths),
-            "items": [{"name": item.source.name, "path": str(item.source), "kind": item.kind, "reason": item.reason} for item in items],
+            "items": [{"name": item.source.name, "path": str(item.source), "rel": item.rel, "kind": item.kind, "reason": item.reason} for item in items],
             "truncated": len(items) >= converter.MAX_FILES,
             "targets": targets, "targetsError": targets_error,
             "needsConversion": any(item.kind == "convert" for item in items),
@@ -335,10 +343,22 @@ class ShellCore:
         previous = self._ingest_states.get(job.id)
         self._ingest_states[job.id] = job.state
         self.ui.emit(WINDOW_ADD, "add-state", self.add_state())
+        self.ui.emit(WINDOW_SETTINGS, "ingest-summary", self.ingest_summary())
         self._publish_activity()
         # 入庫完成或失敗時把視窗叫出來：完成要問使用者要不要合併，失敗要讓使用者知道原因。
         if job.state != previous and job.state in (ingest.STATE_READY, ingest.STATE_FAILED):
             self.ui.show(WINDOW_ADD)
+
+    def ingest_summary(self) -> dict[str, Any]:
+        """設定頁顯示的入庫概況：有幾個在整理、幾個等確認、幾個沒完成，以及目前在做什麼。"""
+        jobs = self.ingest.jobs()
+        working = [job for job in jobs if job["state"] in (ingest.STATE_QUEUED, ingest.STATE_CONVERTING, ingest.STATE_WORKING)]
+        return {
+            "working": len(working),
+            "ready": sum(1 for job in jobs if job["state"] == ingest.STATE_READY),
+            "failed": sum(1 for job in jobs if job["state"] == ingest.STATE_FAILED),
+            "step": f"「{working[0]['kb_title']}」：{working[0]['step']}" if working else "",
+        }
 
     def context_menu(self, enable: bool | None = None) -> dict[str, Any]:
         """查詢或切換檔案總管的右鍵選單。"""

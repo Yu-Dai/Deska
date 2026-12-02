@@ -78,6 +78,9 @@ class Job:
     mode: str
     state: str = STATE_QUEUED
     step: str = "排隊中"
+    # 讓使用者看得出來還在動：目前這一步從什麼時候開始、模型最近做了什麼。
+    step_started_at: float = 0.0
+    activity: str = ""
     messages: list[str] = field(default_factory=list)
     sources: list[SourceResult] = field(default_factory=list)
     branch: str = ""
@@ -308,6 +311,8 @@ class IngestManager:
 
     def _progress(self, job: Job, step: str, state: str | None = None) -> None:
         job.step = step
+        job.step_started_at = time.time()
+        job.activity = ""
         if state:
             job.state = state
         self._changed(job)
@@ -362,6 +367,8 @@ class IngestManager:
             self._one_source(job, client, result, f"（{index}/{total}）")
             self._changed(job)
 
+        # 沒被任何文件引用的圖片、失敗來源留下的檔案，都不該留在工作區。
+        git(job.worktree, "clean", "-fdq", "raw")
         succeeded = [item for item in job.sources if item.ok]
         if not succeeded:
             raise IngestError("沒有任何一份來源整理成功。" + "；".join(f"{item.name}：{item.error}" for item in job.sources if item.error))
@@ -397,7 +404,7 @@ class IngestManager:
         before = self._head(job)
 
         self._progress(job, f"整理 {result.name}{position}")
-        reason, result.author_report = self._converse(client, AUTHOR_TASK.format(source=source))
+        reason, result.author_report = self._converse(client, AUTHOR_TASK.format(source=source), job)
         in_progress = (Path(job.worktree) / _INGEST_STATE_FILE).exists()
         after = self._head(job)
         if in_progress or after == before:
@@ -415,7 +422,7 @@ class IngestManager:
         if not pages:
             return
         self._progress(job, f"對照原文檢查 {result.name}{position}")
-        _, result.checker_report = self._converse(client, CHECKER_TASK.format(source=source, pages="、".join(pages)))
+        _, result.checker_report = self._converse(client, CHECKER_TASK.format(source=source, pages="、".join(pages)), job)
         if (Path(job.worktree) / _INGEST_STATE_FILE).exists():
             kb(job.worktree, "ingest", "abort")
         # 檢查者改了頁面卻沒有 commit 時替它 commit；通不過驗證就放棄那些修改，保留作者的版本。
@@ -437,20 +444,43 @@ class IngestManager:
             (added if status.startswith("A") else modified).append(page)
         return added, modified
 
-    def _converse(self, client: AgentClient, task: str) -> tuple[str, str]:
+    def _describe(self, call: dict[str, Any]) -> str:
+        """把模型的一次工具呼叫寫成一句給人看的話。"""
+        arguments = call.get("input") if isinstance(call.get("input"), dict) else {}
+        name = call.get("name", "")
+        if name == "kb":
+            return f"執行 kb {str(arguments.get('args', '')).strip()[:80]}"
+        if name == "write_page":
+            return f"寫入頁面 {arguments.get('path', '')}"
+        if name == "read_page":
+            return f"閱讀 {arguments.get('path', '')}"
+        if name == "load_skill":
+            return "載入工作規則"
+        return {"list_pages": "列出現有頁面", "read_file": "讀取較長的內容"}.get(name, f"使用 {name}")
+
+    def _converse(self, client: AgentClient, task: str, job: Job | None = None) -> tuple[str, str]:
         """開一段新的對話交辦任務，等它結束。回傳（結束原因, 最後的回覆）。"""
         try:
             session = client.create_session(task)
         except (ApiError, OSError) as err:
             return "error", f"無法交辦：{err}"
-        last_seq, report, error = 0, "", ""
+        last_seq, report, error, steps = 0, "", "", 0
+        if job is not None:
+            job.activity = "等待模型回應"
+            self._changed(job)
         while not self._stopping:
             try:
                 for event in client.stream_events(session["id"], after=last_seq):
                     last_seq = event.get("seq", last_seq)
                     kind = event.get("type")
-                    if kind == "assistant.message" and event.get("text"):
-                        report = event["text"]
+                    if kind == "assistant.message":
+                        if event.get("text"):
+                            report = event["text"]
+                        calls = event.get("toolCalls") or []
+                        if job is not None:
+                            steps += 1
+                            job.activity = f"第 {steps} 步：" + (self._describe(calls[-1]) if calls else "撰寫回報")
+                            self._changed(job)
                     elif kind == "error":
                         error = event.get("message", "")
                     elif kind == "turn.finished":
