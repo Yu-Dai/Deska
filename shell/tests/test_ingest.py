@@ -303,3 +303,50 @@ def test_folder_keeps_structure_and_images_are_filed_with_the_document(lab, tmp_
     assert len(filed) == 1 and filed[0].startswith("assets/"), f"被引用的圖片要搬到 assets：{filed}"
     assert "assets/" in (kb_root / "raw" / "notes" / "guide.md").read_text(encoding="utf-8")
     assert (kb_root / "raw" / "notes" / "img" / "unused.png").exists(), "沒被引用的圖片留在原地，入庫結束時由 Deska 清掉"
+
+
+def test_images_in_a_folder_reach_assets_after_merge(lab, tmp_path):
+    """選一個含圖片的資料夾，走完整理與合併：被文件引用的圖片要出現在知識庫的 assets，沒被引用的不能留下。"""
+    import re
+
+    kb_root, _, make = lab
+    folder = tmp_path / "notes"
+    (folder / "img").mkdir(parents=True)
+    (folder / "guide.md").write_text("# 接線\n\n## 1. 鮑率\n\n![接線圖](img/wiring.png)\n\n鮑率由 BAUD 暫存器設定。\n", encoding="utf-8")
+    png = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082")
+    (folder / "img" / "wiring.png").write_bytes(png)
+    (folder / "img" / "unused.png").write_bytes(png)
+
+    def model(body, index):
+        task, done = first_user_text(body), tool_results(body)
+        if "你是作者" in task:
+            if done == 0:
+                return {"tool_calls": [{"name": "kb", "arguments": {"args": "ingest start raw/notes/guide.md"}}]}
+            if done == 1:
+                # 照 kb 輸出裡改寫後的圖片路徑（assets/…）原樣寫進頁面，和 skill 的規定一樣
+                output = next(m["content"] for m in body["messages"] if m["role"] == "tool")
+                # kb 的輸出裡也有範例寫法（assets/檔名.png），要挑來源內容裡真正的那一行
+                image = next(m.group(0) for m in re.finditer(r"!\[[^\]]*\]\((assets/[^)\s]+\.png)\)", output) if "wiring" in m.group(0))
+                page = PAGE.format(stem="notes/guide").replace("鮑率由 BAUD 暫存器設定，位址 0x0C。", f"鮑率由 BAUD 暫存器設定。\n\n{image}")
+                return {"tool_calls": [{"name": "write_page", "arguments": {"path": "wiki/uart/wiring.md", "content": page}}]}
+            if done == 2:
+                return {"tool_calls": [{"name": "kb", "arguments": {"args": "ingest commit"}}]}
+            return {"text": "新增 uart/wiring，成功。"}
+        return {"text": "檢查完成，沒有需要修正的地方。"}
+
+    manager, _, _ = make(model)
+    job = wait_for(manager, manager.submit([str(folder)], str(kb_root), "fast").id)
+    assert job["state"] == STATE_READY, (job["error"], job["sources"], job["messages"])
+    assert not (kb_root / "assets").exists() or not list((kb_root / "assets").rglob("*.png")), "合併前主工作區不變"
+    ok, message = manager.merge(job["id"])
+    assert ok, message
+
+    images = sorted(path.relative_to(kb_root).as_posix() for path in kb_root.rglob("*.png"))
+    assert len(images) == 1 and images[0].startswith("assets/"), f"只有被引用的那張圖進到 assets：{images}"
+    page = (kb_root / "wiki" / "uart" / "wiring.md").read_text(encoding="utf-8")
+    assert images[0] in page, "頁面裡的圖片路徑要指到 assets 裡的檔案"
+    assert (kb_root / "raw" / "notes" / "guide.md").exists()
+    tracked = subprocess.run(["git", "-C", str(kb_root), "ls-files"], capture_output=True, text=True).stdout
+    assert images[0] in tracked and "unused.png" not in tracked, "圖片要在版本控制裡，沒用到的不能被帶進去"
+    lint = ingest.kb(str(kb_root), "lint")[1]
+    assert "[錯誤]" not in lint, lint
