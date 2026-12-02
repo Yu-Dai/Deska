@@ -77,6 +77,8 @@ def check_llm_wiki() -> str:
     listed, error = kbmanager.list_knowledge_bases()
     if error:
         raise Failed(f"kb 指令無法執行：{error}")
+    if not (paths.wiki_skills_dir() / "wiki-maintain" / "SKILL.md").exists():
+        raise Failed(f"kb 指令可用，但找不到 wiki-maintain skill（預期在 {paths.wiki_skills_dir()}）。問答不受影響，但「加入我的知識庫」需要它")
     return f"kb 指令可用，目前掛載設定裡有 {len(listed)} 個知識庫"
 
 

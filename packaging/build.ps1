@@ -6,6 +6,7 @@ Deska 打包腳本。在可以連網路的 Windows 電腦上執行，產生可�
 
 也可以自己下指令：
   powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -LlmWikiPath D:\src\my_test -ToMarkdownPath D:\src\MySkill_Repo\to-markdown
+  （wiki-maintain skill 不在 llm-wiki 的 skills 資料夾裡時，再加 -WikiSkillPath 指到它）
 
 需要先裝好：Python 3.11 以上、Node.js 22.18 以上、git。
 這支腳本尚未在 Windows 上實際執行過，第一次執行時請留意每一步的輸出，出錯時把訊息原文回報。
@@ -13,6 +14,7 @@ Deska 打包腳本。在可以連網路的 Windows 電腦上執行，產生可�
 param(
     [string]$LlmWikiPath = "",
     [string]$ToMarkdownPath = "",
+    [string]$WikiSkillPath = "",
     [string]$Python = "python"
 )
 $ErrorActionPreference = "Stop"
@@ -27,8 +29,12 @@ function Fail($text) { Write-Host "`n[失敗] $text" -ForegroundColor Red; exit 
 
 # 複製資料夾，略過不需要帶走的東西。robocopy 的結束碼 8 以上才是錯誤。
 function Copy-Tree($from, $to, $excludeDirs) {
-    robocopy $from $to /E /NFL /NDL /NJH /NJS /NP /XD $excludeDirs | Out-Null
-    if ($LASTEXITCODE -ge 8) { Fail "複製 $from 到 $to 失敗（robocopy 結束碼 $LASTEXITCODE）" }
+    if (-not (Test-Path $from -PathType Container)) { Fail "找不到要複製的資料夾：$from" }
+    $log = robocopy $from $to /E /NFL /NDL /NJH /NJS /NP /R:1 /W:1 /XD $excludeDirs
+    if ($LASTEXITCODE -ge 8) {
+        $log | Select-Object -Last 15 | ForEach-Object { Write-Host $_ }
+        Fail "複製 $from 到 $to 失敗（robocopy 結束碼 $LASTEXITCODE，上面是它的訊息）"
+    }
 }
 
 # 公司網路會替換 HTTPS 憑證時 pip 會失敗。先照正常方式裝；失敗才改成不驗證 pypi 的憑證，並明白說出來。
@@ -64,9 +70,13 @@ $LlmWikiPath = Resolve-Source $LlmWikiPath "LlmWikiPath" "llm-wiki（my_test 倉
     (Join-Path $Parent "my_test"), (Join-Path $Parent "my_test-main"), $env:DESKA_LLM_WIKI)
 $ToMarkdownPath = Resolve-Source $ToMarkdownPath "ToMarkdownPath" "to-markdown（MySkill_Repo 裡的 to-markdown 資料夾）" "scripts\to_markdown.py" @(
     (Join-Path $Parent "MySkill_Repo\to-markdown"), (Join-Path $Parent "MySkill_Repo-main\to-markdown"), $env:DESKA_TOMD)
-@{ LlmWikiPath = $LlmWikiPath; ToMarkdownPath = $ToMarkdownPath } | ConvertTo-Json | Set-Content $RememberFile -Encoding UTF8
-Write-Host "llm-wiki   ：$LlmWikiPath"
-Write-Host "to-markdown：$ToMarkdownPath"
+# 入庫時模型要照 wiki-maintain 這個 skill 的規則做。它通常在 llm-wiki 的 skills 資料夾裡；不在的話另外問。
+$WikiSkillPath = Resolve-Source $WikiSkillPath "WikiSkillPath" "wiki-maintain skill（裡面有 SKILL.md 的那個資料夾）" "SKILL.md" @(
+    (Join-Path $LlmWikiPath "skills\wiki-maintain"))
+@{ LlmWikiPath = $LlmWikiPath; ToMarkdownPath = $ToMarkdownPath; WikiSkillPath = $WikiSkillPath } | ConvertTo-Json | Set-Content $RememberFile -Encoding UTF8
+Write-Host "llm-wiki     ：$LlmWikiPath"
+Write-Host "to-markdown  ：$ToMarkdownPath"
+Write-Host "wiki-maintain：$WikiSkillPath"
 
 # ---- 1. Node.js ----
 Step "1/5 準備 Node.js"
@@ -93,9 +103,10 @@ if (-not (Test-Path (Join-Path $LlmWikiPath "node_modules"))) {
     if ($NpmExit -ne 0) { Fail "在 $LlmWikiPath 執行 npm install 失敗" }
 }
 New-Item -ItemType Directory -Force $WikiDir | Out-Null
-foreach ($Name in @("src", "skills", "node_modules")) {
+foreach ($Name in @("src", "node_modules")) {
     Copy-Tree (Join-Path $LlmWikiPath $Name) (Join-Path $WikiDir $Name) @(".git")
 }
+Copy-Tree $WikiSkillPath (Join-Path $WikiDir "skills\wiki-maintain") @(".git")
 Copy-Item (Join-Path $LlmWikiPath "package.json") $WikiDir
 & (Join-Path $NodeDir "node.exe") (Join-Path $WikiDir "src\cli\kb.js") --help | Out-Null
 if ($LASTEXITCODE -ne 0) { Fail "帶入的 llm-wiki 無法執行（kb --help 失敗）" }
