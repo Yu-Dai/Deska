@@ -17,7 +17,8 @@
     wiki__ReadWiki: (input) => `閱讀頁面：${[].concat(input.pages || []).join('、')}`,
     wiki__FetchRaw: (input) => `查看原始來源：${input.path || ''}`,
     wiki__FetchImage: (input) => `查看圖片：${input.path || ''}`,
-    read_file: (input) => `讀取檔案：${input.path || ''}`,
+    // 查詢結果太長時會先存成暫存檔，模型再分段讀回來。這不是在讀你電腦上的其他檔案，所以不顯示路徑。
+    read_file: (input) => (/tool-results/.test(input.path || '') ? '續讀較長的查詢結果' : `讀取附件：${String(input.path || '').split(/[\\/]/).pop()}`),
     list_dir: () => '列出附件',
   };
 

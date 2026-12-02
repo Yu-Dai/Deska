@@ -52,6 +52,19 @@ const BASE_PROMPT = [
   '用繁體中文回答，使用 Markdown。流程或時序適合用圖表達時，用 mermaid 程式碼區塊。',
 ].join('\n');
 
+// 工具輸出超過這個長度時，骨幹會把全文存成檔案、只給模型開頭，模型要再用 read_file 分段讀回來。
+// 骨幹的預設是 8000 字元，但 wiki MCP 一次最多會回 30000 字元（它自己有上限），常常超過，
+// 模型就得多花一兩輪去讀檔。這裡把門檻調到放得下 wiki 的輸出；上下文比較小的模型則依比例縮小，
+// 單一筆輸出最多佔上下文的三成。
+const WIKI_MAX_OUTPUT_CHARS = 32_000;
+const MIN_INLINE_CHARS = 8_000;
+const CHARS_PER_TOKEN = 3;
+const INLINE_SHARE_OF_CONTEXT = 0.3;
+const maxInlineToolOutputChars = Math.max(
+  MIN_INLINE_CHARS,
+  Math.min(WIKI_MAX_OUTPUT_CHARS, Math.floor(maxContextTokens * CHARS_PER_TOKEN * INLINE_SHARE_OF_CONTEXT)),
+);
+
 const customPrompt = (env.DESKA_CUSTOM_PROMPT ?? '').trim();
 
 // wiki MCP 由 Deska 內附的 llm-wiki 提供。沒設定路徑時不掛，服務仍可啟動（純聊天）。
@@ -78,7 +91,8 @@ export default defineConfig({
   sessionsDir: env.DESKA_SESSIONS_DIR ?? './sessions',
   skillsDirs: [],
 
-  // 問答只需要讀取：讀檔工具用來分段讀過長的附件與工具輸出。不提供寫檔與執行指令。
+  // 問答只需要讀取：讀檔工具只在兩種情況用得到：使用者附了很長的文字檔，或某一筆查詢結果超過上面的門檻。
+  // 不提供寫檔與執行指令。
   builtinTools: ['read_file', 'list_dir'],
   mcpServers: wikiServer,
   subagents: { enabled: false },
@@ -88,7 +102,7 @@ export default defineConfig({
 
   // 用量上限跟著步數走，避免步數還沒到就先被用量擋下。
   limits: { maxOutputTokens, maxSteps, maxTurnMs: maxTurnMinutes * MS_PER_MINUTE, maxTurnTokens: maxSteps * TOKENS_PER_STEP_BUDGET },
-  context: { maxContextTokens, sendImages: env.DESKA_SEND_IMAGES !== '0' },
+  context: { maxContextTokens, maxInlineToolOutputChars, sendImages: env.DESKA_SEND_IMAGES !== '0' },
 
   server: { corsOrigins: env.DESKA_CORS_ORIGINS ? env.DESKA_CORS_ORIGINS.split(',') : [] },
 });

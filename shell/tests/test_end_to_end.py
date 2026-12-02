@@ -194,3 +194,23 @@ def test_stuck_model_request_is_abandoned_and_retried(rig_factory):
     assert elapsed < 15, f"應該在逾時後很快重試成功，實際花了 {elapsed:.1f} 秒"
     assert any("超過 2 秒沒有回應" in line for line in rig.logs), "逾時要記在紀錄裡，方便事後查"
     assert any("[model #" in line and "開始回應" in line for line in rig.logs), "每個模型請求的時間要記在紀錄裡"
+
+
+def test_long_wiki_output_goes_to_the_model_directly(rig_factory):
+    """wiki 的查詢結果比骨幹預設的 8000 字元長時，要直接給模型，不能逼它再用 read_file 去讀暫存檔。"""
+    assert kbmanager.add(str(WIKI / "examples" / "sample-kb")).ok
+    pages = ["uart/baud-rate", "uart/controller", "uart/driver-source", "uart/fifo-and-interrupt", "uart/frame-format",
+             "uart/spec-summary", "uart/status-register", "guide/init-uart", "guide/debug-no-output", "guide/polling-vs-interrupt"]
+
+    def responder(body, index):
+        if index == 0:
+            return {"tool_calls": [{"name": "wiki__ReadWiki", "arguments": {"kb": "sample-uart", "pages": pages}}]}
+        return {"text": "讀完了"}
+
+    rig = rig_factory(responder)
+    rig.coordinator.submit("把 UART 相關的頁面都讀一遍")
+    rig.wait()
+    tool_message = next(m for m in rig.fake.requests[1]["body"]["messages"] if m["role"] == "tool")
+    assert len(tool_message["content"]) > 8_000, "這個測試要用超過舊門檻的輸出才有意義"
+    assert "tool-results" not in tool_message["content"] and "read_file" not in tool_message["content"]
+    assert "status-register" in tool_message["content"], "最後一頁也要在給模型的內容裡"
