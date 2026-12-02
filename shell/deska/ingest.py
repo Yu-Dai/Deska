@@ -141,7 +141,7 @@ def targets() -> list[dict[str, Any]]:
     result = []
     for item in found:
         if item.kind != "local":
-            reason = "共享知識庫是唯讀的。要加入內容，請先用 kb clone 取得工作複本，再把那個資料夾加入 Deska"
+            reason = "共享知識庫是唯讀的。要加入內容，請先到設定頁的「知識庫」，在這個知識庫按「取得可編輯的複本」"
         elif item.problem:
             reason = item.problem
         else:

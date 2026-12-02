@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 from . import paths
 
@@ -120,3 +121,116 @@ def set_enabled(target: str, enabled: bool) -> KbResult:
 
 def remove(target: str) -> KbResult:
     return _run("mount", "remove", target)
+
+
+# ---- 建立知識庫、取得共享知識庫的可編輯複本、尚未推送的提醒 ----
+
+CONFIDENTIALITY_LEVELS = ("public", "internal", "confidential")
+_SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+
+def _git(*args: str, cwd: str | None = None) -> tuple[int, str]:
+    try:
+        done = subprocess.run(  # noqa: S603, S607 - 固定的 git 指令，參數以清單傳遞
+            ["git", "-c", "core.quotepath=false", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=COMMAND_TIMEOUT_SECONDS, stdin=subprocess.DEVNULL, creationflags=_CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+    except (OSError, subprocess.TimeoutExpired) as err:
+        return 1, str(err)
+    return done.returncode, (done.stdout or done.stderr).strip()
+
+
+def git_identity() -> dict[str, str]:
+    """git 用來標示 commit 作者的名稱與信箱。建立知識庫與入庫都需要。"""
+    return {"name": _git("config", "--global", "user.name")[1] if _git("config", "--global", "user.name")[0] == 0 else "",
+            "email": _git("config", "--global", "user.email")[1] if _git("config", "--global", "user.email")[0] == 0 else ""}
+
+
+def set_git_identity(name: str, email: str) -> str:
+    """寫進這個 Windows 使用者的 git 設定。成功回傳空字串。只在原本沒有設定時由建立表單呼叫。"""
+    name, email = name.strip(), email.strip()
+    if not name or "@" not in email:
+        return "請填寫 git 的名稱，以及含有 @ 的電子郵件（會記錄在知識庫的每一筆變更上）"
+    for key, value in (("user.name", name), ("user.email", email)):
+        code, output = _git("config", "--global", key, value)
+        if code != 0:
+            return f"無法寫入 git 設定：{output}"
+    return ""
+
+
+def default_folder(name: str) -> str:
+    return str(paths.knowledge_home() / name) if name else str(paths.knowledge_home())
+
+
+def create(folder: str, name: str, title: str, description: str, owner: str, category: str, confidentiality: str) -> KbResult:
+    """建立新的知識庫（kb init）並掛載。欄位的正確性由 kb 檢查，這裡只先擋掉明顯的問題，訊息比較好懂。"""
+    fields = {"代號": name, "名稱": title, "一句話描述": description, "擁有者": owner, "分類": category}
+    missing = [label for label, value in fields.items() if not value.strip()]
+    if missing:
+        return KbResult(False, f"還沒填：{'、'.join(missing)}")
+    if not _SLUG.match(name.strip()) or not _SLUG.match(category.strip()):
+        return KbResult(False, "代號與分類只能用小寫英數與連字號，例如 uart-driver")
+    if confidentiality not in CONFIDENTIALITY_LEVELS:
+        return KbResult(False, "機密等級只能是 public、internal、confidential 其中之一")
+    identity = git_identity()
+    if not identity["name"] or not identity["email"]:
+        return KbResult(False, "git 還沒設定名稱與電子郵件，無法建立知識庫。請在下方填寫")
+    target = Path(folder.strip() or default_folder(name.strip()))
+    if target.exists() and any(target.iterdir()):
+        return KbResult(False, f"{target} 已經存在而且不是空的，請換一個資料夾")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    made = _run("init", str(target), "--name", name.strip(), "--title", title.strip(), "--description", description.strip(),
+                "--owner", owner.strip(), "--category", category.strip(), "--confidentiality", confidentiality)
+    if not made.ok:
+        return made
+    mounted = add(str(target))
+    if not mounted.ok:
+        return KbResult(False, f"知識庫已建立在 {target}，但沒有掛載成功：{mounted.message}")
+    return KbResult(True, str(target))
+
+
+def clone_shared(remote: str, folder: str, trust: bool = False) -> KbResult:
+    """把共享知識庫取回成可以編輯的本機複本，並把掛載從唯讀的共享位置換成這個複本。"""
+    target = Path(folder.strip())
+    if not folder.strip():
+        return KbResult(False, "請選擇要放複本的資料夾")
+    if target.exists() and any(target.iterdir()):
+        return KbResult(False, f"{target} 已經存在而且不是空的，請換一個資料夾")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    cloned = _run("clone", remote, str(target), *(["--trust"] if trust else []))
+    if not cloned.ok:
+        return cloned
+    # 先移除共享的掛載再加入複本：兩者代號相同，不能同時掛載。加入失敗就把原本的掛載加回去。
+    removed = remove(remote)
+    mounted = add(str(target))
+    if not mounted.ok:
+        if removed.ok:
+            add(remote, trust)
+        return KbResult(False, f"複本已取回到 {target}，但沒有掛載成功：{mounted.message}")
+    return KbResult(True, str(target))
+
+
+def kb_command(*args: str) -> str:
+    """給使用者自己在終端機執行的 kb 指令。打包後電腦上沒有 kb 這個指令，所以寫出內附程式的完整路徑。"""
+    node, script = paths.node_exe() or "node", paths.kb_cli_script()
+    return " ".join([f'"{node}"', f'"{script}"', *args])
+
+
+def unpushed(root: str) -> dict | None:
+    """這個本機知識庫有沒有還沒推送到共享位置的變更。沒有共享位置或沒有未推送的變更回傳 None。
+    只看本機已知的狀態，不連共享資料夾，所以很快，離線也能用。"""
+    code, origin = _git("-C", root, "remote", "get-url", "origin")
+    if code != 0 or not origin:
+        return None
+    code, count = _git("-C", root, "rev-list", "--count", "@{upstream}..HEAD")
+    if code != 0:
+        # 還沒有上游分支（剛 kb share 之前）或其他狀況：不提醒。
+        return None
+    try:
+        ahead = int(count)
+    except ValueError:
+        return None
+    if ahead <= 0:
+        return None
+    change_dir = f'cd /d "{root}"' if os.name == "nt" else f'cd "{root}"'
+    return {"count": ahead, "origin": origin, "path": root, "commands": [change_dir, kb_command("push")]}

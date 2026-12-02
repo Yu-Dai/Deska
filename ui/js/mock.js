@@ -46,8 +46,9 @@
     { seq: 8, type: 'turn.finished', reason: 'done' },
   ];
   const knowledgeBases = [
-    { name: 'sample-uart', kind: 'local', target: 'D:\\kb\\sample-kb', title: 'DB1 UART 範例知識庫', confidentiality: 'public', enabled: true, problem: '', note: '' },
-    { name: 'touch-driver', kind: 'shared', target: '\\\\fileserver\\share\\kb\\touch-driver.git', title: '觸控驅動移植', confidentiality: 'internal', enabled: false, problem: '', note: '' },
+    { name: 'sample-uart', kind: 'local', target: 'D:\\kb\\sample-kb', title: 'DB1 UART 範例知識庫', confidentiality: 'public', enabled: true, problem: '', note: '',
+      unpushed: { count: 3, origin: '\\\\fileserver\\share\\kb\\sample-uart.git', path: 'D:\\kb\\sample-kb', commands: ['cd /d "D:\\kb\\sample-kb"', '"C:\\Deska\\_internal\\runtime\\node\\node.exe" "C:\\Deska\\_internal\\runtime\\llm-wiki\\src\\cli\\kb.js" push'] } },
+    { name: 'touch-driver', kind: 'shared', target: '\\\\fileserver\\share\\kb\\touch-driver.git', title: '觸控驅動移植', confidentiality: 'internal', enabled: false, problem: '', note: '', cloneFolder: 'C:\\Users\\sam\\Deska\\知識庫\\touch-driver' },
     { name: '', kind: 'shared', target: '\\\\fileserver\\share\\kb\\old.git', title: '', confidentiality: '', enabled: true, problem: '找不到這個路徑（共享資料夾連不上，或路徑錯誤）', note: '' },
   ];
   const state = {
@@ -131,6 +132,14 @@
     open_chat: async () => {}, open_settings: async () => {}, hide_window: async () => {}, resize_input: async () => {},
     orb_click: async () => {}, open_viewer: async () => {},
     get_view: async () => { try { return JSON.parse(localStorage.getItem('deska-view')); } catch (err) { return null; } },
+    kb_create_defaults: async () => ({ home: 'C:\\Users\\sam\\Deska\\知識庫', owner: 'sam', identity: { name: '', email: '' }, levels: ['public', 'internal', 'confidential'] }),
+    kb_create: async (form) => {
+      if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(form.name)) return { ok: false, message: '代號與分類只能用小寫英數與連字號，例如 uart-driver' };
+      knowledgeBases.push({ name: form.name, kind: 'local', target: form.folder, title: form.title, confidentiality: form.confidentiality, enabled: true, problem: '', note: '' });
+      return { ok: true, message: '已建立知識庫', path: form.folder };
+    },
+    kb_clone: async (remote, folder) => { const kb = knowledgeBases.find((item) => item.target === remote); Object.assign(kb, { kind: 'local', target: folder, enabled: true, cloneFolder: '' }); return { ok: true, message: `已取回可編輯的複本：${folder}` }; },
+    open_path: async () => true,
     context_menu: async (enable) => { if (typeof enable === 'boolean') state.menu = enable; return { supported: true, installed: !!state.menu, error: '' }; },
     open_add: async () => {},
     add_state: async () => addState,

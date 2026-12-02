@@ -66,6 +66,13 @@ def tomd_dir() -> Path:
     return Path(override) if override else resource_root() / "runtime" / "to-markdown"
 
 
+def knowledge_home() -> Path:
+    """使用者的知識庫預設放這裡：看得到、路徑短，方便自己開終端機推送。
+    和 data_dir() 分開是刻意的：那裡是程式自己管的資料（設定、暫存），清掉可以重建；知識庫是使用者的內容。"""
+    override = os.environ.get("DESKA_KB_HOME")
+    return Path(override) if override else Path.home() / APP_NAME / "知識庫"
+
+
 def data_dir() -> Path:
     override = os.environ.get("DESKA_DATA_DIR")
     if override:

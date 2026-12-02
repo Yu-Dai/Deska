@@ -27,6 +27,13 @@ body{overflow-y:auto}
 /* 按鈕對齊輸入框，而不是對齊下方的說明文字 */
 .add-row>.btn{margin-top:27px}
 .add-row .field{flex:1;min-width:240px}
+.kb-push{display:flex;flex-direction:column;gap:6px;margin-top:6px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--warn) 40%,transparent);border-radius:var(--r-control);background:var(--warn-tint);font-size:13px}
+.kb-push pre{margin:0;padding:8px 10px;border-radius:4px;background:var(--surface);font-family:var(--font-mono);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.kb-actions{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}
+.dialog .grid{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+/* 資料夾輸入框和「選擇資料夾」按鈕排在同一列 */
+.dialog .field>.row{flex-wrap:nowrap}
+.dialog .field>.row>.input{flex:1;min-width:0}
 .savebar{position:fixed;left:0;right:0;bottom:0;z-index:10;display:flex;align-items:center;justify-content:flex-end;gap:12px;padding:10px clamp(16px,3vw,32px);border-top:1px solid var(--line);background:var(--surface)}
 .savebar .muted{margin-right:auto;font-size:13px}
 </style>
@@ -70,7 +77,7 @@ body{overflow-y:auto}
 
     <div id="tab-kb" class="section">
       <div class="panel">
-        <div class="panel-head"><h3>新增知識庫來源</h3></div>
+        <div class="panel-head"><h3>新增知識庫來源</h3><button type="button" class="btn btn-secondary btn-sm" id="kb-create-open"><svg class="icon"><use href="#i-plus"/></svg>建立新的知識庫</button></div>
         <div class="panel-body stack">
           <div class="add-row">
             <div class="field" id="kb-path-field">
@@ -138,6 +145,75 @@ body{overflow-y:auto}
 
   </div>
 </main>
+
+<!-- 建立新的知識庫 -->
+<div class="dialog-backdrop" id="dlg-create" role="dialog" aria-modal="true" aria-labelledby="dlg-create-t">
+  <div class="dialog" style="--dialog-w:640px">
+    <div class="dialog-head"><h3 id="dlg-create-t">建立新的知識庫</h3><button type="button" class="btn btn-ghost btn-icon btn-sm" data-close aria-label="關閉"><svg class="icon"><use href="#i-x"/></svg></button></div>
+    <div class="dialog-body">
+      <div class="grid">
+        <div class="field"><label class="label" for="c-name">代號</label><input class="input mono" id="c-name" placeholder="uart-driver" autocomplete="off" spellcheck="false"><span class="hint">小寫英數與連字號。建立後不能改。</span></div>
+        <div class="field"><label class="label" for="c-title">名稱</label><input class="input" id="c-title" placeholder="UART 驅動程式" autocomplete="off"></div>
+      </div>
+      <div class="field"><label class="label" for="c-description">一句話描述</label><input class="input" id="c-description" placeholder="這個知識庫收錄什麼內容" autocomplete="off"><span class="hint">模型靠這句話判斷問題該查哪個知識庫。</span></div>
+      <div class="grid">
+        <div class="field"><label class="label" for="c-owner">擁有者</label><input class="input" id="c-owner" autocomplete="off"></div>
+        <div class="field"><label class="label" for="c-category">分類</label><input class="input mono" id="c-category" placeholder="driver" autocomplete="off" spellcheck="false"><span class="hint">小寫英數與連字號。</span></div>
+      </div>
+      <div class="field">
+        <span class="label">機密等級</span>
+        <div class="segmented" id="c-level" role="group" aria-label="機密等級">
+          <button type="button" aria-pressed="false" data-value="public">public</button>
+          <button type="button" aria-pressed="true" data-value="internal">internal</button>
+          <button type="button" aria-pressed="false" data-value="confidential">confidential</button>
+        </div>
+        <span class="hint">由低到高。選 confidential 的話，要另外調高可掛載的等級才掛得上。</span>
+      </div>
+      <div class="field"><label class="label" for="c-folder">資料夾</label>
+        <div class="row"><input class="input mono" id="c-folder" autocomplete="off" spellcheck="false"><button type="button" class="btn btn-secondary" id="c-browse">選擇資料夾</button></div>
+        <span class="hint">知識庫是你的內容，預設放在看得到的位置，方便之後自己開終端機操作。</span>
+      </div>
+      <div class="stack" id="c-git" hidden>
+        <div class="alert info"><svg class="icon"><use href="#i-info"/></svg><div>這台電腦的 git 還沒設定名稱與電子郵件。知識庫的每一筆變更都會記錄是誰做的，請填寫（只需要一次）。</div></div>
+        <div class="grid">
+          <div class="field"><label class="label" for="c-git-name">git 名稱</label><input class="input" id="c-git-name" autocomplete="off"></div>
+          <div class="field"><label class="label" for="c-git-email">git 電子郵件</label><input class="input mono" id="c-git-email" autocomplete="off" spellcheck="false"></div>
+        </div>
+      </div>
+      <div class="alert bad" id="c-error" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="c-error-text"></div></div>
+    </div>
+    <div class="dialog-foot"><button type="button" class="btn btn-secondary" data-close>取消</button><button type="button" class="btn btn-primary" id="c-submit">建立知識庫</button></div>
+  </div>
+</div>
+
+<!-- 建立完成 -->
+<div class="dialog-backdrop" id="dlg-created" role="dialog" aria-modal="true" aria-labelledby="dlg-created-t">
+  <div class="dialog">
+    <div class="dialog-head"><h3 id="dlg-created-t">知識庫已建立</h3><button type="button" class="btn btn-ghost btn-icon btn-sm" data-close aria-label="關閉"><svg class="icon"><use href="#i-x"/></svg></button></div>
+    <div class="dialog-body">
+      <p>位置：<span class="mono" id="created-path"></span></p>
+      <p class="muted">建議先看一下 SCHEMA.md：裡面寫這個知識庫的分類方式與領域用語，整理文件的模型會照它做。可以之後再補。</p>
+    </div>
+    <div class="dialog-foot"><button type="button" class="btn btn-ghost" data-close>稍後再說</button><button type="button" class="btn btn-secondary" id="created-schema" data-close>開啟 SCHEMA.md</button><button type="button" class="btn btn-primary" id="created-add" data-close>加入第一批檔案</button></div>
+  </div>
+</div>
+
+<!-- 取回共享知識庫的可編輯複本 -->
+<div class="dialog-backdrop" id="dlg-clone" role="dialog" aria-modal="true" aria-labelledby="dlg-clone-t">
+  <div class="dialog" style="--dialog-w:600px">
+    <div class="dialog-head"><h3 id="dlg-clone-t">取得可編輯的複本</h3><button type="button" class="btn btn-ghost btn-icon btn-sm" data-close aria-label="關閉"><svg class="icon"><use href="#i-x"/></svg></button></div>
+    <div class="dialog-body">
+      <p class="muted">共享知識庫是唯讀的。取回一份到這台電腦後，就可以用「加入我的知識庫」加內容。問答會改讀這份複本。</p>
+      <p class="muted">加進去的內容只在這台電腦上。要讓其他人看到，需要你自己推送到共享位置；Deska 不會代為推送，但會提醒你。</p>
+      <div class="field"><label class="label" for="clone-folder">放在哪個資料夾</label>
+        <div class="row"><input class="input mono" id="clone-folder" autocomplete="off" spellcheck="false"><button type="button" class="btn btn-secondary" id="clone-browse">選擇資料夾</button></div>
+      </div>
+      <label class="check"><input type="checkbox" id="clone-trust"><span class="box"></span>這個共享位置由自己人維護，可以信任（git 拒絕讀取網路磁碟時才需要勾）</label>
+      <div class="alert bad" id="clone-error" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="clone-error-text"></div></div>
+    </div>
+    <div class="dialog-foot"><button type="button" class="btn btn-secondary" data-close>取消</button><button type="button" class="btn btn-primary" id="clone-submit">取回複本</button></div>
+  </div>
+</div>
 
 <div class="savebar">
   <span class="muted" id="save-note">知識庫的變更會立即生效；其他設定要按儲存。</span>

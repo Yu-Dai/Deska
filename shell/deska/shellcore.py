@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from typing import Any, Protocol
 
@@ -313,7 +314,12 @@ class ShellCore:
 
     def ingest_action(self, action: str, job_id: str) -> dict[str, Any]:
         if action == "merge":
+            root = next((job["kb_root"] for job in self.ingest.jobs() if job["id"] == job_id), "")
             ok, message = self.ingest.merge(job_id)
+            pending = kbmanager.unpushed(root) if ok and root else None
+            if pending:
+                message += (f"\n這個知識庫有 {pending['count']} 筆變更尚未推送到共享位置。Deska 不會代為推送，請自行在終端機執行：\n"
+                            + "\n".join(pending["commands"]))
         elif action == "discard":
             ok, message = self.ingest.discard(job_id)
         else:
@@ -397,7 +403,55 @@ class ShellCore:
         found, error = kbmanager.list_knowledge_bases()
         if error:
             return {"ok": False, "error": error}
-        return {"ok": True, "knowledgeBases": [kb.as_dict() for kb in found]}
+        listed = []
+        for kb in found:
+            item = kb.as_dict()
+            # 本機知識庫若連著共享位置，提醒有幾筆變更還沒推送。Deska 不代為推送。
+            item["unpushed"] = kbmanager.unpushed(kb.target) if kb.kind == "local" and not kb.problem else None
+            item["cloneFolder"] = kbmanager.default_folder(kb.name) if kb.kind == "shared" else ""
+            listed.append(item)
+        return {"ok": True, "knowledgeBases": listed}
+
+    def kb_create_defaults(self) -> dict[str, Any]:
+        import getpass
+
+        try:
+            owner = getpass.getuser()
+        except (OSError, KeyError):
+            owner = ""
+        return {"home": kbmanager.default_folder(""), "owner": owner, "identity": kbmanager.git_identity(),
+                "levels": list(kbmanager.CONFIDENTIALITY_LEVELS)}
+
+    def kb_create(self, form: dict[str, Any]) -> dict[str, Any]:
+        text = lambda key: str(form.get(key) or "")  # noqa: E731
+        if text("gitName") or text("gitEmail"):
+            problem = kbmanager.set_git_identity(text("gitName"), text("gitEmail"))
+            if problem:
+                return {"ok": False, "message": problem}
+        result = kbmanager.create(text("folder"), text("name"), text("title"), text("description"), text("owner"),
+                                  text("category"), text("confidentiality"))
+        outcome = self._kb_change(result)
+        if result.ok:
+            outcome["path"] = result.message
+            outcome["message"] = f"已建立知識庫：{result.message}"
+        return outcome
+
+    def kb_clone(self, remote: str, folder: str, trust: bool) -> dict[str, Any]:
+        result = kbmanager.clone_shared(str(remote), str(folder or ""), bool(trust))
+        outcome = self._kb_change(result)
+        if result.ok:
+            outcome["message"] = f"已取回可編輯的複本：{result.message}"
+        return outcome
+
+    def open_path(self, path: str) -> bool:
+        """用系統預設的程式開啟知識庫裡的檔案或資料夾（例如用記事本開 SCHEMA.md）。只開已掛載知識庫底下的路徑。"""
+        found, _ = kbmanager.list_knowledge_bases()
+        target = os.path.abspath(str(path))
+        allowed = any(kb.kind == "local" and (target == os.path.abspath(kb.target) or target.startswith(os.path.abspath(kb.target) + os.sep)) for kb in found)
+        if not allowed or not os.path.exists(target) or not hasattr(os, "startfile"):
+            return False
+        os.startfile(target)  # noqa: S606 - 路徑已確認在使用者自己掛載的知識庫底下
+        return True
 
     def _kb_change(self, result: kbmanager.KbResult) -> dict[str, Any]:
         if result.ok:

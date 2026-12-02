@@ -97,6 +97,26 @@ class Api:
     def kb_browse(self) -> str | None:
         return self._core.ui.pick_folder()
 
+    def kb_create_defaults(self) -> dict[str, Any]:
+        return self._core.kb_create_defaults()
+
+    def kb_create(self, form: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return self._core.kb_create(form if isinstance(form, dict) else {})
+        except Exception as err:  # noqa: BLE001 - 見模組說明
+            log.exception("kb_create 失敗")
+            return {"ok": False, "message": f"建立時發生未預期的錯誤：{err}"}
+
+    def kb_clone(self, remote: str, folder: str, trust: bool = False) -> dict[str, Any]:
+        try:
+            return self._core.kb_clone(remote, folder, trust)
+        except Exception as err:  # noqa: BLE001
+            log.exception("kb_clone 失敗")
+            return {"ok": False, "message": f"取回複本時發生未預期的錯誤：{err}"}
+
+    def open_path(self, path: str) -> bool:
+        return self._core.open_path(str(path))
+
     def context_menu(self, enable: bool | None = None) -> dict[str, Any]:
         return self._core.context_menu(enable if isinstance(enable, bool) else None)
 

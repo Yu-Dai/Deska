@@ -92,6 +92,27 @@ const server = http.createServer((req, res) => {
   if (await s.locator('.kb-item').count() !== 3) problems.push('知識庫清單數量不對');
   await s.locator('#kb-switch-1').evaluate((n) => n.click()); await s.waitForTimeout(300);
   if (!(await s.locator('#kb-count').innerText()).includes('已啟用 3 個')) problems.push('切換開關後計數沒更新：' + await s.locator('#kb-count').innerText());
+  // 尚未推送的提醒要有路徑與指令
+  const push = await s.locator('.kb-push').first().innerText();
+  if (!push.includes('3 筆變更尚未推送') || !push.includes('cd /d') || !push.includes('kb.js" push') || !push.includes('不會代為推送')) problems.push('推送提醒內容不完整：' + push);
+  // 建立知識庫：代號帶動資料夾、錯誤要顯示、成功後清單多一筆
+  await s.click('#kb-create-open'); await s.waitForTimeout(300);
+  if (!(await s.locator('#c-git').isVisible())) problems.push('git 沒設定時應該顯示名稱與信箱欄位');
+  await s.fill('#c-name', 'Bad Name'); await s.click('#c-submit'); await s.waitForTimeout(200);
+  if (!(await s.locator('#c-error-text').innerText()).includes('小寫英數')) problems.push('代號不合格時沒有顯示原因');
+  await s.fill('#c-name', 'my-notes'); await s.waitForTimeout(100);
+  if (!(await s.inputValue('#c-folder')).endsWith('知識庫\\my-notes')) problems.push('資料夾沒有跟著代號變：' + await s.inputValue('#c-folder'));
+  await s.fill('#c-title', '我的筆記'); await s.fill('#c-description', '個人筆記'); await s.fill('#c-category', 'notes');
+  await s.screenshot({ path: path.join(out, 'settings-create.png') });
+  await s.click('#c-submit'); await s.waitForTimeout(400);
+  if (!(await s.locator('#dlg-created').isVisible())) problems.push('建立成功後沒有顯示下一步');
+  await s.click('#dlg-created [data-close]'); await s.waitForTimeout(200);
+  if (await s.locator('.kb-item').count() !== 4) problems.push('建立後清單應該多一筆');
+  // 取回共享知識庫的複本
+  await s.click('.kb-actions >> text=取得可編輯的複本'); await s.waitForTimeout(300);
+  if (!(await s.inputValue('#clone-folder')).includes('touch-driver')) problems.push('複本的預設資料夾不對');
+  await s.click('#clone-submit'); await s.waitForTimeout(400);
+  if (await s.locator('.kb-actions >> text=取得可編輯的複本').count() !== 0) problems.push('取回後那一列應該變成本機知識庫');
   await s.click('#tabbtn-window'); await s.click('#w-after button[data-value="stay"]'); await s.waitForTimeout(100);
   if (!(await s.locator('#w-after-hint').innerText()).includes('不收起')) problems.push('送出後行為的說明沒有跟著切換');
   if (await s.locator('#tabbtn-notify').count() !== 0) problems.push('通知分頁應該已移除');

@@ -129,9 +129,19 @@
       if (kb.problem) main.appendChild(node('span', 'hint', kb.problem));
       else if (kb.note) main.appendChild(node('span', 'hint', kb.note));
 
+      if (kb.unpushed) main.appendChild(pushNotice(kb));
+
+      const actions = node('div', 'kb-actions');
+      if (kb.kind === 'shared' && !kb.problem) {
+        const clone = node('button', 'btn btn-secondary btn-sm', '取得可編輯的複本');
+        clone.type = 'button';
+        clone.addEventListener('click', () => openClone(kb));
+        actions.appendChild(clone);
+      }
       const remove = node('button', 'btn btn-ghost btn-sm', '移除');
       remove.type = 'button';
       remove.setAttribute('data-tip', '只從清單移除，不會刪除知識庫的檔案');
+      actions.appendChild(remove);
 
       input.addEventListener('change', async () => {
         input.disabled = true;
@@ -144,10 +154,111 @@
         SAM.toast(outcome.ok ? `已從清單移除 ${kb.name || kb.target}` : outcome.message, outcome.ok ? 3600 : 10000);
         refreshKnowledgeBases();
       });
-      item.append(toggle, main, remove);
+      item.append(toggle, main, actions);
       list.appendChild(item);
     });
   }
+
+  // 尚未推送的提醒：寫出路徑與指令，由使用者自己執行。Deska 不代為推送。
+  function pushNotice(kb) {
+    const box = node('div', 'kb-push');
+    box.appendChild(node('span', '', `有 ${kb.unpushed.count} 筆變更尚未推送到共享位置。Deska 不會代為推送，請自行在終端機執行：`));
+    const commands = kb.unpushed.commands.join('\n');
+    box.appendChild(node('pre', '', commands));
+    const row = node('div', 'row');
+    const copy = node('button', 'btn btn-secondary btn-sm', '複製指令');
+    copy.type = 'button';
+    copy.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(commands); SAM.toast('已複製指令'); }
+      catch (err) { SAM.toast('無法自動複製，請直接選取上面的文字複製', 7000); }
+    });
+    row.append(copy, node('span', 'hint', `共享位置：${kb.unpushed.origin}`));
+    box.appendChild(row);
+    return box;
+  }
+
+  // ---- 建立新的知識庫 ----
+
+  let createLevel = 'internal';
+  let createFolderEdited = false;
+  let createDefaults = { home: '', owner: '', identity: { name: '', email: '' } };
+  let createdPath = '';
+
+  function showError(prefix, message) {
+    el(`${prefix}-error`).hidden = !message;
+    el(`${prefix}-error-text`).textContent = message || '';
+  }
+
+  function suggestedFolder() {
+    const separator = createDefaults.home.includes('\\') ? '\\' : '/';
+    const name = el('c-name').value.trim();
+    return name ? `${createDefaults.home}${separator}${name}` : createDefaults.home;
+  }
+
+  el('kb-create-open').addEventListener('click', async () => {
+    createDefaults = await Deska.call('kb_create_defaults');
+    for (const id of ['c-name', 'c-title', 'c-description', 'c-category', 'c-git-name', 'c-git-email']) el(id).value = '';
+    el('c-owner').value = createDefaults.owner;
+    createFolderEdited = false;
+    el('c-folder').value = suggestedFolder();
+    el('c-git').hidden = Boolean(createDefaults.identity.name && createDefaults.identity.email);
+    el('c-git-name').value = createDefaults.identity.name;
+    el('c-git-email').value = createDefaults.identity.email;
+    showError('c', '');
+    SAM.openDialog('dlg-create');
+    el('c-name').focus();
+  });
+  el('c-name').addEventListener('input', () => { if (!createFolderEdited) el('c-folder').value = suggestedFolder(); });
+  el('c-folder').addEventListener('input', () => { createFolderEdited = true; });
+  el('c-level').addEventListener('change', (event) => { createLevel = event.detail; });
+  el('c-browse').addEventListener('click', async () => {
+    const picked = await Deska.call('kb_browse');
+    if (picked) { el('c-folder').value = picked; createFolderEdited = true; }
+  });
+  el('c-submit').addEventListener('click', () => busy(el('c-submit'), async () => {
+    const needsIdentity = !el('c-git').hidden;
+    const outcome = await Deska.call('kb_create', {
+      folder: el('c-folder').value, name: el('c-name').value, title: el('c-title').value, description: el('c-description').value,
+      owner: el('c-owner').value, category: el('c-category').value, confidentiality: createLevel,
+      gitName: needsIdentity ? el('c-git-name').value : '', gitEmail: needsIdentity ? el('c-git-email').value : '',
+    });
+    if (!outcome.ok) { showError('c', outcome.message); return; }
+    SAM.closeDialog(el('dlg-create'));
+    createdPath = outcome.path;
+    el('created-path').textContent = createdPath;
+    await refreshKnowledgeBases();
+    SAM.openDialog('dlg-created');
+  }));
+  el('created-schema').addEventListener('click', async () => {
+    const separator = createdPath.includes('\\') ? '\\' : '/';
+    const opened = await Deska.call('open_path', `${createdPath}${separator}SCHEMA.md`);
+    if (!opened) SAM.toast(`無法自動開啟，請自己到 ${createdPath} 開啟 SCHEMA.md`, 9000);
+  });
+  el('created-add').addEventListener('click', () => Deska.call('open_add'));
+
+  // ---- 取回共享知識庫的可編輯複本 ----
+
+  let cloneTarget = null;
+
+  function openClone(kb) {
+    cloneTarget = kb;
+    el('clone-folder').value = kb.cloneFolder || '';
+    el('clone-trust').checked = false;
+    showError('clone', '');
+    SAM.openDialog('dlg-clone');
+  }
+
+  el('clone-browse').addEventListener('click', async () => {
+    const picked = await Deska.call('kb_browse');
+    if (picked) el('clone-folder').value = picked;
+  });
+  el('clone-submit').addEventListener('click', () => busy(el('clone-submit'), async () => {
+    const outcome = await Deska.call('kb_clone', cloneTarget.target, el('clone-folder').value, el('clone-trust').checked);
+    if (!outcome.ok) { showError('clone', outcome.message); return; }
+    SAM.closeDialog(el('dlg-clone'));
+    SAM.toast(outcome.message, 6000);
+    await refreshKnowledgeBases();
+  }));
 
   async function refreshKnowledgeBases() {
     renderKnowledgeBases(await Deska.call('kb_list'));
