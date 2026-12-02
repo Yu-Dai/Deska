@@ -16,6 +16,7 @@ AFTER_SEND_CHOICES = (AFTER_SEND_ORB, AFTER_SEND_HIDE, AFTER_SEND_STAY)
 DEFAULT_MAX_TURN_MINUTES = 30
 DEFAULT_MAX_STEPS = 60
 DEFAULT_REQUEST_TIMEOUT_SECONDS = 120
+MAX_PARALLEL_INGEST = 5
 DEFAULT_HOTKEY = "Ctrl+Alt+Space"
 
 
@@ -34,6 +35,8 @@ class ModelSettings:
     max_steps: int | None = DEFAULT_MAX_STEPS
     # 模型端點超過這麼久沒有送來任何資料，就放棄這一次請求並重試。
     request_timeout_seconds: int | None = DEFAULT_REQUEST_TIMEOUT_SECONDS
+    # 同時整理幾個知識庫（加入我的知識庫）。同一個知識庫一次只會處理一份。
+    max_parallel_ingest: int | None = MAX_PARALLEL_INGEST
 
     @property
     def is_configured(self) -> bool:
@@ -74,7 +77,7 @@ def _positive_int(value: Any) -> int | None:
 
 
 _COORDINATE_FIELDS = ("orb_x", "orb_y")
-_INT_FIELDS = ("context_length", "max_output_tokens", "max_turn_minutes", "max_steps", "request_timeout_seconds")
+_INT_FIELDS = ("context_length", "max_output_tokens", "max_turn_minutes", "max_steps", "request_timeout_seconds", "max_parallel_ingest")
 
 
 def _fill(target: Any, source: dict[str, Any]) -> None:
@@ -113,6 +116,8 @@ def validate(settings: Settings) -> list[str]:
         problems.append("時間上限與步數上限都要填大於 0 的整數")
     if not settings.model.request_timeout_seconds:
         problems.append("模型沒有回應的等待時間要填大於 0 的整數（秒）")
+    if not settings.model.max_parallel_ingest or settings.model.max_parallel_ingest > MAX_PARALLEL_INGEST:
+        problems.append(f"同時整理的知識庫數量要填 1 到 {MAX_PARALLEL_INGEST}")
     try:
         parse_hotkey(settings.window.hotkey)
     except ValueError as err:

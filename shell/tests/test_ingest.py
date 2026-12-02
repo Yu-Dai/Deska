@@ -13,7 +13,7 @@ from conftest import llm_wiki_dir
 from fake_openai import FakeOpenAI
 
 from deska import ingest, kbmanager, paths
-from deska.ingest import STATE_DISCARDED, STATE_FAILED, STATE_MERGED, STATE_READY, IngestError, IngestManager
+from deska.ingest import STATE_DISCARDED, STATE_FAILED, STATE_MERGED, STATE_QUEUED, STATE_READY, STATE_STOPPED, STATE_WORKING, IngestError, IngestManager
 from deska.settings import Settings, apply_update
 
 WIKI = llm_wiki_dir()
@@ -88,9 +88,9 @@ def lab(tmp_path):
 
     fakes, managers = [], []
 
-    def make(responder):
+    def make(responder, **model):
         fake = FakeOpenAI(responder)
-        settings = apply_update(Settings(), {"model": {"base_url": fake.base_url, "model": "fake", "api_key": "k", "api_key_header": "api-key"}})
+        settings = apply_update(Settings(), {"model": {"base_url": fake.base_url, "model": "fake", "api_key": "k", "api_key_header": "api-key", **model}})
         changed = threading.Event()
         states: list[str] = []
         manager = IngestManager(lambda: settings, lambda job: (states.append(f"{job.state}:{job.step}"), changed.set()))
@@ -99,12 +99,12 @@ def lab(tmp_path):
 
     yield kb_root, source, make
     for manager in managers:
-        manager.stop()
+        manager.stop_all()
     for fake in fakes:
         fake.close()
 
 
-def wait_for(manager, job_id, states=(STATE_READY, STATE_FAILED)):
+def wait_for(manager, job_id, states=(STATE_READY, STATE_FAILED, STATE_STOPPED)):
     pause = threading.Event()
     for _ in range(WAIT_SECONDS * 10):
         job = next(item for item in manager.jobs() if item["id"] == job_id)
@@ -171,7 +171,7 @@ def test_ready_job_survives_restart_and_can_be_discarded(lab):
     start = head(kb_root)
     job_id = manager.submit([str(source)], str(kb_root), "fast").id
     assert wait_for(manager, job_id)["state"] == STATE_READY
-    manager.stop()
+    manager.stop_all()
 
     reopened, _, _ = make(good_model)
     restored = reopened.jobs()
@@ -205,7 +205,8 @@ def test_model_that_does_not_finish_leaves_knowledge_base_untouched(lab):
     job = wait_for(manager, manager.submit([str(source)], str(kb_root), "fast").id)
     assert job["state"] == STATE_FAILED
     assert "沒有完成 kb ingest commit" in job["error"]
-    assert head(kb_root) == start and not Path(job["worktree"]).exists()
+    assert head(kb_root) == start and job["worktree"] == ""
+    assert not list((paths.ingest_dir() / "wt").glob("*")), "失敗時暫存的工作區要清掉"
     worktrees = subprocess.run(["git", "-C", str(kb_root), "worktree", "list"], capture_output=True, text=True).stdout
     assert len(worktrees.strip().splitlines()) == 1
 
@@ -350,3 +351,208 @@ def test_images_in_a_folder_reach_assets_after_merge(lab, tmp_path):
     assert images[0] in tracked and "unused.png" not in tracked, "圖片要在版本控制裡，沒用到的不能被帶進去"
     lint = ingest.kb(str(kb_root), "lint")[1]
     assert "[錯誤]" not in lint, lint
+
+
+# ---- 並行、停止、繼續、重試 ----
+
+def second_kb(tmp_path, name="other"):
+    """再建立一個知識庫，回傳它的資料夾。"""
+    root = tmp_path / name
+    node = shutil.which("node")
+    subprocess.run([node, str(WIKI / "src" / "cli" / "kb.js"), "init", str(root), "--name", name, "--title", f"{name} 知識庫", "--description", "測試用",
+                    "--owner", "me", "--category", "test", "--confidentiality", "internal"], check=True, capture_output=True)
+    for key, value in (("user.name", "Tester"), ("user.email", "tester@example.invalid")):
+        subprocess.run(["git", "-C", str(root), "config", key, value], check=True)
+    assert kbmanager.add(str(root)).ok
+    return root
+
+
+def note(tmp_path, name):
+    path = tmp_path / "in" / f"{name}.md"
+    path.write_text(f"# {name}\n\n## 1. 鮑率\n\n{name} 的鮑率由 BAUD 暫存器設定。\n", encoding="utf-8")
+    return path
+
+
+def slow(seconds):
+    """和 good_model 一樣照流程走，但每一步都慢一點，測試才有時間觀察「進行中」的狀態。"""
+    def model(body, index):
+        return {**good_model(body, index), "delay": seconds}
+    return model
+
+
+def state_of(manager, job_id):
+    return next(item for item in manager.jobs() if item["id"] == job_id)
+
+
+def wait_state(manager, job_id, state, seconds=WAIT_SECONDS):
+    pause = threading.Event()
+    for _ in range(seconds * 20):
+        if state_of(manager, job_id)["state"] == state:
+            return state_of(manager, job_id)
+        pause.wait(0.05)
+    raise AssertionError(f"等不到狀態 {state}：{state_of(manager, job_id)}")
+
+
+def test_different_knowledge_bases_run_at_the_same_time_but_one_kb_runs_one_job(lab, tmp_path):
+    kb_a, source, make = lab
+    kb_b = second_kb(tmp_path)
+    manager, _, _ = make(slow(0.4))
+    first = manager.submit([str(source)], str(kb_a), "fast").id
+    second = manager.submit([str(note(tmp_path, "beta"))], str(kb_b), "fast").id
+    third = manager.submit([str(note(tmp_path, "gamma"))], str(kb_a), "fast").id
+
+    wait_state(manager, first, STATE_WORKING)
+    wait_state(manager, second, STATE_WORKING)
+    assert state_of(manager, first)["state"] == STATE_WORKING, "兩個不同的知識庫要同時在整理"
+    waiting = state_of(manager, third)
+    assert waiting["state"] == STATE_QUEUED and "前一筆工作整理完" in waiting["queue_note"], "同一個知識庫的第二筆要排隊"
+
+    assert wait_for(manager, second)["state"] == STATE_READY
+    job = wait_for(manager, third)
+    assert job["state"] == STATE_READY, job
+    assert [item["name"] for item in job["sources"]] == ["baud.md", "gamma.md"], "同一個知識庫的兩筆接在一起，一次合併"
+    assert manager.merge(third)[0] and manager.merge(second)[0]
+    assert (kb_a / "wiki" / "uart" / "gamma.md").exists() and (kb_b / "wiki" / "uart" / "beta.md").exists()
+
+
+def test_parallel_limit_makes_extra_jobs_wait(lab, tmp_path):
+    kb_a, source, make = lab
+    kb_b = second_kb(tmp_path)
+    manager, _, _ = make(slow(0.3), max_parallel_ingest=1)
+    first = manager.submit([str(source)], str(kb_a), "fast").id
+    second = manager.submit([str(note(tmp_path, "beta"))], str(kb_b), "fast").id
+    wait_state(manager, first, STATE_WORKING)
+    waiting = state_of(manager, second)
+    assert waiting["state"] == STATE_QUEUED and "已達上限（1）" in waiting["queue_note"]
+    assert wait_for(manager, first)["state"] == STATE_READY
+    assert wait_for(manager, second)["state"] == STATE_READY, "前一個做完後自動輪到下一個"
+
+
+def test_stop_keeps_finished_sources_and_resume_continues(lab, tmp_path):
+    kb_root, source, make = lab
+    start = head(kb_root)
+    manager, fake, _ = make(slow(0.25))
+    job_id = manager.submit([str(source), str(note(tmp_path, "beta")), str(note(tmp_path, "gamma"))], str(kb_root), "fast").id
+
+    # 等第一份做完、第二份開始之後才停
+    pause = threading.Event()
+    for _ in range(WAIT_SECONDS * 20):
+        if len(state_of(manager, job_id)["sources"]) >= 1:
+            break
+        pause.wait(0.05)
+    ok, message = manager.stop(job_id)
+    assert ok, message
+    stopped = wait_state(manager, job_id, STATE_STOPPED)
+    assert stopped["stop_reason"] == "你按了停止"
+    assert [item["name"] for item in stopped["sources"]] == ["baud.md"] and stopped["sources"][0]["ok"]
+    assert stopped["pending"] == ["beta.md", "gamma.md"], "做到一半的那一份放棄，留在待處理"
+    assert head(kb_root) == start
+    worktree = Path(stopped["worktree"])
+    assert not (worktree / ".kb" / "ingest-state.json").exists(), "停止後工作區要回到乾淨的狀態"
+    assert subprocess.run(["git", "-C", str(worktree), "status", "--porcelain"], capture_output=True, text=True).stdout.strip() == ""
+
+    ok, _ = manager.resume(job_id)
+    assert ok
+    done = wait_for(manager, job_id, states=(STATE_READY, STATE_FAILED))
+    assert done["state"] == STATE_READY, done
+    assert [(item["name"], item["ok"]) for item in done["sources"]] == [("baud.md", True), ("beta.md", True), ("gamma.md", True)]
+    assert done["pending"] == []
+    assert manager.merge(job_id)[0]
+    for stem in ("baud", "beta", "gamma"):
+        assert (kb_root / "wiki" / "uart" / f"{stem}.md").exists()
+
+
+def test_stopped_job_can_merge_what_is_done_or_be_discarded(lab, tmp_path):
+    kb_root, source, make = lab
+    manager, _, _ = make(slow(0.25))
+    job_id = manager.submit([str(source), str(note(tmp_path, "beta"))], str(kb_root), "fast").id
+    pause = threading.Event()
+    for _ in range(WAIT_SECONDS * 20):
+        if len(state_of(manager, job_id)["sources"]) >= 1:
+            break
+        pause.wait(0.05)
+    manager.stop(job_id)
+    wait_state(manager, job_id, STATE_STOPPED)
+    ok, message = manager.merge(job_id)
+    assert ok and "還有 1 份沒有整理完成" in message
+    assert (kb_root / "wiki" / "uart" / "baud.md").exists() and not (kb_root / "wiki" / "uart" / "beta.md").exists()
+
+    # 另一筆：還在排隊就停止，然後放棄
+    queued = manager.submit([str(note(tmp_path, "gamma"))], str(kb_root), "fast").id
+    manager.stop(queued)
+    assert manager.discard(wait_state(manager, queued, STATE_STOPPED)["id"])[0]
+    assert state_of(manager, queued)["state"] == STATE_DISCARDED
+
+
+def test_job_interrupted_by_shutdown_comes_back_stopped_and_can_resume(lab, tmp_path):
+    kb_root, source, make = lab
+    manager, _, _ = make(slow(0.3))
+    job_id = manager.submit([str(source), str(note(tmp_path, "beta"))], str(kb_root), "fast").id
+    wait_state(manager, job_id, STATE_WORKING)
+    manager.stop_all()  # 模擬 Deska 被關掉
+    for thread in list(manager._threads.values()):
+        thread.join(timeout=20)  # 真實情況下舊行程已經不在了；測試裡要等舊的執行緒收尾，才不會和新的搶同一個工作區
+
+    reopened, _, _ = make(good_model)
+    restored = state_of(reopened, job_id)
+    assert restored["state"] == STATE_STOPPED and restored["stop_reason"] == "Deska 上次關閉時這筆工作還在進行"
+    assert reopened.active_count() == 0, "重開後不自動繼續，等使用者決定"
+    assert reopened.resume(job_id)[0]
+    done = wait_for(reopened, job_id, states=(STATE_READY, STATE_FAILED))
+    assert done["state"] == STATE_READY, (done["error"], done["sources"])
+    assert sorted(item["name"] for item in done["sources"]) == ["baud.md", "beta.md"]
+
+
+def test_retry_only_redoes_failed_sources(lab, tmp_path):
+    kb_root, source, make = lab
+    attempts = {"beta": 0}
+
+    def flaky(body, index):
+        task = first_user_text(body)
+        if "你是作者" in task and "raw/beta.md" in task and tool_results(body) == 0:
+            attempts["beta"] += 1
+        if "raw/beta.md" in task and attempts["beta"] == 1:
+            return {"text": "我做完了。"}  # 第一次沒有真的做
+        return good_model(body, index)
+
+    manager, fake, _ = make(flaky)
+    job_id = manager.submit([str(source), str(note(tmp_path, "beta"))], str(kb_root), "fast").id
+    partial = wait_for(manager, job_id)
+    assert partial["state"] == STATE_READY and "1 份沒有成功" in partial["step"]
+    assert [(item["name"], item["ok"]) for item in partial["sources"]] == [("baud.md", True), ("beta.md", False)]
+    requests_before = len(fake.requests)
+
+    assert manager.resume(job_id)[0]
+    done = wait_for(manager, job_id, states=(STATE_READY, STATE_FAILED))
+    assert done["state"] == STATE_READY and all(item["ok"] for item in done["sources"]), done
+    retried = [first_user_text(request["body"]) for request in fake.requests[requests_before:]]
+    assert all("raw/beta.md" in task for task in retried), "重試只處理失敗的那一份，成功的不重做"
+    assert manager.resume(job_id) == (False, "這筆工作沒有失敗的來源")
+
+
+def test_failed_job_can_be_retried(lab):
+    kb_root, source, make = lab
+    calls = {"count": 0}
+
+    def model(body, index):
+        calls["count"] += 1
+        return {"text": "我做完了。"} if calls["count"] == 1 else good_model(body, index)
+
+    manager, _, _ = make(model)
+    job_id = manager.submit([str(source)], str(kb_root), "fast").id
+    assert wait_for(manager, job_id)["state"] == STATE_FAILED
+    assert manager.resume(job_id)[0]
+    assert wait_for(manager, job_id, states=(STATE_READY, STATE_FAILED))["state"] == STATE_READY
+
+
+def test_orphaned_worktrees_are_cleaned_on_start(lab):
+    kb_root, source, make = lab
+    orphan = paths.ingest_dir() / "wt" / "20200101-000000-dead"
+    orphan.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "-C", str(kb_root), "worktree", "add", "-q", "-b", "deska/ingest-20200101-000000-dead", str(orphan)], check=True)
+    (paths.ingest_dir() / "work" / "20200101-000000-dead").mkdir(parents=True)
+
+    make(good_model)
+    assert not orphan.exists() and not (paths.ingest_dir() / "work" / "20200101-000000-dead").exists()
+    branches = subprocess.run(["git", "-C", str(kb_root), "branch", "--list", "deska/*"], capture_output=True, text=True).stdout
+    assert branches.strip() == "", "殘留的分支也要清掉"

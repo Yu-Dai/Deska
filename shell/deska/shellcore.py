@@ -99,7 +99,7 @@ class ShellCore:
 
     def shutdown(self) -> None:
         self._stop.set()
-        self.ingest.stop()
+        self.ingest.stop_all()
         self.coordinator.stop()
 
     # ---- 視窗 ----
@@ -219,7 +219,7 @@ class ShellCore:
         """呼吸圖示與系統匣顯示的狀態。入庫中算「工作中」，等待確認合併的入庫算「未讀」。"""
         return {
             "running": self.coordinator.running_count() + self.ingest.active_count(),
-            "unread": len(self._unread) + self.ingest.ready_count(),
+            "unread": len(self._unread) + self.ingest.attention_count(),
             "failed": self._last_failed,
         }
 
@@ -233,7 +233,7 @@ class ShellCore:
         """呼吸圖示只在「設定為呼吸圖示」、聊天面板沒開著、而且有事可看（工作中或有未讀）時出現。"""
         state = self.activity()
         chat_work = self.coordinator.running_count() > 0 or len(self._unread) > 0
-        ingest_work = self.ingest.active_count() > 0 or self.ingest.ready_count() > 0
+        ingest_work = self.ingest.active_count() > 0 or self.ingest.attention_count() > 0
         wanted = self.settings.window.after_send == AFTER_SEND_ORB and ((chat_work and not self._chat_visible) or ingest_work)
         if wanted:
             self.ui.show(WINDOW_ORB)
@@ -258,7 +258,7 @@ class ShellCore:
 
     def orb_click(self) -> None:
         # 有入庫在等確認、又沒有未讀的回答時，點圖示是去看入庫結果。
-        if self.ingest.ready_count() > 0 and not self._unread:
+        if self.ingest.attention_count() > 0 and not self._unread:
             self.open_add([])
         else:
             self.open_chat(None)
@@ -321,7 +321,11 @@ class ShellCore:
         return {"ok": True, "state": self.add_state()}
 
     def ingest_action(self, action: str, job_id: str) -> dict[str, Any]:
-        if action == "merge":
+        if action == "stop":
+            ok, message = self.ingest.stop(job_id)
+        elif action in ("resume", "retry"):
+            ok, message = self.ingest.resume(job_id)
+        elif action == "merge":
             root = next((job["kb_root"] for job in self.ingest.jobs() if job["id"] == job_id), "")
             ok, message = self.ingest.merge(job_id)
             pending = kbmanager.unpushed(root) if ok and root else None
@@ -337,6 +341,7 @@ class ShellCore:
         if action == "merge" and ok:
             # 知識庫多了頁面：重啟問答服務，讓系統提示裡的目錄跟著更新。進行中的回答會接續。
             threading.Thread(target=self._restart_service, name="deska-service-restart", daemon=True).start()
+        self.ui.emit(WINDOW_SETTINGS, "ingest-summary", self.ingest_summary())
         return {"ok": ok, "message": message, "state": self.add_state()}
 
     def _on_ingest_change(self, job: ingest.Job) -> None:
@@ -347,17 +352,19 @@ class ShellCore:
         self._publish_activity()
         # 入庫完成或失敗時把視窗叫出來：完成要問使用者要不要合併，失敗要讓使用者知道原因。
         # 這是程式自己跳出來的，不是使用者叫出來的，所以不取得鍵盤焦點：使用者可能正在別的視窗打字。
-        if job.state != previous and job.state in (ingest.STATE_READY, ingest.STATE_FAILED):
+        if job.state != previous and job.state in (ingest.STATE_READY, ingest.STATE_FAILED) and previous is not None:
             self.ui.show(WINDOW_ADD, focus=False)
 
     def ingest_summary(self) -> dict[str, Any]:
         """設定頁顯示的入庫概況：有幾個在整理、幾個等確認、幾個沒完成，以及目前在做什麼。"""
         jobs = self.ingest.jobs()
-        working = [job for job in jobs if job["state"] in (ingest.STATE_QUEUED, ingest.STATE_CONVERTING, ingest.STATE_WORKING)]
+        working = [job for job in jobs if job["state"] in (ingest.STATE_CONVERTING, ingest.STATE_WORKING)]
         return {
             "working": len(working),
             "ready": sum(1 for job in jobs if job["state"] == ingest.STATE_READY),
             "failed": sum(1 for job in jobs if job["state"] == ingest.STATE_FAILED),
+            "queued": sum(1 for job in jobs if job["state"] == ingest.STATE_QUEUED),
+            "stopped": sum(1 for job in jobs if job["state"] == ingest.STATE_STOPPED),
             "step": f"「{working[0]['kb_title']}」：{working[0]['step']}" if working else "",
         }
 

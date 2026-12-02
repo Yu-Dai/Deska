@@ -4,8 +4,8 @@
   const el = (id) => document.getElementById(id);
   const KIND_TEXT = { text: ['', '文字檔'], convert: ['info', '需要轉檔'], asset: ['', '圖片'], skip: ['warn', '不會加入'] };
   const JOB_STATUS = {
-    queued: ['', '排隊中'], converting: ['info', '轉檔中'], working: ['info', '整理中'], ready: ['ok', '等你確認'],
-    merged: ['ok', '已合併'], discarded: ['', '已捨棄'], failed: ['bad', '沒有完成'],
+    queued: ['', '排隊中'], converting: ['info', '轉檔中'], working: ['info', '整理中'], stopped: ['warn', '已停止'], ready: ['ok', '等你確認'],
+    merged: ['ok', '已合併'], discarded: ['', '已放棄'], failed: ['bad', '沒有完成'],
   };
   let selectedTarget = null;
   // 轉檔方式預設快速；需要模型描述圖片時再改選精準。
@@ -128,10 +128,15 @@
       const [tone, label] = JOB_STATUS[job.state] || JOB_STATUS.queued;
       head.append(node('h3', '', `加入「${job.kb_title}」`), node('span', 'status ' + tone, label));
       const body = node('div', 'panel-body job');
-      const working = ['queued', 'converting', 'working'].includes(job.state);
+      const working = ['converting', 'working'].includes(job.state);
       const step = node('div', 'row');
       if (working) step.appendChild(node('span', 'spinner'));
-      step.appendChild(node('span', working ? '' : 'muted', job.error || job.step));
+      // 排隊中說明在等什麼；被停止的說明原因與還剩幾份。
+      const done = job.sources.filter((source) => source.ok).length;
+      const stoppedText = `${job.stop_reason || '已停止'}。已完成 ${done} 份，還有 ${job.pending.length} 份沒處理。`;
+      const text = job.state === 'queued' ? (job.queue_note || '排隊中，馬上開始')
+        : job.state === 'stopped' ? stoppedText : (job.error || job.step);
+      step.appendChild(node('span', working ? '' : 'muted', text));
       body.appendChild(step);
       if (working) {
         // 整理一份文件要來回呼叫模型很多次，常常要幾分鐘。顯示經過的時間與模型最近的動作，看得出來還在進行。
@@ -187,11 +192,20 @@
         render(result.state);
       };
       const actions = node('div', 'row');
-      if (job.state === 'ready') {
+      const failedSources = job.sources.filter((source) => !source.ok).length;
+      if (['queued', 'converting', 'working'].includes(job.state)) {
+        actions.appendChild(button('btn btn-secondary btn-sm', '停止', act('stop')));
+      } else if (job.state === 'ready') {
         body.appendChild(node('p', 'muted', '合併後這些頁面才會出現在問答裡。合併不會中斷進行中的問答。'));
-        actions.append(button('btn btn-secondary', '合併到知識庫', act('merge')), button('btn btn-danger', '捨棄這次入庫', act('discard')));
+        actions.appendChild(button('btn btn-secondary', failedSources ? '合併已完成的' : '合併到知識庫', act('merge')));
+        if (failedSources) actions.appendChild(button('btn btn-secondary', `重試失敗的 ${failedSources} 份`, act('retry')));
+        actions.appendChild(button('btn btn-danger', '放棄這次入庫', act('discard')));
+      } else if (job.state === 'stopped') {
+        actions.appendChild(button('btn btn-secondary', '繼續', act('resume')));
+        if (done > 0) actions.appendChild(button('btn btn-secondary', '合併已完成的', act('merge')));
+        actions.appendChild(button('btn btn-danger', '放棄這次入庫', act('discard')));
       } else if (job.state === 'failed') {
-        actions.appendChild(button('btn btn-secondary btn-sm', '知道了，移除這筆', act('dismiss')));
+        actions.append(button('btn btn-secondary', '重試', act('retry')), button('btn btn-danger', '放棄這次入庫', act('discard')));
       } else if (['merged', 'discarded'].includes(job.state)) {
         actions.appendChild(button('btn btn-ghost btn-sm', '從清單移除', act('dismiss')));
       }

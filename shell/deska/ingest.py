@@ -4,7 +4,10 @@
 合併只做快轉（fast-forward）；主工作區在這段期間被別的方式改過時不會硬合，改請使用者決定。
 
 分工照 wiki-maintain skill：派工者是這裡的程式（只排順序、派工、收回報），
-作者與檢查者各是入庫服務上一段全新的對話。一次只處理一份來源、一個入庫工作。
+作者與檢查者各是入庫服務上一段全新的對話。同一個知識庫一次只處理一份來源（llm-wiki 的規則：後處理的要看得到先處理的頁面）；
+不同的知識庫可以同時進行，數量上限由設定決定。
+
+一份來源一筆 commit，所以工作被停止或 Deska 被關掉之後，已完成的來源都還在，可以從下一份接著做。
 """
 from __future__ import annotations
 
@@ -32,11 +35,16 @@ log = logging.getLogger("deska")
 STATE_QUEUED = "queued"
 STATE_CONVERTING = "converting"
 STATE_WORKING = "working"
+STATE_STOPPED = "stopped"    # 使用者按了停止，或 Deska 關閉時還在進行。可以繼續或放棄
 STATE_READY = "ready"        # 入庫完成，等使用者決定要不要合併
+STATE_FAILED = "failed"      # 沒有任何一份來源成功。可以重試或放棄
 STATE_MERGED = "merged"
 STATE_DISCARDED = "discarded"
-STATE_FAILED = "failed"
-FINAL_STATES = (STATE_MERGED, STATE_DISCARDED, STATE_FAILED)
+ACTIVE_STATES = (STATE_QUEUED, STATE_CONVERTING, STATE_WORKING)
+FINAL_STATES = (STATE_MERGED, STATE_DISCARDED)
+MAX_PARALLEL_LIMIT = 5
+STOP_BY_USER = "你按了停止"
+STOP_BY_SHUTDOWN = "Deska 上次關閉時這筆工作還在進行"
 GIT_TIMEOUT_SECONDS = 120
 KB_TIMEOUT_SECONDS = 300
 REPORT_CHARS = 1200
@@ -87,6 +95,11 @@ class Job:
     worktree: str = ""
     error: str = ""
     created_at: float = field(default_factory=time.time)
+    # 還沒處理的來源（放進 raw/ 之後的相對路徑）。一份來源一筆 commit，所以中斷後從這裡接著做就好。
+    pending: list[str] = field(default_factory=list)
+    prepared: bool = False       # 檔案是否已經檢查並轉檔完成
+    stop_reason: str = ""        # 為什麼停下來（給使用者看）
+    queue_note: str = ""         # 排隊中的說明，例如前面還有幾個
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -159,26 +172,39 @@ class IngestManager:
         self._get_settings = get_settings
         self._on_change = on_change
         self._jobs: dict[str, Job] = {}
-        self._queue: queue.Queue[str] = queue.Queue()
         self._lock = threading.RLock()
-        self._worker: threading.Thread | None = None
-        self._service = AgentService(on_log=lambda line: log.info("ingest: %s", line), config="ingest.config.ts")
+        self._threads: dict[str, threading.Thread] = {}
+        self._services: dict[str, AgentService] = {}
+        self._stop_requests: set[str] = set()
         self._stopping = False
         self._load()
+        self._clean_orphans()
 
-    # ---- 對外 ----
+    # ---- 查詢 ----
 
     def jobs(self) -> list[dict[str, Any]]:
         with self._lock:
             return [job.as_dict() for job in sorted(self._jobs.values(), key=lambda j: j.created_at)]
 
-    def active_count(self) -> int:
+    def _count(self, *states: str) -> int:
         with self._lock:
-            return sum(1 for job in self._jobs.values() if job.state in (STATE_QUEUED, STATE_CONVERTING, STATE_WORKING))
+            return sum(1 for job in self._jobs.values() if job.state in states)
+
+    def active_count(self) -> int:
+        return self._count(*ACTIVE_STATES)
 
     def ready_count(self) -> int:
-        with self._lock:
-            return sum(1 for job in self._jobs.values() if job.state == STATE_READY)
+        return self._count(STATE_READY)
+
+    def attention_count(self) -> int:
+        """需要使用者決定的工作：等確認合併、被停止、沒有完成。"""
+        return self._count(STATE_READY, STATE_STOPPED, STATE_FAILED)
+
+    def max_parallel(self) -> int:
+        wanted = self._get_settings().model.max_parallel_ingest or MAX_PARALLEL_LIMIT
+        return max(1, min(MAX_PARALLEL_LIMIT, wanted))
+
+    # ---- 使用者的動作 ----
 
     def submit(self, inputs: list[str], kb_target: str, mode: str) -> Job:
         choice = next((item for item in targets() if item["target"] == kb_target), None)
@@ -196,49 +222,151 @@ class IngestManager:
                   kb_root=kb_target, inputs=[str(item) for item in inputs], mode=mode)
         with self._lock:
             self._jobs[job.id] = job
-        self._queue.put(job.id)
-        self._ensure_worker()
         self._changed(job)
+        self._pump()
         return job
+
+    def stop(self, job_id: str) -> tuple[bool, str]:
+        """停止一筆排隊中或進行中的工作。正在處理的那一份放棄，已完成的保留。"""
+        job = self._get(job_id)
+        if job is None or job.state not in ACTIVE_STATES:
+            return False, "這筆工作目前不在進行中"
+        with self._lock:
+            running = job_id in self._threads
+            if not running:
+                job.state, job.stop_reason, job.step, job.queue_note = STATE_STOPPED, STOP_BY_USER, "已停止", ""
+            else:
+                self._stop_requests.add(job_id)
+                job.step = "正在停止"
+        service = self._services.get(job_id)
+        if service is not None:
+            # 直接結束這筆工作的入庫服務，正在等模型的那一步會立刻中斷。
+            service.stop()
+        self._changed(job)
+        self._pump()
+        return True, "已停止。已完成的來源會保留，可以之後繼續或放棄。"
+
+    def resume(self, job_id: str) -> tuple[bool, str]:
+        """繼續被停止的工作，或重試失敗的來源。"""
+        job = self._get(job_id)
+        if job is None or job.state not in (STATE_STOPPED, STATE_FAILED, STATE_READY):
+            return False, "這筆工作目前不能繼續"
+        with self._lock:
+            failed = [item.name for item in job.sources if not item.ok]
+            if job.state == STATE_READY and not failed:
+                return False, "這筆工作沒有失敗的來源"
+            # 失敗的來源放回待處理，成功的保留。
+            job.sources = [item for item in job.sources if item.ok]
+            job.pending = failed + [name for name in job.pending if name not in failed]
+            if not job.prepared or not (paths.ingest_dir() / "work" / job.id / "raw").exists():
+                job.prepared, job.pending = False, []
+            job.state, job.error, job.stop_reason, job.step = STATE_QUEUED, "", "", "排隊中"
+        self._changed(job)
+        self._pump()
+        return True, "已排入佇列。"
 
     def merge(self, job_id: str) -> tuple[bool, str]:
         job = self._get(job_id)
-        if job is None or job.state != STATE_READY:
-            return False, "這個入庫工作目前不能合併"
+        mergeable = job is not None and (job.state == STATE_READY or (job.state == STATE_STOPPED and any(item.ok for item in job.sources)))
+        if job is None or not mergeable:
+            return False, "這筆工作目前沒有可以合併的內容"
         root = job.kb_root
         if (Path(root) / _INGEST_STATE_FILE).exists():
             return False, "知識庫的主工作區有一份來源正在處理中，請先完成或放棄（kb ingest abort）再合併"
+        if job.worktree and (Path(job.worktree) / _INGEST_STATE_FILE).exists():
+            self._reset_worktree(job)
         code, output = git(root, "merge", "--ff-only", job.branch)
         if code != 0:
             return False, ("無法自動合併：入庫期間，知識庫的主工作區有了其他變更（或有未 commit 的修改）。"
-                           f"可以先處理那些變更再按一次合併，或捨棄這次入庫後重新加入。git 的訊息：{output[-300:]}")
-        self._remove_worktree(job, delete_branch=True)
+                           f"可以先處理那些變更再按一次合併，或放棄這次入庫後重新加入。git 的訊息：{output[-300:]}")
+        left = len(job.pending) + sum(1 for item in job.sources if not item.ok)
+        self._remove_files(job)
         job.state, job.step = STATE_MERGED, "已合併到知識庫"
         self._changed(job)
-        return True, f"已合併到「{job.kb_title}」。知識庫會自動重新載入，進行中的問答不受影響。"
+        self._pump()
+        note = f"還有 {left} 份沒有整理完成，需要的話請重新加入。" if left else ""
+        return True, f"已合併到「{job.kb_title}」。知識庫會自動重新載入，進行中的問答不受影響。{note}"
 
     def discard(self, job_id: str) -> tuple[bool, str]:
         job = self._get(job_id)
-        if job is None or job.state not in (STATE_READY, STATE_FAILED):
-            return False, "這個入庫工作目前不能捨棄"
-        self._remove_worktree(job, delete_branch=True)
-        job.state, job.step = STATE_DISCARDED, "已捨棄，知識庫沒有變動"
+        if job is None or job.state not in (STATE_READY, STATE_FAILED, STATE_STOPPED):
+            return False, "這筆工作目前不能放棄（進行中的請先按停止）"
+        self._remove_files(job)
+        job.state, job.step = STATE_DISCARDED, "已放棄，知識庫沒有變動"
         self._changed(job)
-        return True, "已捨棄這次入庫，知識庫沒有變動。"
+        self._pump()
+        return True, "已放棄這次入庫，知識庫沒有變動。"
 
     def dismiss(self, job_id: str) -> None:
         """把已經結束的工作從清單拿掉。"""
         with self._lock:
             job = self._jobs.get(job_id)
             if job and job.state in FINAL_STATES:
-                if job.state == STATE_FAILED:
-                    self._remove_worktree(job, delete_branch=True)
                 del self._jobs[job_id]
         self._save()
 
-    def stop(self) -> None:
+    def stop_all(self) -> None:
+        """Deska 結束時呼叫。進行中的工作下次啟動時會以「已停止」出現。"""
         self._stopping = True
-        self._service.stop()
+        for service in list(self._services.values()):
+            service.stop()
+
+    # ---- 排程 ----
+
+    def _pump(self) -> None:
+        """看看有沒有排隊中的工作可以開始。規則：同一個知識庫一次一筆；同時進行的總數不超過設定。"""
+        if self._stopping:
+            return
+        started: list[Job] = []
+        with self._lock:
+            limit = self.max_parallel()
+            queued = sorted((job for job in self._jobs.values() if job.state == STATE_QUEUED and job.id not in self._threads), key=lambda j: j.created_at)
+            waiting = 0
+            for job in queued:
+                running_roots = {self._jobs[job_id].kb_root for job_id in self._threads if job_id in self._jobs}
+                # 同一個知識庫若有被停止或失敗、還沒處理的工作，要等使用者先決定（繼續、合併或放棄），
+                # 否則兩筆工作各自從同一個起點分出去，之後沒辦法都用快轉合併。
+                unresolved = any(other.id != job.id and other.kb_root == job.kb_root and other.state in (STATE_STOPPED, STATE_FAILED)
+                                 and other.created_at < job.created_at for other in self._jobs.values())
+                if unresolved:
+                    note = "等這個知識庫的前一筆工作處理完（繼續、合併或放棄）"
+                elif job.kb_root in running_roots:
+                    note = "等這個知識庫的前一筆工作整理完"
+                elif len(self._threads) >= limit:
+                    waiting += 1
+                    note = f"同時整理的數量已達上限（{limit}），前面還有 {waiting - 1} 個在排隊" if waiting > 1 else f"同時整理的數量已達上限（{limit}），下一個就輪到"
+                else:
+                    note = ""
+                    thread = threading.Thread(target=self._run_job, args=(job,), name=f"deska-ingest-{job.id}", daemon=True)
+                    self._threads[job.id] = thread
+                    started.append(job)
+                if job.queue_note != note:
+                    job.queue_note = note
+                    if note:
+                        job.step = "排隊中"
+        for job in started:
+            self._threads[job.id].start()
+        self._save()
+
+    def _run_job(self, job: Job) -> None:
+        try:
+            self._process(job)
+        except _Stopped:
+            self._settle_stopped(job)
+        except IngestError as err:
+            self._fail(job, str(err))
+        except Exception as err:  # noqa: BLE001 - 任何未預期的錯誤都要變成這個工作的失敗，不能讓背景執行緒無聲無息地結束
+            log.exception("入庫失敗")
+            self._fail(job, f"發生未預期的錯誤：{err!r}")
+        finally:
+            service = self._services.pop(job.id, None)
+            if service is not None:
+                service.stop()
+            with self._lock:
+                self._threads.pop(job.id, None)
+                self._stop_requests.discard(job.id)
+            self._changed(job)
+            self._pump()
 
     # ---- 內部 ----
 
@@ -257,86 +385,125 @@ class IngestManager:
         return paths.ingest_dir() / "jobs.json"
 
     def _save(self) -> None:
-        """只保存「等使用者決定」的工作：重新啟動 Deska 後還能合併或捨棄。"""
+        """保存所有還沒結束的工作：Deska 被關掉或當掉後重新啟動，還能繼續、合併或放棄。"""
+        # 好幾筆工作同時進行時會同時來存檔，整段要鎖住，否則兩邊會搶同一個暫存檔。
         with self._lock:
-            keep = [job.as_dict() for job in self._jobs.values() if job.state == STATE_READY]
-        try:
-            self._state_file().write_text(json.dumps(keep, ensure_ascii=False, indent=2), encoding="utf-8")
-        except OSError:
-            log.warning("無法寫入入庫狀態檔", exc_info=True)
+            keep = [job.as_dict() for job in self._jobs.values() if job.state not in FINAL_STATES]
+            try:
+                target = self._state_file()
+                temp = target.with_suffix(".tmp")
+                temp.write_text(json.dumps(keep, ensure_ascii=False, indent=2), encoding="utf-8")
+                temp.replace(target)
+            except OSError:
+                log.warning("無法寫入入庫狀態檔", exc_info=True)
 
     def _load(self) -> None:
         try:
             saved = json.loads(self._state_file().read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
+        known = {item.name for item in __import__("dataclasses").fields(Job)}
         for raw in saved if isinstance(saved, list) else []:
             try:
+                raw = {key: value for key, value in raw.items() if key in known}
                 raw["sources"] = [SourceResult(**item) for item in raw.get("sources", [])]
                 job = Job(**raw)
             except TypeError:
                 continue
-            if job.state == STATE_READY and Path(job.worktree).exists():
-                self._jobs[job.id] = job
+            if job.state in ACTIVE_STATES:
+                # 上次關閉時還在進行：不自動繼續，等使用者決定。原因可能是模型端有問題，自動重來只會再撞一次。
+                job.state, job.stop_reason, job.step, job.activity, job.queue_note = STATE_STOPPED, STOP_BY_SHUTDOWN, "已停止", "", ""
+            if job.state == STATE_READY and not Path(job.worktree).exists():
+                continue
+            self._jobs[job.id] = job
 
-    def _ensure_worker(self) -> None:
+    def _clean_orphans(self) -> None:
+        """清掉沒有對應工作的暫存區（例如程式當掉留下的）：轉檔結果、worktree 與它在知識庫裡的分支。"""
         with self._lock:
-            if self._worker is None or not self._worker.is_alive():
-                self._worker = threading.Thread(target=self._work, name="deska-ingest", daemon=True)
-                self._worker.start()
-
-    def _work(self) -> None:
-        while not self._stopping:
-            try:
-                job_id = self._queue.get(timeout=1)
-            except queue.Empty:
-                return
-            job = self._get(job_id)
-            if job is None:
+            kept_worktrees = {job.worktree for job in self._jobs.values() if job.worktree}
+            kept_work = {job.id for job in self._jobs.values()}
+        base = paths.ingest_dir() / "wt"
+        for folder in base.iterdir() if base.is_dir() else []:
+            if str(folder) in kept_worktrees:
                 continue
             try:
-                self._process(job)
-            except IngestError as err:
-                self._fail(job, str(err))
-            except Exception as err:  # noqa: BLE001 - 任何未預期的錯誤都要變成這個工作的失敗，不能讓背景執行緒結束
-                log.exception("入庫失敗")
-                self._fail(job, f"發生未預期的錯誤：{err!r}")
-            finally:
-                self._service.stop()
+                # worktree 裡的 .git 是一個檔案，內容指回知識庫：gitdir: <知識庫>/.git/worktrees/<名稱>
+                pointer = (folder / ".git").read_text(encoding="utf-8").strip().removeprefix("gitdir:").strip()
+                root = str(Path(pointer).parents[2])
+                git(root, "worktree", "remove", "--force", str(folder))
+                git(root, "branch", "-D", f"deska/ingest-{folder.name}")
+            except (OSError, IndexError):
+                pass
+            shutil.rmtree(folder, ignore_errors=True)
+        work = paths.ingest_dir() / "work"
+        for folder in work.iterdir() if work.is_dir() else []:
+            if folder.name not in kept_work:
+                shutil.rmtree(folder, ignore_errors=True)
 
     def _fail(self, job: Job, message: str) -> None:
-        job.state, job.error, job.step = STATE_FAILED, message, "沒有完成"
-        self._remove_worktree(job, delete_branch=True)
-        self._changed(job)
+        """沒有任何成果。worktree 清掉（裡面沒有值得保留的 commit），轉檔結果留著，重試時不用重轉。"""
+        job.state, job.error, job.step, job.activity = STATE_FAILED, message, "沒有完成", ""
+        self._remove_worktree(job)
+
+    def _settle_stopped(self, job: Job) -> None:
+        with self._lock:
+            by_user = job.id in self._stop_requests
+        if job.worktree and Path(job.worktree).exists():
+            self._reset_worktree(job)
+        job.state, job.step, job.activity = STATE_STOPPED, "已停止", ""
+        job.stop_reason = STOP_BY_USER if by_user else STOP_BY_SHUTDOWN
+
+    def _check_stop(self, job: Job) -> None:
+        with self._lock:
+            requested = job.id in self._stop_requests
+        if requested or self._stopping:
+            raise _Stopped()
 
     def _progress(self, job: Job, step: str, state: str | None = None) -> None:
         job.step = step
         job.step_started_at = time.time()
         job.activity = ""
+        job.queue_note = ""
         if state:
             job.state = state
         self._changed(job)
 
-    def _remove_worktree(self, job: Job, delete_branch: bool) -> None:
+    def _reset_worktree(self, job: Job) -> None:
+        """把 worktree 還原到最後一筆 commit：放棄做到一半的那一份，已完成的不受影響。"""
+        kb(job.worktree, "ingest", "abort")
+        git(job.worktree, "checkout", "--", "wiki")
+        git(job.worktree, "clean", "-fdq", "wiki", "assets", "raw")
+        (Path(job.worktree) / _INGEST_STATE_FILE).unlink(missing_ok=True)
+
+    def _remove_worktree(self, job: Job) -> None:
         if job.worktree:
             git(job.kb_root, "worktree", "remove", "--force", job.worktree)
             shutil.rmtree(job.worktree, ignore_errors=True)
             git(job.kb_root, "worktree", "prune")
-        if delete_branch and job.branch:
+        if job.branch:
             git(job.kb_root, "branch", "-D", job.branch)
+        job.worktree, job.branch = "", ""
+
+    def _remove_files(self, job: Job) -> None:
+        self._remove_worktree(job)
         shutil.rmtree(paths.ingest_dir() / "work" / job.id, ignore_errors=True)
 
-    # ---- 一個入庫工作 ----
+    # ---- 一筆入庫工作 ----
 
     def _process(self, job: Job) -> None:
         settings = self._get_settings()
+        work_dir = paths.ingest_dir() / "work" / job.id
 
-        self._progress(job, "檢查檔案並轉檔", STATE_CONVERTING)
-        items = converter.scan(job.inputs)
-        prepared = converter.prepare(items, paths.ingest_dir() / "work" / job.id, job.mode, settings.model)
-        job.messages = prepared.messages
-        if not prepared.sources:
-            raise IngestError("沒有可以加入的檔案。" + ("原因見下方訊息。" if prepared.messages else ""))
+        if not job.prepared:
+            self._progress(job, "檢查檔案並轉檔", STATE_CONVERTING)
+            prepared = converter.prepare(converter.scan(job.inputs), work_dir, job.mode, settings.model)
+            job.messages = prepared.messages
+            job.pending = list(prepared.sources)
+            job.prepared = True
+            if not job.pending:
+                job.prepared = False
+                raise IngestError("沒有可以加入的檔案。" + ("原因見下方訊息。" if prepared.messages else ""))
+        self._check_stop(job)
 
         self._progress(job, "準備獨立的工作區", STATE_WORKING)
         problem = writable_check(job.kb_root)
@@ -345,26 +512,29 @@ class IngestManager:
         self._prepare_worktree(job)
         raw_dir = Path(job.worktree) / "raw"
         raw_dir.mkdir(exist_ok=True)
-        for entry in prepared.folder.iterdir():
-            destination = raw_dir / entry.name
-            if entry.is_dir():
-                shutil.copytree(entry, destination, dirs_exist_ok=True)
-            else:
-                shutil.copyfile(entry, destination)
+        # 每次開始都把準備好的檔案放進工作區：重試或繼續時，上次清掉的檔案（失敗的來源、還沒用到的圖片）會補回來。
+        shutil.copytree(work_dir / "raw", raw_dir, dirs_exist_ok=True)
 
         token = secrets.token_hex(24)
+        service = AgentService(on_log=lambda line: log.info("ingest: %s", line), config="ingest.config.ts")
+        self._services[job.id] = service
         try:
-            self._service.start(settings, build_ingest_env(settings, token, job.worktree))
+            service.start(settings, build_ingest_env(settings, token, job.worktree))
         except ServiceError as err:
             raise IngestError(f"入庫服務沒有啟動成功：{err}") from err
-        assert self._service.url is not None
-        client = AgentClient(self._service.url, token)
+        self._check_stop(job)
+        assert service.url is not None
+        client = AgentClient(service.url, token)
 
-        total = len(prepared.sources)
-        for index, name in enumerate(prepared.sources, start=1):
+        total = len(job.sources) + len(job.pending)
+        while job.pending:
+            self._check_stop(job)
+            name = job.pending[0]
             result = SourceResult(name=name)
+            self._one_source(job, client, service, result, f"（{len(job.sources) + 1}/{total}）")
+            # 這一份有了結果（成功或失敗）才從待處理拿掉；中途被停止的話它還在待處理裡。
+            job.pending.pop(0)
             job.sources.append(result)
-            self._one_source(job, client, result, f"（{index}/{total}）")
             self._changed(job)
 
         # 沒被任何文件引用的圖片、失敗來源留下的檔案，都不該留在工作區。
@@ -375,36 +545,45 @@ class IngestManager:
         code, lint = kb(job.worktree, "lint")
         if code != 0:
             job.messages.append("[提醒] 知識庫檢查（kb lint）有項目需要注意：\n" + lint[-REPORT_CHARS:])
-        self._progress(job, f"完成 {len(succeeded)} 份，等你確認是否合併", STATE_READY)
+        failed = len(job.sources) - len(succeeded)
+        summary = f"完成 {len(succeeded)} 份" + (f"，{failed} 份沒有成功" if failed else "")
+        self._progress(job, f"{summary}，等你確認是否合併", STATE_READY)
 
     def _prepare_worktree(self, job: Job) -> None:
-        """同一個知識庫若已有等待合併的入庫，就接在它後面做（同一個工作區），之後一次合併。"""
+        """準備這筆工作的 worktree。繼續或重試時沿用原本的；同一個知識庫若已有等待合併的入庫，就接在它後面一次合併。"""
+        if job.worktree and Path(job.worktree).exists():
+            self._reset_worktree(job)
+            return
         with self._lock:
             earlier = next((other for other in self._jobs.values()
                             if other.id != job.id and other.state == STATE_READY and other.kb_root == job.kb_root), None)
             if earlier is not None:
                 job.worktree, job.branch = earlier.worktree, earlier.branch
-                job.sources = list(earlier.sources)
+                job.sources = list(earlier.sources) + job.sources
                 job.messages = earlier.messages + job.messages
+                shutil.rmtree(paths.ingest_dir() / "work" / earlier.id, ignore_errors=True)
                 del self._jobs[earlier.id]
                 return
         job.branch = f"deska/ingest-{job.id}"
         job.worktree = str(paths.ingest_dir() / "wt" / job.id)
         Path(job.worktree).parent.mkdir(parents=True, exist_ok=True)
         git(job.kb_root, "worktree", "prune")
+        git(job.kb_root, "branch", "-D", job.branch)
         code, output = git(job.kb_root, "worktree", "add", "-b", job.branch, job.worktree)
         if code != 0:
+            job.worktree, job.branch = "", ""
             raise IngestError(f"無法建立獨立的工作區：{output[-300:]}")
 
     def _head(self, job: Job) -> str:
         return git(job.worktree, "rev-parse", "HEAD")[1].strip()
 
-    def _one_source(self, job: Job, client: AgentClient, result: SourceResult, position: str) -> None:
+    def _one_source(self, job: Job, client: AgentClient, service: AgentService, result: SourceResult, position: str) -> None:
         source = f"raw/{result.name}"
         before = self._head(job)
 
         self._progress(job, f"整理 {result.name}{position}")
-        reason, result.author_report = self._converse(client, AUTHOR_TASK.format(source=source), job)
+        reason, result.author_report = self._converse(client, service, AUTHOR_TASK.format(source=source), job)
+        self._check_stop(job)
         in_progress = (Path(job.worktree) / _INGEST_STATE_FILE).exists()
         after = self._head(job)
         if in_progress or after == before:
@@ -422,7 +601,8 @@ class IngestManager:
         if not pages:
             return
         self._progress(job, f"對照原文檢查 {result.name}{position}")
-        _, result.checker_report = self._converse(client, CHECKER_TASK.format(source=source, pages="、".join(pages)), job)
+        _, result.checker_report = self._converse(client, service, CHECKER_TASK.format(source=source, pages="、".join(pages)), job)
+        # 檢查到一半被停止：作者的 commit 已經在了，這一份算完成，只是少了檢查。
         if (Path(job.worktree) / _INGEST_STATE_FILE).exists():
             kb(job.worktree, "ingest", "abort")
         # 檢查者改了頁面卻沒有 commit 時替它 commit；通不過驗證就放棄那些修改，保留作者的版本。
@@ -458,17 +638,18 @@ class IngestManager:
             return "載入工作規則"
         return {"list_pages": "列出現有頁面", "read_file": "讀取較長的內容"}.get(name, f"使用 {name}")
 
-    def _converse(self, client: AgentClient, task: str, job: Job | None = None) -> tuple[str, str]:
-        """開一段新的對話交辦任務，等它結束。回傳（結束原因, 最後的回覆）。"""
+    def _converse(self, client: AgentClient, service: AgentService, task: str, job: Job) -> tuple[str, str]:
+        """開一段新的對話交辦任務，等它結束。回傳（結束原因, 最後的回覆）。被要求停止時丟出 _Stopped。"""
         try:
             session = client.create_session(task)
         except (ApiError, OSError) as err:
+            self._check_stop(job)
             return "error", f"無法交辦：{err}"
         last_seq, report, error, steps = 0, "", "", 0
-        if job is not None:
-            job.activity = "等待模型回應"
-            self._changed(job)
-        while not self._stopping:
+        job.activity = "等待模型回應"
+        self._changed(job)
+        while True:
+            self._check_stop(job)
             try:
                 for event in client.stream_events(session["id"], after=last_seq):
                     last_seq = event.get("seq", last_seq)
@@ -477,18 +658,22 @@ class IngestManager:
                         if event.get("text"):
                             report = event["text"]
                         calls = event.get("toolCalls") or []
-                        if job is not None:
-                            steps += 1
-                            job.activity = f"第 {steps} 步：" + (self._describe(calls[-1]) if calls else "撰寫回報")
-                            self._changed(job)
+                        steps += 1
+                        job.activity = f"第 {steps} 步：" + (self._describe(calls[-1]) if calls else "撰寫回報")
+                        self._changed(job)
                     elif kind == "error":
                         error = event.get("message", "")
                     elif kind == "turn.finished":
                         reason = event.get("reason", "done")
                         text = report[-REPORT_CHARS:] + (f"\n（錯誤：{error}）" if reason == "error" and error else "")
                         return reason, text
+                    self._check_stop(job)
             except (urllib.error.URLError, OSError, ApiError):
-                if not self._service.running:
+                self._check_stop(job)
+                if not service.running:
                     return "error", "入庫服務意外結束"
                 time.sleep(1)
-        return "interrupted", report[-REPORT_CHARS:]
+
+
+class _Stopped(Exception):
+    """這筆工作被要求停止（使用者按了停止，或 Deska 正在結束）。"""

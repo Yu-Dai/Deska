@@ -171,6 +171,13 @@ const server = http.createServer((req, res) => {
   await a.waitForTimeout(1200);
   const activity = await a.locator('.activity').first().innerText();
   if (!/已進行 1 分 \d+ 秒，最近的動作：第 4 步/.test(activity)) problems.push('整理中沒有顯示經過時間與最近動作：' + activity);
+  // 進行中可以停止；停止後有繼續與放棄；繼續後顯示排隊的原因
+  await a.locator('#jobs .panel').first().locator('text=停止').click(); await a.waitForTimeout(300);
+  const stopped = await a.locator('#jobs .panel').first().innerText();
+  if (!stopped.includes('你按了停止') || !stopped.includes('還有 2 份沒處理') || !stopped.includes('繼續') || !stopped.includes('放棄這次入庫')) problems.push('停止後的顯示不完整：' + stopped);
+  await a.screenshot({ path: path.join(out, 'addkb-stopped.png') });
+  await a.locator('#jobs .panel').first().locator('text=繼續').click(); await a.waitForTimeout(300);
+  if (!(await a.locator('#jobs .panel').first().innerText()).includes('已達上限（5）')) problems.push('排隊中沒有說明在等什麼');
   await a.click('text=合併到知識庫'); await a.waitForTimeout(300);
   if (!(await a.locator('#jobs').innerText()).includes('已合併')) problems.push('合併後狀態沒有更新');
   await browser.close(); server.close();

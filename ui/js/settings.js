@@ -42,6 +42,7 @@
     el('m-minutes').value = model.max_turn_minutes || '';
     el('m-steps').value = model.max_steps || '';
     el('m-timeout').value = model.request_timeout_seconds || '';
+    el('m-parallel').value = model.max_parallel_ingest || '';
     afterSend = win.after_send;
     showAfterSend();
     el('version').textContent = `知識庫助理 ${state.version || ''}`;
@@ -60,7 +61,7 @@
         base_url: el('m-base-url').value, model: el('m-model').value, api_key: el('m-api-key').value,
         api_key_header: el('m-api-key-header').value, context_length: el('m-context').value,
         max_output_tokens: el('m-output').value, supports_images: el('m-images').checked, custom_prompt: el('m-prompt').value,
-        max_turn_minutes: el('m-minutes').value, max_steps: el('m-steps').value, request_timeout_seconds: el('m-timeout').value,
+        max_turn_minutes: el('m-minutes').value, max_steps: el('m-steps').value, request_timeout_seconds: el('m-timeout').value, max_parallel_ingest: el('m-parallel').value,
       },
       window: { hotkey: el('w-hotkey').value, after_send: afterSend },
     };
@@ -345,9 +346,11 @@
     const badge = el('ingest-badge');
     const parts = [];
     if (summary.working > 0) parts.push(`整理中 ${summary.working}`);
+    if (summary.queued > 0) parts.push(`排隊中 ${summary.queued}`);
+    if (summary.stopped > 0) parts.push(`已停止 ${summary.stopped}`);
     if (summary.ready > 0) parts.push(`等你確認合併 ${summary.ready}`);
     if (summary.failed > 0) parts.push(`沒有完成 ${summary.failed}`);
-    badge.className = 'status ' + (summary.ready > 0 ? 'ok' : summary.working > 0 ? 'info' : summary.failed > 0 ? 'bad' : '');
+    badge.className = 'status ' + (summary.ready > 0 ? 'ok' : summary.working > 0 ? 'info' : summary.failed > 0 ? 'bad' : summary.stopped > 0 ? 'warn' : '');
     badge.textContent = parts.length > 0 ? parts.join('、') : '目前沒有整理中的工作';
     el('ingest-step').textContent = summary.step || '';
   }
