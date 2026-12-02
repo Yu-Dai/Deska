@@ -158,6 +158,7 @@ node tools\ui-check\mock-check.js ui 輸出資料夾        介面檢查，需�
 ## 已知限制
 
 - `ui/assets/logo.png` 是 sam-brand 內附的圖檔，目前是空白的佔位圖，所以 Logo 的位置顯示成白色方塊。換成正式圖檔即可。
+- 視窗標題列、工作列與 `Deska.exe` 的圖示都從 `ui/assets/logo.png` 自動轉成 .ico，不用自己轉檔。換了 `logo.png` 後重新啟動（exe 的圖示要重新打包）。
 - 呼吸圖示預設是白色圓底加 Logo。想換成去背的品牌圖，把透明背景的 PNG（建議 192×192）存成 `ui/assets/orb.png`，就會改用那張圖、不畫圓底。
 - 呼吸圖示固定出現在主螢幕右下角，還不能拖到別處後記住位置。
 - 提問時的文字附件只接受 UTF-8；PDF、Office 檔不能直接附在問題裡，要先加入知識庫。

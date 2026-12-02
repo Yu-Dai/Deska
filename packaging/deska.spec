@@ -26,6 +26,21 @@ datas = (
     + tree("runtime", skip=(".git", "__pycache__"))
 )
 
+def exe_icon():
+    """Deska.exe 的圖示（檔案總管與工作列看到的）：從 ui/assets/logo.png 轉成 .ico。轉不了就用預設圖示。"""
+    try:
+        from PIL import Image
+
+        target = os.path.join(ROOT, "build", "deska.ico")
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        sizes = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (256, 256)]
+        Image.open(os.path.join(ROOT, "ui", "assets", "logo.png")).convert("RGBA").save(target, format="ICO", sizes=sizes)
+        return target
+    except Exception as err:
+        print("無法產生 exe 圖示，使用預設圖示：", err)
+        return None
+
+
 analysis = Analysis(
     [os.path.join(ROOT, "shell", "run_deska.py")],
     pathex=[os.path.join(ROOT, "shell")],
@@ -41,5 +56,6 @@ exe = EXE(
     pyz, analysis.scripts, [],
     exclude_binaries=True, name="Deska",
     console=False,  # 常駐系統匣的程式不需要主控台視窗
+    icon=exe_icon(),
 )
 COLLECT(exe, analysis.binaries, analysis.datas, name="Deska")

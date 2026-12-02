@@ -24,6 +24,10 @@ ORB_SIZE = 96
 SCREEN_MARGIN = 16
 INPUT_BOTTOM_GAP = 40
 FALLBACK_TASKBAR_HEIGHT = 48
+# 透明的浮動視窗一開始放在螢幕外：pywebview 為了讓透明效果生效，會在頁面開始載入時把視窗顯示出來，
+# 不管我們有沒有要求隱藏。放在螢幕外就不會閃一下；真正要顯示時再移到正確的位置。
+OFFSCREEN = -32000
+ICON_SIZES = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (256, 256)]
 _GWL_EXSTYLE = -20
 _WS_EX_TOOLWINDOW = 0x00000080
 _WS_EX_APPWINDOW = 0x00040000
@@ -39,6 +43,22 @@ def _work_area() -> tuple[int, int, int, int]:
         return screen.x, screen.y, screen.width, screen.height - FALLBACK_TASKBAR_HEIGHT
 
 
+def app_icon() -> str | None:
+    """視窗標題列與工作列用的圖示。Windows 要 .ico 格式，所以從 ui/assets/logo.png 轉一份放在使用者資料夾。
+    換了 logo.png 之後重新啟動就會跟著換。轉檔失敗時回傳 None，視窗會用預設圖示。"""
+    try:
+        from PIL import Image
+
+        source = paths.ui_dir() / "assets" / "logo.png"
+        target = paths.data_dir() / "app.ico"
+        if not target.exists() or target.stat().st_mtime < source.stat().st_mtime:
+            Image.open(source).convert("RGBA").save(target, format="ICO", sizes=ICON_SIZES)
+        return str(target)
+    except Exception:  # noqa: BLE001 - 圖示只是外觀，失敗不影響功能
+        log.warning("無法產生視窗圖示", exc_info=True)
+        return None
+
+
 def _hide_from_taskbar(window: Any) -> None:
     """浮動小視窗不該在工作列出現按鈕。pywebview 沒有這個選項，所以兩種做法都做：
     先請 WinForms 把視窗的 ShowInTaskbar 關掉（正規做法），再把視窗樣式改成工具視窗（Alt+Tab 也不會出現）。"""
@@ -51,6 +71,8 @@ def _hide_from_taskbar(window: Any) -> None:
 
         def apply() -> None:
             form.ShowInTaskbar = False
+            # 改這個屬性會讓 Windows 重新建立視窗，有時會順便把它顯示出來，所以再收起來一次。
+            form.Hide()
 
         form.Invoke(Action(apply))
     except Exception:  # noqa: BLE001 - 失敗時還有下面的做法
@@ -75,6 +97,7 @@ class WinUi:
         self.core: ShellCore | None = None
         self._windows: dict[str, Any] = {}
         self._visible: dict[str, bool] = {}
+        self._positions: dict[str, tuple[int, int]] = {}
         self._loaded: dict[str, threading.Event] = {}
         self._input_height = INPUT_MIN_HEIGHT
         self._hotkey = HotkeyListener(self._on_hotkey)
@@ -93,20 +116,29 @@ class WinUi:
             window = webview.create_window(f"Deska {name}", str(ui / page), js_api=api, hidden=True, **options)
             self._windows[name] = window
             self._loaded[name] = threading.Event()
-            window.events.loaded += lambda: self._loaded[name].set()
+            window.events.loaded += lambda: self._on_loaded(name)
             # 關閉按鈕只是把視窗收起來；真正結束要從系統匣選「結束 Deska」。
             window.events.closing += lambda: self._on_closing(name)
 
-        make(WINDOW_INPUT, "input.html", width=INPUT_WIDTH, height=INPUT_MIN_HEIGHT,
-             x=x + (width - INPUT_WIDTH) // 2, y=y + height - INPUT_MIN_HEIGHT - INPUT_BOTTOM_GAP,
+        self._positions[WINDOW_ORB] = (right - ORB_SIZE, bottom - ORB_SIZE)
+        make(WINDOW_INPUT, "input.html", width=INPUT_WIDTH, height=INPUT_MIN_HEIGHT, x=OFFSCREEN, y=OFFSCREEN,
              frameless=True, on_top=True, transparent=True, resizable=False, shadow=False, easy_drag=False)
-        make(WINDOW_ORB, "orb.html", width=ORB_SIZE, height=ORB_SIZE, x=right - ORB_SIZE, y=bottom - ORB_SIZE,
+        make(WINDOW_ORB, "orb.html", width=ORB_SIZE, height=ORB_SIZE, x=OFFSCREEN, y=OFFSCREEN,
              frameless=True, on_top=True, transparent=True, resizable=False, shadow=False, easy_drag=False, focus=False)
         make(WINDOW_CHAT, "chat.html", width=560, height=min(820, height - 2 * SCREEN_MARGIN), x=right - 560,
              y=y + SCREEN_MARGIN, min_size=(400, 480), text_select=True)
         make(WINDOW_SETTINGS, "settings.html", width=920, height=min(760, height - 2 * SCREEN_MARGIN), min_size=(560, 480), text_select=True)
         make(WINDOW_ADD, "addkb.html", width=680, height=min(780, height - 2 * SCREEN_MARGIN), min_size=(520, 480), text_select=True)
         make(WINDOW_VIEWER, "viewer.html", width=min(1200, width - 2 * SCREEN_MARGIN), height=min(860, height - 2 * SCREEN_MARGIN), min_size=(480, 360))
+
+    def _on_loaded(self, name: str) -> None:
+        self._loaded[name].set()
+        # pywebview 會在透明視窗的頁面開始載入時把它顯示出來。不是我們要它顯示的就收回去。
+        if not self._visible.get(name):
+            try:
+                self._windows[name].hide()
+            except Exception:  # noqa: BLE001 - 視窗正在關閉時會失敗，可以忽略
+                pass
 
     def _on_closing(self, name: str) -> bool:
         if self._quitting:
@@ -134,6 +166,8 @@ class WinUi:
             return
         if name == WINDOW_INPUT:
             self._place_input()
+        elif name in self._positions:
+            window.move(*self._positions[name])
         self._visible[name] = True
         window.show()
 
@@ -252,6 +286,6 @@ def run_with_commands(pending: list[dict]) -> None:
 
     try:
         # 頁面用本機檔案載入；private_mode 關閉才能記住主題等偏好。
-        webview.start(after_start, private_mode=False, storage_path=str(paths.data_dir() / "webview"))
+        webview.start(after_start, private_mode=False, storage_path=str(paths.data_dir() / "webview"), icon=app_icon())
     finally:
         core.shutdown()
