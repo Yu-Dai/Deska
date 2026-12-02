@@ -1,7 +1,7 @@
 ﻿<#
 Deska 打包腳本。在可以連網路的 Windows 電腦上執行，產生可以直接帶走使用的 dist\Deska 資料夾與 zip。
 
-最簡單的用法：在檔案總管對 packaging\build.cmd 按兩下。
+最簡單的用法：在檔案總管對 packaging\build.bat 按兩下（視窗會停在最後，不會自己關掉）。
 第一次會問兩個資料夾的位置（llm-wiki 與 to-markdown），之後會記住。
 
 也可以自己下指令：

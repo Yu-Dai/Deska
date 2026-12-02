@@ -13,7 +13,7 @@ Agent 本體沿用 MySkill_Repo 的 AgentCreator 骨幹，介面風格依 sam-br
 | 殼層核心：設定、金鑰加密、服務管理、任務協調、知識庫掛載 | 可用，55 項測試通過（含真實啟動服務與 wiki MCP 的端到端測試） |
 | 介面：輸入框、呼吸圖示、聊天面板、放大檢視、設定頁 | 可用，已在瀏覽器實測（示範資料與真實後端各一輪） |
 | Windows 視窗、系統匣、全域熱鍵（`winapp.py`、`hotkey.py`） | 已在 Windows 11 實際使用過 |
-| 打包（`packaging/build.cmd`） | PyInstaller 設定已在 Linux 試打包成功；**Windows 的打包腳本尚未執行過** |
+| 打包（`packaging/build.bat`） | PyInstaller 設定已在 Linux 試打包成功；**Windows 的打包腳本尚未執行過** |
 | 加入我的知識庫：轉檔、獨立 worktree 入庫、確認後合併 | 可用，端到端測試通過（真的 kb 與 git，模型用假端點照劇本呼叫工具）。**尚未用真實模型跑過** |
 | 檔案總管右鍵選單（`contextmenu.py`） | **已寫好，尚未在 Windows 上執行過** |
 | 安裝程式、開機自動啟動 | 尚未開始 |
@@ -138,7 +138,7 @@ node tools\ui-check\mock-check.js ui 輸出資料夾        介面檢查，需�
 
 ## 打包
 
-在可以連網路的 Windows 電腦上，對 `packaging\build.cmd` 按兩下即可。需要先裝好 Python 3.11 以上、Node.js 22.18 以上、git。
+在可以連網路的 Windows 電腦上，對 `packaging\build.bat` 按兩下即可。視窗會停在最後，成功或失敗都看得到訊息。需要先裝好 Python 3.11 以上、Node.js 22.18 以上、git。
 
 - 第一次會問兩個資料夾的位置：llm-wiki（my_test 倉庫）與 to-markdown（MySkill_Repo 裡的資料夾）。
   如果它們和 Deska 放在同一層資料夾，或已經設了 `DESKA_LLM_WIKI`、`DESKA_TOMD`，會自動找到。答案會記在 `packaging\build.local.json`。
