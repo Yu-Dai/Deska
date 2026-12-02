@@ -30,6 +30,13 @@ body{overflow-y:auto}
 .kb-push{display:flex;flex-direction:column;gap:6px;margin-top:6px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--warn) 40%,transparent);border-radius:var(--r-control);background:var(--warn-tint);font-size:13px}
 .kb-push pre{margin:0;padding:8px 10px;border-radius:4px;background:var(--surface);font-family:var(--font-mono);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 .kb-actions{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}
+/* 這一頁的主要按鈕都在右下角（儲存設定、對話框的確認），所以簡短通知改放右上角，不要蓋住按鈕 */
+.toast-stack{top:84px;bottom:auto}
+/* 表單比視窗高時：標題與按鈕固定，只有中間的欄位捲動，按鈕永遠看得到 */
+.dialog{display:flex;flex-direction:column;overflow:hidden}
+.dialog-head,.dialog-foot{flex:none}
+.dialog-body{flex:1;min-height:0;overflow-y:auto;padding-bottom:14px}
+.dialog-foot{border-top:1px solid var(--line);padding-top:14px}
 .dialog .grid{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
 /* 資料夾輸入框和「選擇資料夾」按鈕排在同一列 */
 .dialog .field>.row{flex-wrap:nowrap}

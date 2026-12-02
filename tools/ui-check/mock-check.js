@@ -103,6 +103,11 @@ const server = http.createServer((req, res) => {
   await s.fill('#c-name', 'my-notes'); await s.waitForTimeout(100);
   if (!(await s.inputValue('#c-folder')).endsWith('知識庫\\my-notes')) problems.push('資料夾沒有跟著代號變：' + await s.inputValue('#c-folder'));
   await s.fill('#c-title', '我的筆記'); await s.fill('#c-description', '個人筆記'); await s.fill('#c-category', 'notes');
+  // 表單比視窗高時，標題與「建立知識庫」按鈕都要留在畫面內
+  for (const selector of ['#dlg-create-t', '#c-submit']) {
+    const box = await s.locator(selector).boundingBox();
+    if (!box || box.y < 0 || box.y + box.height > 700) problems.push(`建立表單的 ${selector} 不在畫面內：${JSON.stringify(box)}`);
+  }
   await s.screenshot({ path: path.join(out, 'settings-create.png') });
   await s.click('#c-submit'); await s.waitForTimeout(400);
   if (!(await s.locator('#dlg-created').isVisible())) problems.push('建立成功後沒有顯示下一步');
