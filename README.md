@@ -10,7 +10,7 @@ Agent 本體沿用 MySkill_Repo 的 AgentCreator 骨幹，介面風格依 sam-br
 | 項目 | 狀態 |
 | --- | --- |
 | Agent 服務（骨幹加上圖片、附件、輸出上限、內建工具開關；問答與入庫兩份設定） | 可用，65 項測試通過 |
-| 殼層核心：設定、金鑰加密、服務管理、任務協調、知識庫掛載 | 可用，73 項測試通過（含真實啟動服務與 wiki MCP 的端到端測試） |
+| 殼層核心：設定、金鑰加密、服務管理、任務協調、知識庫掛載 | 可用，75 項測試通過（含真實啟動服務與 wiki MCP 的端到端測試） |
 | 介面：輸入框、呼吸圖示、聊天面板、放大檢視、設定頁 | 可用，已在瀏覽器實測（示範資料與真實後端各一輪） |
 | Windows 視窗、系統匣、全域熱鍵（`winapp.py`、`hotkey.py`） | 已在 Windows 11 實際使用過 |
 | 打包（`packaging/build.bat`） | PyInstaller 設定已在 Linux 試打包成功；**Windows 的打包腳本尚未執行過** |
@@ -32,7 +32,8 @@ shell/deska/   殼層（Python）
   kbmanager.py   知識庫的掛載、建立、取回共享複本、未推送提醒（包裝 kb 指令）
   catalog.py     放進系統提示的知識庫目錄（有預算上限）
   converter.py   把要加入的檔案準備成文字檔（PDF、Office 用 to-markdown 轉）
-  ingest.py      入庫流程：worktree、派工給作者與檢查者、合併或捨棄
+  ingest.py      入庫流程：worktree、派工給作者與檢查者、合併或放棄
+  skillparts.py  從 wiki-maintain 技能取出要給模型的章節
   contextmenu.py 檔案總管右鍵選單
   settings.py    設定檔；secretstore.py 金鑰加密（DPAPI）
   envcheck.py    環境檢查
@@ -136,6 +137,15 @@ agent: [model #13] 模型端點超過 120 秒沒有回應（送出請求後沒�
 | 沒有完成（全部失敗） | 重試、放棄 |
 
 一份來源一筆 commit，所以停止或 Deska 被關掉之後，已完成的都還在。重新啟動後，中斷的工作會以「已停止」出現，不會自動繼續。
+
+### 給模型的工作規則
+
+整理文件的模型照 llm-wiki 的 wiki-maintain 技能工作，但只會看到它需要的部分：「規則」，加上它那個角色的步驟
+（作者是「處理一份來源的步驟（ingest）」，檢查者是「檢查者的步驟」）。這些章節由 `shell/deska/skillparts.py` 依標題從 `SKILL.md` 取出，
+直接放進交辦的任務裡。技能裡關於派工、建立知識庫、共享的部分不會給模型。
+
+**修改 wiki-maintain 時請保留這三個標題的文字。** 標題被改掉時，加入知識庫會直接顯示錯誤，說明是哪個檔案、缺哪個標題、
+目前有哪些標題；`Deska.exe --check` 也會檢查。這是刻意的：不會悄悄改用別的做法把問題蓋掉。改回標題，或同步修改 `skillparts.py` 即可。
 
 整理是在知識庫的一個獨立 git worktree 裡做的（位置在 `%LOCALAPPDATA%\Deska\ingest`），所以合併之前，問答讀到的內容不會變。
 合併只做快轉。如果這段期間知識庫的主資料夾被別的方式改過（例如用 Kilo Code 入庫），合併會被拒絕並說明原因。

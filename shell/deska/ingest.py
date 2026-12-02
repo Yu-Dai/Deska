@@ -25,7 +25,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from . import converter, kbmanager, paths
+from . import converter, kbmanager, paths, skillparts
 from .client import AgentClient, ApiError
 from .service import AgentService, ServiceError, build_ingest_env
 from .settings import Settings
@@ -53,8 +53,9 @@ ERROR_RESUMES = 2
 _INGEST_STATE_FILE = ".kb/ingest-state.json"
 _CREATE_NO_WINDOW = 0x08000000
 
+# 任務的前半是交辦事項，後半附上 wiki-maintain 技能裡這個角色需要的章節（由 skillparts 取出）。
 AUTHOR_TASK = (
-    "你是作者。請用 wiki-maintain skill 的「處理一份來源的步驟」處理這一份來源：`{source}`。\n"
+    "你是作者。請照下面的「規則」與「處理一份來源的步驟」處理這一份來源：`{source}`。\n"
     "只處理這一份，做到 kb ingest commit 顯示「ingest 完成」。不要處理其他來源，不要再派工。\n"
     "kb ingest start 的第一行會顯示來源「共 N 行」。超過 5000 行時，先不要寫頁面：執行 kb ingest abort，回報「來源太長」。\n"
     "kb ingest commit 連續 3 次沒通過時，執行 kb ingest abort，回報失敗與最後一次的錯誤訊息。\n"
@@ -62,7 +63,7 @@ AUTHOR_TASK = (
 )
 CHECKER_TASK = (
     "你是檢查者。作者剛處理完來源 `{source}`，新增或修改了這些頁面：{pages}。\n"
-    "請用 wiki-maintain skill 的「檢查者的步驟」檢查這些頁面。不要處理其他來源，不要再派工。\n"
+    "請照下面的「規則」與「檢查者的步驟」檢查這些頁面。不要處理其他來源，不要再派工。\n"
     "完成後只回報這幾項：檢查了哪些頁面、修正了什麼（哪一頁、哪一句、為什麼）、新增了哪些檢索測試、沒解決的問題。"
 )
 
@@ -177,6 +178,7 @@ class IngestManager:
         self._lock = threading.RLock()
         self._threads: dict[str, threading.Thread] = {}
         self._services: dict[str, AgentService] = {}
+        self._skills: dict[str, skillparts.SkillParts] = {}
         self._stop_requests: set[str] = set()
         self._stopping = False
         self._load()
@@ -216,6 +218,11 @@ class IngestManager:
             raise IngestError(f"不能加入「{choice['title']}」：{choice['reason']}")
         if not self._get_settings().model.is_configured:
             raise IngestError("還沒設定模型。請先到設定頁填入模型 URL 與模型名稱")
+        try:
+            # 送出時就檢查技能的章節取不取得到：有問題當場告訴使用者，而不是排隊跑到一半才失敗。
+            skillparts.load()
+        except skillparts.SkillError as err:
+            raise IngestError(str(err)) from err
         if mode == converter.MODE_PRECISE:
             ready, reason = converter.precise_ready(self._get_settings().model)
             if not ready:
@@ -362,6 +369,7 @@ class IngestManager:
             self._fail(job, f"發生未預期的錯誤：{err!r}")
         finally:
             service = self._services.pop(job.id, None)
+            self._skills.pop(job.id, None)
             if service is not None:
                 service.stop()
             with self._lock:
@@ -517,6 +525,12 @@ class IngestManager:
         # 每次開始都把準備好的檔案放進工作區：重試或繼續時，上次清掉的檔案（失敗的來源、還沒用到的圖片）會補回來。
         shutil.copytree(work_dir / "raw", raw_dir, dirs_exist_ok=True)
 
+        try:
+            job_skill = skillparts.load()
+        except skillparts.SkillError as err:
+            raise IngestError(str(err)) from err
+        self._skills[job.id] = job_skill
+
         token = secrets.token_hex(24)
         service = AgentService(on_log=lambda line: log.info("ingest: %s", line), config="ingest.config.ts")
         self._services[job.id] = service
@@ -584,7 +598,9 @@ class IngestManager:
         before = self._head(job)
 
         self._progress(job, f"整理 {result.name}{position}")
-        reason, result.author_report = self._converse(client, service, AUTHOR_TASK.format(source=source), job)
+        skill = self._skills[job.id]
+        author_task = f"{AUTHOR_TASK.format(source=source)}\n\n{skill.rules}\n\n{skill.author}"
+        reason, result.author_report = self._converse(client, service, author_task, job)
         self._check_stop(job)
         in_progress = (Path(job.worktree) / _INGEST_STATE_FILE).exists()
         after = self._head(job)
@@ -603,7 +619,8 @@ class IngestManager:
         if not pages:
             return
         self._progress(job, f"對照原文檢查 {result.name}{position}")
-        _, result.checker_report = self._converse(client, service, CHECKER_TASK.format(source=source, pages="、".join(pages)), job)
+        checker_task = f"{CHECKER_TASK.format(source=source, pages='、'.join(pages))}\n\n{skill.rules}\n\n{skill.checker}"
+        _, result.checker_report = self._converse(client, service, checker_task, job)
         # 檢查到一半被停止：作者的 commit 已經在了，這一份算完成，只是少了檢查。
         if (Path(job.worktree) / _INGEST_STATE_FILE).exists():
             kb(job.worktree, "ingest", "abort")

@@ -152,7 +152,12 @@ def test_ingest_in_worktree_then_merge(lab):
 
     # 工具只會被問答以外的入庫服務使用：確認模型拿到的是受限的工具
     names = [tool["function"]["name"] for tool in fake.requests[0]["body"]["tools"]]
-    assert set(names) == {"kb", "write_page", "read_page", "list_pages", "load_skill"}
+    assert set(names) == {"kb", "write_page", "read_page", "list_pages"}, "不提供 load_skill：需要的章節已經在任務裡"
+    author_task = first_user_text(fake.requests[0]["body"])
+    assert author_task.startswith("你是作者。") and "## 規則" in author_task and "## 處理一份來源的步驟（ingest）" in author_task
+    assert "派工者的步驟" not in author_task and "建立新的知識庫" not in author_task and "kb --help" not in author_task
+    checker_task = next(first_user_text(r["body"]) for r in fake.requests if "你是檢查者" in first_user_text(r["body"]))
+    assert "### 檢查者的步驟" in checker_task and "## 規則" in checker_task and "處理一份來源的步驟" not in checker_task.split("### 檢查者的步驟")[1]
     system = fake.requests[0]["body"]["messages"][0]["content"]
     assert "workspace" not in system, "系統提示不能提到對話的暫存資料夾，模型會誤以為知識庫在那裡"
 
@@ -558,3 +563,40 @@ def test_orphaned_worktrees_are_cleaned_on_start(lab):
     assert not orphan.exists() and not (paths.ingest_dir() / "work" / "20200101-000000-dead").exists()
     branches = subprocess.run(["git", "-C", str(kb_root), "branch", "--list", "deska/*"], capture_output=True, text=True).stdout
     assert branches.strip() == "", "殘留的分支也要清掉"
+
+
+def test_skill_sections_are_extracted_by_heading():
+    from deska import skillparts
+
+    parts = skillparts.load()
+    assert parts.rules.startswith("## 規則") and "只寫來源裡有的內容" in parts.rules
+    assert parts.author.startswith("## 處理一份來源的步驟（ingest）") and "### 來源有新版時" in parts.author, "子章節要一起帶上"
+    assert "kb ingest commit" in parts.author and "## 修改既有頁面" not in parts.author
+    assert parts.checker.startswith("### 檢查者的步驟") and "kb resolve" in parts.checker
+    assert "## 處理一份來源的步驟" not in parts.checker, "只到下一個同級或更高級的標題為止"
+
+
+def test_changed_skill_heading_is_reported_not_hidden(lab, tmp_path, monkeypatch):
+    """技能的標題被改掉時要明確報錯，不能悄悄改用別的做法。"""
+    from deska import skillparts
+
+    kb_root, source, make = lab
+    broken = tmp_path / "wiki"
+    shutil.copytree(WIKI, broken, ignore=shutil.ignore_patterns(".git", "examples", "test"))
+    skill = broken / "skills" / "wiki-maintain" / "SKILL.md"
+    skill.write_text(skill.read_text(encoding="utf-8").replace("### 檢查者的步驟", "### 檢查的流程"), encoding="utf-8")
+    monkeypatch.setenv("DESKA_LLM_WIKI", str(broken))
+
+    with pytest.raises(skillparts.SkillError) as error:
+        skillparts.load()
+    message = str(error.value)
+    assert "「檢查者的步驟」" in message and str(skill) in message and "「檢查的流程」" in message and "skillparts.py" in message
+
+    manager, fake, _ = make(good_model)
+    with pytest.raises(IngestError, match="找不到這些章節標題"):
+        manager.submit([str(source)], str(kb_root), "fast")
+    assert manager.jobs() == [] and fake.requests == [], "有問題時不開始，也不呼叫模型"
+
+    skill.unlink()
+    with pytest.raises(skillparts.SkillError, match="找不到 wiki-maintain 技能"):
+        skillparts.load()

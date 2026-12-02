@@ -65,7 +65,6 @@ def build_ingest_env(settings: Settings, token: str, workspace: str) -> dict[str
     env.update({
         "DESKA_INGEST_WORKSPACE": workspace,
         "DESKA_KB_CLI": str(paths.kb_cli_script()),
-        "DESKA_SKILLS_DIR": str(paths.wiki_skills_dir()),
         "DESKA_SESSIONS_DIR": str(paths.ingest_dir() / "sessions"),
     })
     return env
