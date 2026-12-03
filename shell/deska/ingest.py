@@ -563,7 +563,8 @@ class IngestManager:
         git(job.worktree, "clean", "-fdq", "raw")
         succeeded = [item for item in job.sources if item.ok]
         if not succeeded:
-            raise IngestError("沒有任何一份來源整理成功。" + "；".join(f"{item.name}：{item.error}" for item in job.sources if item.error))
+            # 每一份的原因已經列在各自的項目底下，這裡不重複整段貼出來。
+            raise IngestError("沒有任何一份來源整理成功。原因列在下面每一份的說明裡，處理後可以按「重試」。")
         code, lint = kb(job.worktree, "lint")
         if code != 0:
             job.messages.append("[提醒] 知識庫檢查（kb lint）有項目需要注意：\n" + lint[-REPORT_CHARS:])

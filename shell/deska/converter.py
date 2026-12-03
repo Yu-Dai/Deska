@@ -204,6 +204,7 @@ def prepare(items: list[Item], work_dir: Path, mode: str, model: ModelSettings) 
 
     to_convert = [item for item in items if item.kind == "convert"]
     if not to_convert:
+        prepared.messages += shrink_images(out)
         return prepared
     available, problem = tomd_available()
     if not available:
@@ -241,4 +242,100 @@ def prepare(items: list[Item], work_dir: Path, mode: str, model: ModelSettings) 
             # 圖片資料夾要和 .md 放在一起，kb ingest start 會把它搬到 assets/ 並改好路徑。
             shutil.move(str(assets), (out / name).parent / assets.name)
         prepared.sources.append(name)
+    # 轉檔產生的圖片與資料夾裡帶進來的圖片，都在這裡一起檢查大小。
+    prepared.messages += shrink_images(out)
     return prepared
+
+
+# ---- 圖片大小 ----
+# llm-wiki 規定知識庫裡單張圖片不能超過 1 MB，超過時 kb ingest commit 會擋下，而模型沒有辦法處理圖片。
+# 所以在檔案放進知識庫之前就先把過大的圖片壓到上限以內。處理的是暫存區裡的複本，使用者的原檔不會被動到。
+
+KB_IMAGE_LIMIT_BYTES = 1024 * 1024
+_IMAGE_TARGET_BYTES = 1000 * 1024          # 留一點餘裕
+_MAX_SIDE_START = 2400                      # 先把特別大的圖縮到這個邊長以內
+_MIN_SIDE = 480                             # 再小就看不清楚了，到這裡還壓不下來就放棄
+_SHRINK_STEP = 0.85
+_JPEG_QUALITIES = (88, 80, 72, 64)
+_RASTER = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+
+
+def _encode(image, extension: str, quality: int) -> bytes:
+    buffer = io.BytesIO()
+    if extension in (".jpg", ".jpeg"):
+        image.convert("RGB").save(buffer, format="JPEG", quality=quality, optimize=True)
+    elif extension == ".webp":
+        image.save(buffer, format="WEBP", quality=quality, method=4)
+    else:
+        image.save(buffer, format="PNG", optimize=True)
+    return buffer.getvalue()
+
+
+def _shrink_one(path: Path) -> str:
+    """把一張圖片壓到上限以內，檔名與格式不變（文件裡是用檔名引用的）。成功回傳空字串，做不到回傳原因。"""
+    from PIL import Image
+
+    extension = path.suffix.lower()
+    with Image.open(path) as opened:
+        if getattr(opened, "is_animated", False):
+            return "是動畫，無法自動壓縮"
+        image = opened.copy()
+    if extension == ".gif":
+        image = image.convert("P", palette=Image.Palette.ADAPTIVE)
+    longest = max(image.size)
+    scale = min(1.0, _MAX_SIDE_START / longest)
+    palette_tried = False
+    while True:
+        side = max(1, int(longest * scale))
+        resized = image if scale >= 1.0 else image.resize(
+            (max(1, int(image.width * scale)), max(1, int(image.height * scale))), Image.Resampling.LANCZOS)
+        qualities = _JPEG_QUALITIES if extension in (".jpg", ".jpeg", ".webp") else (0,)
+        for quality in qualities:
+            if extension == ".gif":
+                buffer = io.BytesIO()
+                resized.save(buffer, format="GIF", optimize=True)
+                data = buffer.getvalue()
+            else:
+                data = _encode(resized, extension, quality)
+            if len(data) <= _IMAGE_TARGET_BYTES:
+                path.write_bytes(data)
+                return ""
+        if extension == ".png" and not palette_tried and resized.mode in ("RGB", "RGBA"):
+            # PNG 是無失真格式，照片類的內容很難壓小。先試著減少顏色數（對截圖、圖表幾乎看不出差別）再考慮縮小尺寸。
+            palette_tried = True
+            reduced = resized.quantize(colors=256, method=Image.Quantize.FASTOCTREE if resized.mode == "RGBA" else Image.Quantize.MEDIANCUT)
+            data = _encode(reduced, extension, 0)
+            if len(data) <= _IMAGE_TARGET_BYTES:
+                path.write_bytes(data)
+                return ""
+            image = reduced
+        if side <= _MIN_SIDE:
+            return f"縮到 {side} 像素仍然超過上限"
+        scale *= _SHRINK_STEP
+
+
+def shrink_images(folder: Path) -> list[str]:
+    """把 folder 底下超過知識庫上限的圖片壓小。回傳要給使用者看的訊息。"""
+    oversized = [path for path in sorted(folder.rglob("*")) if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS
+                 and path.stat().st_size > KB_IMAGE_LIMIT_BYTES]
+    if not oversized:
+        return []
+    messages, shrunk, saved = [], 0, 0
+    for path in oversized:
+        before = path.stat().st_size
+        name = path.relative_to(folder).as_posix()
+        if path.suffix.lower() not in _RASTER:
+            messages.append(f"[警告] {name} 有 {before // 1024} KB，超過知識庫的 1024 KB 上限，而且是無法自動壓縮的格式。引用它的文件會無法加入，請先自行縮小")
+            continue
+        try:
+            problem = _shrink_one(path)
+        except Exception as err:  # noqa: BLE001 - 圖片壞掉或格式特殊時，回報這一張，其他照常處理
+            problem = f"處理時發生錯誤：{err}"
+        if problem:
+            messages.append(f"[警告] {name} 有 {before // 1024} KB，超過知識庫的 1024 KB 上限，自動壓縮沒有成功（{problem}）。引用它的文件會無法加入，請先自行縮小")
+        else:
+            shrunk += 1
+            saved += before - path.stat().st_size
+    if shrunk:
+        messages.insert(0, f"[提醒] 有 {shrunk} 張圖片超過知識庫的 1024 KB 上限，已自動壓縮（共減少 {saved // 1024} KB）。原始檔案沒有被修改")
+    return messages

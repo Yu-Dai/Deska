@@ -211,7 +211,8 @@ def test_model_that_does_not_finish_leaves_knowledge_base_untouched(lab):
     start = head(kb_root)
     job = wait_for(manager, manager.submit([str(source)], str(kb_root), "fast").id)
     assert job["state"] == STATE_FAILED
-    assert "沒有完成 kb ingest commit" in job["error"]
+    assert "沒有任何一份來源整理成功" in job["error"]
+    assert "沒有完成 kb ingest commit" in job["sources"][0]["error"], "原因列在那一份來源底下"
     assert head(kb_root) == start and job["worktree"] == ""
     assert not list((paths.ingest_dir() / "wt").glob("*")), "失敗時暫存的工作區要清掉"
     worktrees = subprocess.run(["git", "-C", str(kb_root), "worktree", "list"], capture_output=True, text=True).stdout
@@ -653,3 +654,38 @@ def test_retry_succeeds_when_an_earlier_source_had_images_and_shows_real_reason(
     assert done["state"] == STATE_READY and all(item["ok"] for item in done["sources"]), [(i["name"], i["error"]) for i in done["sources"]]
     assert manager.merge(job_id)[0]
     assert (kb_root / "wiki" / "uart" / "b-note.md").exists() and list((kb_root / "assets").rglob("wiring.png"))
+
+
+def test_oversized_images_are_compressed_before_ingest(tmp_path):
+    """知識庫規定單張圖片不能超過 1 MB。超過的要在放進知識庫前自動壓縮，檔名不變、原檔不動。"""
+    import os
+
+    from PIL import Image
+
+    from deska import converter
+    from deska.settings import ModelSettings
+
+    folder = tmp_path / "guide"
+    (folder / "img").mkdir(parents=True)
+    noise = Image.frombytes("RGB", (1600, 1200), os.urandom(1600 * 1200 * 3))  # 雜訊圖：最難壓縮的情況
+    noise.save(folder / "img" / "photo.jpeg", quality=95)
+    noise.save(folder / "img" / "shot.png")
+    Image.new("RGB", (200, 100), (30, 60, 90)).save(folder / "img" / "small.png")
+    (folder / "img" / "huge.svg").write_text("<svg>" + "x" * (1100 * 1024) + "</svg>", encoding="utf-8")
+    (folder / "doc.md").write_text("# 文件\n\n![照片](img/photo.jpeg)\n![截圖](img/shot.png)\n![小圖](img/small.png)\n", encoding="utf-8")
+    originals = {name: (folder / "img" / name).stat().st_size for name in ("photo.jpeg", "shot.png", "small.png")}
+    assert originals["photo.jpeg"] > converter.KB_IMAGE_LIMIT_BYTES and originals["shot.png"] > converter.KB_IMAGE_LIMIT_BYTES
+
+    prepared = converter.prepare(converter.scan([str(folder)]), tmp_path / "work", "fast", ModelSettings())
+    out = prepared.folder / "guide" / "img"
+    for name in ("photo.jpeg", "shot.png"):
+        assert (out / name).stat().st_size <= converter.KB_IMAGE_LIMIT_BYTES, f"{name} 壓縮後仍然太大"
+        with Image.open(out / name) as image:
+            image.load()
+            assert image.format == ("JPEG" if name.endswith("jpeg") else "PNG"), "格式與檔名不能變，文件是用檔名引用的"
+            assert min(image.size) >= 300, "不能壓到看不清楚"
+    assert (out / "small.png").stat().st_size == originals["small.png"], "沒超過上限的圖不動"
+    assert all((folder / "img" / name).stat().st_size == size for name, size in originals.items()), "使用者的原檔不能被修改"
+    text = "\n".join(prepared.messages)
+    assert "有 2 張圖片超過知識庫的 1024 KB 上限，已自動壓縮" in text
+    assert "huge.svg" in text and "無法自動壓縮的格式" in text
