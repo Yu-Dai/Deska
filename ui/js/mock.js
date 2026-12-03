@@ -45,7 +45,7 @@
     { seq: 1, type: 'session.created', title: 'UART 的鮑率怎麼設定？' },
     { seq: 2, type: 'user.message', text: 'UART 的鮑率怎麼設定？附上我量到的波形。\n\n<attachment name="uart-log.txt">\nrx overrun at 115200\n</attachment>', images: [{ file: 'demo.svg', mediaType: 'image/svg+xml' }] },
     { seq: 3, type: 'turn.started' },
-    { seq: 4, type: 'assistant.message', text: '', toolCalls: [{ id: 'c1', name: 'wiki__SearchWiki', input: { terms: 'baud rate 鮑率' } }, { id: 'c2', name: 'wiki__ReadWiki', input: { kb: 'sample-uart', pages: ['uart/baud-rate'] } }] },
+    { seq: 4, type: 'assistant.message', text: '', reasoning: '使用者問的是 UART 的鮑率設定，還附了波形與紀錄檔。\n先搜尋知識庫裡和 baud rate 有關的頁面，再讀內容。', toolCalls: [{ id: 'c1', name: 'wiki__SearchWiki', input: { terms: 'baud rate 鮑率' } }, { id: 'c2', name: 'wiki__ReadWiki', input: { kb: 'sample-uart', pages: ['uart/baud-rate'] } }] },
     { seq: 5, type: 'tool.result', callId: 'c1', name: 'wiki__SearchWiki', ok: true, output: '…' },
     { seq: 6, type: 'tool.result', callId: 'c2', name: 'wiki__ReadWiki', ok: true, output: '…' },
     { seq: 7, type: 'assistant.message', text: ANSWER, toolCalls: [] },
@@ -92,11 +92,14 @@
     let seq = 100;
     send({ seq: ++seq, type: 'user.message', text: question });
     send({ seq: ++seq, type: 'turn.started' });
-    await wait(300);
-    send({ seq: ++seq, type: 'assistant.message', text: '', toolCalls: [{ id: 'x' + seq, name: 'wiki__SearchWiki', input: { terms: question.slice(0, 12) } }] });
-    await wait(400);
+    await wait(700);
+    const thought = '使用者在追問，先搜尋知識庫確認有沒有相關頁面。';
+    for (let i = 0; i < thought.length; i += 6) { send({ type: 'reasoning.delta', text: thought.slice(i, i + 6) }); await wait(60); }
+    send({ seq: ++seq, type: 'assistant.message', text: '', reasoning: thought, toolCalls: [{ id: 'x' + seq, name: 'wiki__SearchWiki', input: { terms: question.slice(0, 12) } }] });
+    await wait(600);
     send({ seq: ++seq, type: 'tool.result', callId: 'x' + (seq - 1), name: 'wiki__SearchWiki', ok: true, output: '' });
-    const reply = '這是示範回覆：實際使用時，這裡會是根據知識庫內容寫出的答案，並標出來源頁面。';
+    await wait(500);
+    const reply = '<think>查到了，整理成一句話回答。</think>這是示範回覆：實際使用時，這裡會是根據知識庫內容寫出的答案，並標出來源頁面。';
     for (let i = 0; i < reply.length; i += 4) { send({ type: 'text.delta', text: reply.slice(i, i + 4) }); await wait(40); }
     send({ seq: ++seq, type: 'assistant.message', text: reply, toolCalls: [] });
     send({ seq: ++seq, type: 'turn.finished', reason: 'done' });

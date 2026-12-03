@@ -58,9 +58,26 @@ const server = http.createServer((req, res) => {
   await page.keyboard.press('Enter');
   await page.waitForTimeout(400);
   if (!(await page.locator('#working').isVisible())) problems.push('送出後沒有顯示進行中');
+  // 等待期間要有會動的狀態列，說明目前在做什麼
+  const firstLabel = await page.locator('.pending .pending-label').innerText().catch(() => '');
+  if (!firstLabel.includes('等待模型回應')) problems.push('送出後沒有顯示等待中的狀態：' + firstLabel);
+  await page.waitForFunction(() => (document.querySelector('.pending-label') || {}).textContent === '模型正在思考', null, { timeout: 4000 }).catch(() => problems.push('思考時狀態列沒有更新'));
+  await page.waitForFunction(() => (document.querySelector('.pending-label') || {}).textContent === '正在查詢知識庫', null, { timeout: 4000 }).catch(() => problems.push('查知識庫時狀態列沒有更新'));
+  if (!(await page.locator('.pending').isVisible()) || (await page.locator('.pending').boundingBox()).y > 820) problems.push('等待狀態列不在畫面內（送出後要捲到最下面）');
+  await page.screenshot({ path: path.join(out, 'chat-pending.png') });
   await page.waitForSelector('#working', { state: 'hidden', timeout: 8000 });
   const last = await page.locator('.msg.md').last().innerText();
   if (!last.includes('示範回覆')) problems.push('沒有收到串流回覆：' + last);
+  if (last.includes('think') || last.includes('整理成一句話')) problems.push('寫在 <think> 裡的思考不應該出現在正文：' + last);
+  if (await page.locator('.pending').count() !== 0) problems.push('完成後等待狀態列應該消失');
+  // 思考區塊：預設收起，點了才展開
+  const thinks = page.locator('.think');
+  if (await thinks.count() < 3) problems.push('思考區塊數量不對：' + await thinks.count());
+  if (await page.locator('.think-body:visible').count() !== 0) problems.push('思考區塊應該預設收起');
+  await thinks.last().locator('.think-head').click(); await page.waitForTimeout(100);
+  if (!(await thinks.last().locator('.think-body').innerText()).includes('整理成一句話')) problems.push('展開後沒有顯示思考內容');
+  await page.screenshot({ path: path.join(out, 'chat-think.png') });
+  await thinks.last().locator('.think-head').click();
   if (await page.inputValue('#message') !== '') problems.push('送出後輸入框沒有清空');
   // 提示文字不能超出視窗：最上方工具列的按鈕、最右邊的按鈕都要檢查
   for (const id of ['#btn-history', '#btn-settings']) {

@@ -26,7 +26,11 @@
   const thread = el('thread');
   const scroll = el('scroll');
   const state = { sessionId: null, lastSeq: 0, running: false, loading: false, queue: [], imageBase: '', imageToken: '',
-    draft: null, draftText: '', draftTimer: null, steps: new Map() };
+    draft: null, draftText: '', draftTimer: null, steps: new Map(),
+    pending: null, pendingLabel: '', pendingSince: 0, think: null };
+  const SLOW_SECONDS = 45;
+  const THINK_OPEN = /<think>/i;
+  const THINK_BLOCK = /<think>([\s\S]*?)(<\/think>|$)/gi;
 
   function node(tag, className, text) {
     const created = document.createElement(tag);
@@ -51,7 +55,9 @@
   // 只有原本就在底部時才跟著捲動，使用者往上看舊訊息時不打斷。
   function append(child) {
     const stick = nearBottom();
-    thread.appendChild(child);
+    // 等待中的狀態列永遠留在最下面，新的內容插在它前面。
+    if (state.pending && child !== state.pending) thread.insertBefore(child, state.pending);
+    else thread.appendChild(child);
     if (stick) scroll.scrollTop = scroll.scrollHeight;
     return child;
   }
@@ -108,6 +114,94 @@
     }
     if (event.images && event.images.length > 0) bubble.appendChild(images(event.images).firstChild);
     append(node('div', 'msg')).appendChild(bubble);
+    // 使用者剛送出訊息：不管原本捲到哪裡，都捲到最下面，才看得到接下來的等待狀態與回答。
+    if (!state.loading) scroll.scrollTop = scroll.scrollHeight;
+  }
+
+  // ---- 等待中的狀態列 ----
+
+  function setPending(label) {
+    if (!label) {
+      if (state.pending) state.pending.remove();
+      state.pending = null;
+      state.pendingLabel = '';
+      return;
+    }
+    if (!state.pending) {
+      const row = node('div', 'pending');
+      row.setAttribute('role', 'status');
+      const dots = node('span', 'pending-dots');
+      dots.append(node('i'), node('i'), node('i'));
+      row.append(dots, node('span', 'pending-label'), node('span', 'pending-time'));
+      state.pending = append(row);
+      if (nearBottom()) scroll.scrollTop = scroll.scrollHeight;
+    }
+    if (label !== state.pendingLabel) {
+      state.pendingLabel = label;
+      state.pendingSince = Date.now();
+    }
+    tickPending();
+  }
+
+  function tickPending() {
+    if (!state.pending) return;
+    const seconds = Math.floor((Date.now() - state.pendingSince) / 1000);
+    state.pending.querySelector('.pending-label').textContent = state.pendingLabel;
+    const time = seconds >= 60 ? `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `${seconds} 秒`;
+    state.pending.querySelector('.pending-time').textContent = seconds < 2 ? '' : (seconds >= SLOW_SECONDS ? `${time}，模型回應較慢，仍在等待` : time);
+  }
+  setInterval(tickPending, 1000);
+
+  // ---- 思考過程 ----
+
+  // 有些模型把思考寫在回覆文字裡的 <think>…</think>。拆出來，正文不顯示這一段。
+  function splitThink(text) {
+    if (!THINK_OPEN.test(text)) return { think: '', rest: text };
+    let think = '';
+    const rest = text.replace(THINK_BLOCK, (match, inner) => { think += inner; return ''; });
+    return { think: think.trim(), rest: rest.trim() };
+  }
+
+  function thinkBlock() {
+    const box = node('div', 'think');
+    const head = node('button', 'think-head');
+    head.type = 'button';
+    head.setAttribute('aria-expanded', 'false');
+    head.append(icon('i-chevron'), node('span', 'think-title', '思考過程'));
+    const body = node('div', 'think-body');
+    body.hidden = true;
+    head.addEventListener('click', () => {
+      body.hidden = !body.hidden;
+      head.setAttribute('aria-expanded', String(!body.hidden));
+    });
+    box.append(head, body);
+    return { box, head, body, text: '' };
+  }
+
+  function showThinking(text, replace) {
+    if (!state.think) {
+      state.think = thinkBlock();
+      state.think.head.querySelector('.think-title').textContent = '正在思考';
+      // 思考區塊要排在這一輪的回覆草稿前面。
+      if (state.draft) thread.insertBefore(state.think.box, state.draft); else append(state.think.box);
+    }
+    state.think.text = replace ? text : state.think.text + text;
+    state.think.body.textContent = state.think.text;
+    if (!state.think.body.hidden) state.think.body.scrollTop = state.think.body.scrollHeight;
+  }
+
+  function endThinking(finalText) {
+    const text = (finalText || (state.think ? state.think.text : '')).trim();
+    if (!text) {
+      if (state.think) state.think.box.remove();
+      state.think = null;
+      return;
+    }
+    const block = state.think || thinkBlock();
+    if (!state.think) append(block.box);
+    block.body.textContent = text;
+    block.head.querySelector('.think-title').textContent = `思考過程（${text.length} 字）`;
+    state.think = null;
   }
 
   function endDraft() {
@@ -120,22 +214,32 @@
 
   function showDraft(text) {
     state.draftText += text;
+    const parts = splitThink(state.draftText);
+    if (parts.think) showThinking(parts.think, true);
+    if (!parts.rest) {
+      // 目前收到的都還是思考內容，正文還沒開始。
+      setPending('模型正在思考');
+      return;
+    }
+    setPending(null);
     if (!state.draft) state.draft = append(node('div', 'msg md caret'));
     if (state.draftTimer) return;
     state.draftTimer = setTimeout(() => {
       state.draftTimer = null;
       if (!state.draft) return;
       const stick = nearBottom();
-      DeskaRender.markdown(state.draft, state.draftText, { final: false });
+      DeskaRender.markdown(state.draft, splitThink(state.draftText).rest, { final: false });
       if (stick) scroll.scrollTop = scroll.scrollHeight;
     }, DRAFT_RENDER_INTERVAL_MS);
   }
 
   function showAssistant(event) {
     endDraft();
-    if (event.text) {
+    const parts = splitThink(event.text || '');
+    endThinking(event.reasoning || parts.think);
+    if (parts.rest) {
       const block = append(node('div', 'msg md'));
-      DeskaRender.markdown(block, event.text, { final: true }).then(() => { if (nearBottom()) scroll.scrollTop = scroll.scrollHeight; });
+      DeskaRender.markdown(block, parts.rest, { final: true }).then(() => { if (nearBottom()) scroll.scrollTop = scroll.scrollHeight; });
     }
     for (const call of event.toolCalls || []) {
       const describe = TOOL_LABELS[call.name];
@@ -144,6 +248,7 @@
       row.append(icon('i-search'), node('span', 'step-text', describe ? describe(input) : `使用工具：${call.name}`));
       state.steps.set(call.id, append(row));
     }
+    setPending((event.toolCalls || []).length > 0 ? '正在查詢知識庫' : null);
   }
 
   function showToolResult(event) {
@@ -156,6 +261,7 @@
       }
     }
     if (event.images && event.images.length > 0) append(images(event.images));
+    setPending('模型正在閱讀查到的內容');
   }
 
   function showAlert(kind, text) {
@@ -178,7 +284,8 @@
     switch (event.type) {
       case 'session.created': el('session-title').textContent = event.title || 'Deska'; break;
       case 'user.message': showUser(event); break;
-      case 'turn.started': setRunning(true); break;
+      case 'turn.started': setRunning(true); setPending('已送出，等待模型回應'); break;
+      case 'reasoning.delta': setPending('模型正在思考'); showThinking(event.text, false); break;
       case 'text.delta': showDraft(event.text); break;
       case 'assistant.message': showAssistant(event); break;
       case 'tool.result': showToolResult(event); break;
@@ -186,6 +293,8 @@
       case 'error': showAlert('bad', `發生錯誤：${event.message}。請確認設定頁的模型 URL、金鑰與網路後再試一次。`); break;
       case 'turn.finished':
         endDraft();
+        endThinking('');
+        setPending(null);
         setRunning(false);
         if (TURN_END_TEXT[event.reason]) showAlert(event.reason === 'interrupted' ? 'info' : 'warn', TURN_END_TEXT[event.reason]);
         break;
@@ -195,6 +304,9 @@
 
   function reset(sessionId) {
     endDraft();
+    state.pending = null;
+    state.pendingLabel = '';
+    state.think = null;
     thread.textContent = '';
     state.steps.clear();
     state.sessionId = sessionId;

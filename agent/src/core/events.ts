@@ -17,7 +17,8 @@ export type EventBody =
   | { type: 'session.created'; title: string; modelId: string }
   | { type: 'user.message'; text: string; images?: ImageRef[] }
   | { type: 'turn.started' }
-  | { type: 'assistant.message'; text: string; toolCalls: ToolCallRecord[]; usage: Usage; finishReason: string }
+  // reasoning：模型在回答前的思考內容（端點有提供時才有）。只給人看，不會再送回給模型。
+  | { type: 'assistant.message'; text: string; reasoning?: string; toolCalls: ToolCallRecord[]; usage: Usage; finishReason: string }
   | { type: 'tool.approval_requested'; callId: string; name: string; input: unknown; subagentId?: string }
   | { type: 'tool.approval_resolved'; callId: string; decision: ApprovalDecision; subagentId?: string }
   | { type: 'tool.started'; callId: string; name: string }
@@ -33,9 +34,11 @@ export type AgentEvent = EventBody & { seq: number; ts: string };
 export type EventOf<T extends EventBody['type']> = Extract<AgentEvent, { type: T }>;
 
 export type TextDeltaEvent = { type: 'text.delta'; text: string };
+export type ReasoningDeltaEvent = { type: 'reasoning.delta'; text: string };
 
 export type EphemeralEvent =
   | TextDeltaEvent
+  | ReasoningDeltaEvent
   | { type: 'subagent.event'; subagentId: string; event: AgentEvent | TextDeltaEvent }
   | { type: 'fatal'; message: string };
 

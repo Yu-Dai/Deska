@@ -222,6 +222,7 @@ async function callModel(deps: LoopDeps): Promise<void> {
   });
 
   let text = '';
+  let reasoning = '';
   const toolCalls: ToolCallRecord[] = [];
   let usage: Usage = { inputTokens: null, outputTokens: null };
   let finishReason = 'unknown';
@@ -230,6 +231,13 @@ async function callModel(deps: LoopDeps): Promise<void> {
     if (part.type === 'text-delta') {
       text += part.text;
       deps.publish({ type: 'text.delta', text: part.text });
+    } else if (part.type === 'reasoning-delta') {
+      // 模型的思考過程。即時送給前端顯示，並隨這則回覆一起記錄；組給模型的訊息時不會帶上它。
+      const piece = String(part.text ?? part.delta ?? '');
+      if (piece) {
+        reasoning += piece;
+        deps.publish({ type: 'reasoning.delta', text: piece });
+      }
     } else if (part.type === 'tool-call') {
       toolCalls.push({
         id: part.toolCallId,
@@ -247,7 +255,7 @@ async function callModel(deps: LoopDeps): Promise<void> {
     }
   }
   if (deps.signal.aborted) return;
-  deps.emit({ type: 'assistant.message', text, toolCalls, usage, finishReason });
+  deps.emit({ type: 'assistant.message', text, ...(reasoning ? { reasoning } : {}), toolCalls, usage, finishReason });
 }
 
 // 迴圈本身不記狀態：每一圈都從事件紀錄判斷「現在該做什麼」，所以中斷後重新進來會自然接續。

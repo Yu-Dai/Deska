@@ -6,6 +6,7 @@ export type ScriptedToolCall = { id?: string; name: string; arguments: unknown }
 
 export type ScriptedReply = {
   text?: string;
+  reasoning?: string;
   toolCalls?: ScriptedToolCall[];
   status?: number;
   delayMs?: number;
@@ -79,6 +80,11 @@ export async function startFakeOpenAI(script: ScriptedReply[] | Responder): Prom
 
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.write(chunk({ role: 'assistant', content: '' }));
+      if (reply.reasoning) {
+        const middle = Math.ceil(reply.reasoning.length / 2);
+        res.write(chunk({ reasoning_content: reply.reasoning.slice(0, middle) }));
+        res.write(chunk({ reasoning_content: reply.reasoning.slice(middle) }));
+      }
       if (reply.text) {
         const middle = Math.ceil(reply.text.length / 2);
         res.write(chunk({ content: reply.text.slice(0, middle) }));

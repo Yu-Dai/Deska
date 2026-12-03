@@ -266,3 +266,17 @@ def test_stream_that_stalls_midway_is_resumed_automatically(rig_factory):
         assert count["n"] >= 2
     finally:
         stall.close()
+
+
+def test_reasoning_is_forwarded_live_and_kept_in_history(rig_factory):
+    """模型的思考內容要即時轉給介面，重新打開對話時也還在。"""
+    def responder(body, index):
+        return {"text": "答案", "reasoning": "先想一下這題要查什麼。"}
+
+    rig = rig_factory(responder)
+    session_id = rig.coordinator.submit("問題")
+    rig.wait()
+    live = "".join(event["text"] for event in rig.events if event["type"] == "reasoning.delta")
+    assert live == "先想一下這題要查什麼。"
+    message = next(event for event in rig.coordinator.snapshot(session_id)["events"] if event["type"] == "assistant.message")
+    assert message["reasoning"] == "先想一下這題要查什麼。" and message["text"] == "答案"

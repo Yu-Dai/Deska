@@ -115,6 +115,11 @@
       state.busy = busy;
       send.setAttribute('aria-disabled', String(busy));
       text.readOnly = busy;
+      // 按 Enter 送出時也要看得出來正在送：送出鈕換成轉圈。
+      send.classList.toggle('is-busy', busy);
+      const spinner = send.querySelector(':scope > .busy-spinner');
+      if (busy && !spinner) { const made = document.createElement('span'); made.className = 'spinner busy-spinner'; send.insertBefore(made, send.firstChild); }
+      if (!busy && spinner) spinner.remove();
     }
 
     async function submit() {

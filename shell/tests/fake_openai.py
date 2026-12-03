@@ -46,6 +46,9 @@ class FakeOpenAI:
                     self.wfile.flush()
 
                 chunk({"role": "assistant", "content": ""})
+                reasoning = reply.get("reasoning", "")
+                for start in range(0, len(reasoning), 6):
+                    chunk({"reasoning_content": reasoning[start:start + 6]})
                 text = reply.get("text", "")
                 for start in range(0, len(text), 8):
                     chunk({"content": text[start:start + 8]})
