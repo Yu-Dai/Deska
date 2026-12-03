@@ -130,6 +130,7 @@
       return { ok: true, sessionId };
     },
     list_sessions: async () => ({ ok: true, sessions }),
+    delete_session: async (id) => { const index = sessions.findIndex((s) => s.id === id); if (index >= 0) sessions.splice(index, 1); return { ok: true, message: '' }; },
     load_session: async (sessionId) => ({
       ok: true, session: { id: sessionId }, draft: '', imageBase: '', imageToken: '',
       events: sessionId === 's-demo' ? demoEvents : [{ seq: 1, type: 'session.created', title: (sessions.find((s) => s.id === sessionId) || {}).title || '' }],

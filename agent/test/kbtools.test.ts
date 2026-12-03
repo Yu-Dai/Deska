@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { checkKbArgs, createKbTools, splitArgs } from '../tools/kbtools.ts';
+import { checkKbArgs, createKbTools, joinSplitPath, splitArgs } from '../tools/kbtools.ts';
 
 const CONTEXT = { signal: new AbortController().signal } as any;
 
@@ -72,6 +72,29 @@ test('kb 工具拒絕白名單以外的指令，並回傳指令輸出與結束�
     assert.match(ok, /"ingest","start","raw\/spec.md"\]/);
     assert.match(ok, /\[kb 結束碼 0\]/);
     assert.match(await kb.execute({ args: 'lint' }, CONTEXT) as string, /\[kb 結束碼 1：指令沒有成功/);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test('檔名有空白而沒加引號時，把被拆開的路徑接回去', () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'kbtools-'));
+  try {
+    mkdirSync(join(workspace, 'raw'));
+    writeFileSync(join(workspace, 'raw', 'Weekly Note 2026.md'), 'x');
+    const start = splitArgs('ingest start raw/Weekly Note 2026.md') as string[];
+    joinSplitPath(start, workspace);
+    assert.deepEqual(start, ['ingest', 'start', 'raw/Weekly Note 2026.md']);
+    const resolve = splitArgs('resolve raw/Weekly Note 2026.md#1. 鮑率') as string[];
+    joinSplitPath(resolve, workspace);
+    assert.deepEqual(resolve, ['resolve', 'raw/Weekly Note 2026.md#1. 鮑率']);
+    // 接起來不是存在的檔案、或後面有選項時不動
+    const missing = ['ingest', 'start', 'raw/no', 'such.md'];
+    joinSplitPath(missing, workspace);
+    assert.deepEqual(missing, ['ingest', 'start', 'raw/no', 'such.md']);
+    const withFlag = ['test', 'add', '--terms', 'a b'];
+    joinSplitPath(withFlag, workspace);
+    assert.deepEqual(withFlag, ['test', 'add', '--terms', 'a b']);
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }

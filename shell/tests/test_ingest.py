@@ -600,3 +600,56 @@ def test_changed_skill_heading_is_reported_not_hidden(lab, tmp_path, monkeypatch
     skill.unlink()
     with pytest.raises(skillparts.SkillError, match="找不到 wiki-maintain 技能"):
         skillparts.load()
+
+
+def test_retry_succeeds_when_an_earlier_source_had_images_and_shows_real_reason(lab, tmp_path):
+    """重試曾經一直失敗的情況：同一批裡有一份帶圖片的文件已經整理完（kb 改寫過它的圖片路徑），
+    重試時不能用原始版本把它蓋回去，否則 kb 會拒絕之後的 commit。另外失敗時要帶出真正的原因。"""
+    import re
+
+    kb_root, _, make = lab
+    folder = tmp_path / "notes"
+    (folder / "img").mkdir(parents=True)
+    (folder / "a-guide.md").write_text("# 接線\n\n## 1. 鮑率\n\n![接線圖](img/wiring.png)\n\n鮑率由 BAUD 暫存器設定。\n", encoding="utf-8")
+    (folder / "b note.md").write_text("# 第二份\n\n## 1. 鮑率\n\n第二份的鮑率說明。\n", encoding="utf-8")
+    (folder / "img" / "wiring.png").write_bytes(bytes.fromhex(
+        "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082"))
+    attempts = {"b": 0}
+
+    def model(body, index):
+        task, done = first_user_text(body), tool_results(body)
+        if "你是檢查者" in task:
+            return {"text": "檢查完成。"}
+        second = "b note.md" in task
+        if second and done == 0:
+            attempts["b"] += 1
+        name, page_id = ("b note.md", "b-note") if second else ("a-guide.md", "a-guide")
+        if done == 0:
+            # 故意不加引號：檔名有空白時模型常這樣寫
+            return {"tool_calls": [{"name": "kb", "arguments": {"args": f"ingest start raw/notes/{name}"}}]}
+        if done == 1:
+            page = PAGE.format(stem=f"notes/{name[:-3]}")
+            if second and attempts["b"] == 1:
+                page = page.replace("## 相關頁面", "## 相關")  # 第一次寫出通不過驗證的頁面
+            if not second:
+                output = next(m["content"] for m in body["messages"] if m["role"] == "tool")
+                image = next(m.group(0) for m in re.finditer(r"!\[[^\]]*\]\((assets/[^)\s]+\.png)\)", output) if "wiring" in m.group(0))
+                page = page.replace("鮑率由 BAUD 暫存器設定，位址 0x0C。", f"鮑率由 BAUD 暫存器設定。\n\n{image}")
+            return {"tool_calls": [{"name": "write_page", "arguments": {"path": f"wiki/uart/{page_id}.md", "content": page}}]}
+        if done == 2:
+            return {"tool_calls": [{"name": "kb", "arguments": {"args": "ingest commit"}}]}
+        return {"text": "做完了。"}
+
+    manager, _, _ = make(model)
+    job_id = manager.submit([str(folder)], str(kb_root), "fast").id
+    partial = wait_for(manager, job_id)
+    assert partial["state"] == STATE_READY, (partial["error"], partial["sources"])
+    failed = next(item for item in partial["sources"] if not item["ok"])
+    assert failed["name"] == "notes/b note.md"
+    assert "最後一次沒成功的動作" in failed["error"] and "執行 kb ingest commit" in failed["error"] and "[錯誤]" in failed["error"], failed["error"]
+
+    assert manager.resume(job_id)[0]
+    done = wait_for(manager, job_id, states=(STATE_READY, STATE_FAILED))
+    assert done["state"] == STATE_READY and all(item["ok"] for item in done["sources"]), [(i["name"], i["error"]) for i in done["sources"]]
+    assert manager.merge(job_id)[0]
+    assert (kb_root / "wiki" / "uart" / "b-note.md").exists() and list((kb_root / "assets").rglob("wiring.png"))

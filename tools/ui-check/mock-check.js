@@ -84,7 +84,16 @@ const server = http.createServer((req, res) => {
   await viewer.screenshot({ path: path.join(out, 'viewer.png') });
   await viewer.close();
   await page.click('#btn-history'); await page.waitForTimeout(300);
+  // 刪除對話：先按垃圾桶出現確認，按「保留」不刪；再按一次並確認才刪
+  const rows = await page.locator('.drawer-row').count();
+  await page.locator('.drawer-row .btn-icon').last().click(); await page.waitForTimeout(150);
+  if (!(await page.locator('.drawer-confirm').innerText()).includes('刪除「GPIO')) problems.push('刪除對話沒有顯示確認');
   await page.screenshot({ path: path.join(out, 'chat-history.png') });
+  await page.click('.drawer-confirm >> text=保留'); await page.waitForTimeout(150);
+  if (await page.locator('.drawer-row').count() !== rows) problems.push('按保留後不應該刪除');
+  await page.locator('.drawer-row .btn-icon').last().click(); await page.waitForTimeout(150);
+  await page.click('.drawer-confirm >> text=刪除'); await page.waitForTimeout(300);
+  if (await page.locator('.drawer-row').count() !== rows - 1) problems.push('確認後應該少一筆對話');
   // 設定頁：加入知識庫的錯誤訊息、切換開關
   const s = await browser.newPage({ viewport: { width: 900, height: 700 } });
   s.on('pageerror', (e) => problems.push(`settings: ${e.message}`));

@@ -77,6 +77,19 @@ export function checkKbArgs(args: string[]): string | null {
   return null;
 }
 
+// 來源檔名有空白（例如 raw/Weekly Note 2026.md）而模型忘了加引號時，路徑會被拆成好幾個參數，kb 就找不到檔案。
+// 這裡把拆開的片段接回去：只有接起來之後真的是 raw/ 底下存在的檔案才接，其他情況不動。
+const PATH_COMMANDS: Record<string, number> = { 'ingest start': 2, resolve: 1, validate: 1 };
+
+export function joinSplitPath(args: string[], workspace: string): void {
+  const start = PATH_COMMANDS[`${args[0]} ${args[1]}`] ?? PATH_COMMANDS[args[0]];
+  if (start === undefined || args.length <= start + 1 || args.slice(start).some((arg) => arg.startsWith('--'))) return;
+  const joined = args.slice(start).join(' ');
+  const file = joined.split(/[#:]/)[0];
+  const target = insideWorkspace(workspace, file);
+  if (target && existsSync(target) && statSync(target).isFile()) args.splice(start, args.length - start, joined);
+}
+
 function insideWorkspace(root: string, requested: string): string | null {
   const target = resolve(root, requested);
   const fromRoot = relative(root, target);
@@ -116,6 +129,7 @@ export function createKbTools(options: { workspace: string; node: string; kbCli:
       if (args.length > 0 && HELP_WORDS.has(args[0])) return HELP_REPLY;
       const problem = checkKbArgs(args);
       if (problem) throw new Error(problem);
+      joinSplitPath(args, workspace);
       return await new Promise<string>((done) => {
         execFile(node, [kbCli, '--kb', workspace, ...args], {
           cwd: workspace, windowsHide: true, timeout: KB_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, signal: context.signal,

@@ -50,6 +50,7 @@ KB_TIMEOUT_SECONDS = 300
 REPORT_CHARS = 1200
 # 模型回應到一半中斷（網路或閘道的問題）時，接續同一段對話再試幾次。接續不會重做已經完成的步驟。
 ERROR_RESUMES = 2
+TROUBLE_CHARS = 700
 _INGEST_STATE_FILE = ".kb/ingest-state.json"
 _CREATE_NO_WINDOW = 0x08000000
 
@@ -179,6 +180,7 @@ class IngestManager:
         self._threads: dict[str, threading.Thread] = {}
         self._services: dict[str, AgentService] = {}
         self._skills: dict[str, skillparts.SkillParts] = {}
+        self._last_trouble: dict[str, str] = {}
         self._stop_requests: set[str] = set()
         self._stopping = False
         self._load()
@@ -508,9 +510,10 @@ class IngestManager:
             self._progress(job, "檢查檔案並轉檔", STATE_CONVERTING)
             prepared = converter.prepare(converter.scan(job.inputs), work_dir, job.mode, settings.model)
             job.messages = prepared.messages
-            job.pending = list(prepared.sources)
+            finished = {item.name for item in job.sources if item.ok}
+            job.pending = [name for name in prepared.sources if name not in finished]
             job.prepared = True
-            if not job.pending:
+            if not job.pending and not finished:
                 job.prepared = False
                 raise IngestError("沒有可以加入的檔案。" + ("原因見下方訊息。" if prepared.messages else ""))
         self._check_stop(job)
@@ -524,6 +527,9 @@ class IngestManager:
         raw_dir.mkdir(exist_ok=True)
         # 每次開始都把準備好的檔案放進工作區：重試或繼續時，上次清掉的檔案（失敗的來源、還沒用到的圖片）會補回來。
         shutil.copytree(work_dir / "raw", raw_dir, dirs_exist_ok=True)
+        # 已經整理完的來源檔要維持 commit 時的樣子：kb 在整理時會改寫裡面的圖片路徑，
+        # 被上一行用原始版本蓋掉的話，kb 會認為「已處理的來源被修改」而拒絕之後的 commit，重試就永遠不會成功。
+        git(job.worktree, "checkout", "--", "raw")
 
         try:
             job_skill = skillparts.load()
@@ -601,6 +607,7 @@ class IngestManager:
         skill = self._skills[job.id]
         author_task = f"{AUTHOR_TASK.format(source=source)}\n\n{skill.rules}\n\n{skill.author}"
         reason, result.author_report = self._converse(client, service, author_task, job)
+        trouble = self._last_trouble.pop(job.id, "")
         self._check_stop(job)
         in_progress = (Path(job.worktree) / _INGEST_STATE_FILE).exists()
         after = self._head(job)
@@ -610,7 +617,15 @@ class IngestManager:
             git(job.worktree, "checkout", "--", "wiki")
             git(job.worktree, "clean", "-fdq", "wiki", "assets")
             (Path(job.worktree) / source).unlink(missing_ok=True)
-            result.error = {"done": "模型說做完了，但沒有完成 kb ingest commit"}.get(reason, f"模型沒有做完（{reason}）")
+            summary = {
+                "done": "模型說做完了，但沒有完成 kb ingest commit",
+                "max_steps": "模型用完了步數還沒做完",
+                "timeout": "超過這份文件的時間上限",
+                "token_budget": "用量達到上限",
+                "error": "模型端發生錯誤",
+            }.get(reason, f"模型沒有做完（{reason}）")
+            # 附上最後一次沒成功的指令與它的訊息：重試之前先看這裡，原因沒變的話重試的結果也不會變。
+            result.error = summary + (f"。最後一次沒成功的動作：\n{trouble}" if trouble else "")
             return
         result.ok = True
         result.pages_added, result.pages_modified = self._changed_pages(job, before, after)
@@ -665,6 +680,8 @@ class IngestManager:
             self._check_stop(job)
             return "error", f"無法交辦：{err}"
         last_seq, report, error, steps, resumes = 0, "", "", 0, 0
+        calls_text: dict[Any, str] = {}
+        self._last_trouble.pop(job.id, None)
         job.activity = "等待模型回應"
         self._changed(job)
         while True:
@@ -677,9 +694,15 @@ class IngestManager:
                         if event.get("text"):
                             report = event["text"]
                         calls = event.get("toolCalls") or []
+                        for call in calls:
+                            calls_text[call.get("id")] = self._describe(call)
                         steps += 1
                         job.activity = f"第 {steps} 步：" + (self._describe(calls[-1]) if calls else "撰寫回報")
                         self._changed(job)
+                    elif kind == "tool.result":
+                        output = str(event.get("output", ""))
+                        if not event.get("ok", True) or "[錯誤]" in output or "結束碼 0]" not in output and "[kb 結束碼" in output:
+                            self._last_trouble[job.id] = f"{calls_text.get(event.get('callId'), event.get('name', ''))}\n{output[-TROUBLE_CHARS:]}"
                     elif kind == "error":
                         error = event.get("message", "")
                     elif kind == "turn.finished":

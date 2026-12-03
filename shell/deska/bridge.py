@@ -32,6 +32,13 @@ class Api:
     def list_sessions(self) -> dict[str, Any]:
         return self._core.list_sessions()
 
+    def delete_session(self, session_id: str) -> dict[str, Any]:
+        try:
+            return self._core.delete_session(str(session_id))
+        except Exception as err:  # noqa: BLE001 - 見模組說明
+            log.exception("delete_session 失敗")
+            return {"ok": False, "message": f"刪除時發生未預期的錯誤：{err}"}
+
     def interrupt(self, session_id: str) -> bool:
         return self._core.interrupt(str(session_id))
 

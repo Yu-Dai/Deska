@@ -342,3 +342,28 @@ def test_input_position_is_remembered_and_can_be_reset(shell):
     assert api.reset_positions() == {"ok": True} and ui.positions_reset
     cleared = settings_module.load(paths.settings_file()).window
     assert (cleared.input_x, cleared.input_bottom, cleared.orb_x, cleared.orb_y) == (None, None, None, None)
+
+
+@NEEDS_NODE
+def test_delete_session_removes_it_but_not_while_answering(shell):
+    core, ui, api, configure = shell
+    configure(lambda body, index: {"text": "慢慢回答", "delay": 1.5} if index == 1 else {"text": "好"})
+    first = api.submit({"text": "第一題"})["sessionId"]
+    wait_until(lambda: api.get_activity()["running"] == 0)
+    second = api.submit({"text": "第二題"})["sessionId"]
+    refused = api.delete_session(second)
+    assert refused["ok"] is False and "停止回答" in refused["message"]
+    wait_until(lambda: api.get_activity()["running"] == 0)
+
+    folder = paths.sessions_dir() / first
+    assert folder.is_dir() and api.get_activity()["unread"] == 2
+    api.open_chat(first)
+    assert api.delete_session(first) == {"ok": True, "message": ""}
+    assert not folder.exists()
+    assert [item["id"] for item in api.list_sessions()["sessions"]] == [second]
+    assert api.chat_ready() == {"sessionId": None}, "刪掉正在看的對話後，聊天面板回到新對話"
+    assert api.get_activity()["unread"] == 1
+
+    for bad in ("../settings", "..", "", "no-such-session", "a/b"):
+        assert api.delete_session(bad)["ok"] is False
+    assert paths.settings_file().exists(), "編號不合格時不能刪到別的東西"

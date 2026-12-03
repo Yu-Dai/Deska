@@ -6,12 +6,14 @@
 from __future__ import annotations
 
 import re
+import shutil
 import threading
 import time
 import urllib.error
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from . import paths
 from .client import AgentClient, ApiError
 from .service import AgentService, ServiceError
 from .settings import Settings
@@ -22,6 +24,7 @@ STATUS_FAILED = "failed"
 STATUS_STOPPED = "stopped"
 RECONNECT_DELAY_SECONDS = 1.0
 PREVIEW_CHARS = 140
+_SESSION_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 ERROR_RESUMES = 1
 _MARKDOWN_NOISE = re.compile(r"```.*?```|[#*_`>|]|\[\[|\]\]", re.DOTALL)
 _REASON_TEXT = {
@@ -121,6 +124,28 @@ class Coordinator:
 
     def interrupt(self, session_id: str) -> bool:
         return self.client().interrupt(session_id)
+
+    def delete_session(self, session_id: str) -> tuple[bool, str]:
+        """刪除一段對話的紀錄（訊息、附圖、暫存的查詢結果）。正在回答的對話要先停止。"""
+        if not _SESSION_ID.match(session_id):
+            return False, "對話編號不正確"
+        with self._lock:
+            task = self._tasks.get(session_id)
+            if task is not None and task.status == STATUS_RUNNING:
+                return False, "這段對話正在回答中，請先按「停止回答」再刪除"
+        # 只刪對話資料夾底下、名稱就是這個編號的那一個資料夾。
+        folder = (paths.sessions_dir() / session_id).resolve()
+        if folder.parent != paths.sessions_dir().resolve() or not folder.is_dir():
+            return False, "找不到這段對話，可能已經刪除"
+        try:
+            shutil.rmtree(folder)
+        except OSError as err:
+            return False, f"刪除失敗：{err}"
+        with self._lock:
+            removed = self._tasks.pop(session_id, None)
+        if removed is not None:
+            removed.stop_feed.set()
+        return True, ""
 
     def running_count(self) -> int:
         with self._lock:

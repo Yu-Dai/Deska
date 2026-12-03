@@ -194,6 +194,15 @@ class ShellCore:
             item["unread"] = item["id"] in self._unread
         return {"ok": True, "sessions": sessions}
 
+    def delete_session(self, session_id: str) -> dict[str, Any]:
+        ok, message = self.coordinator.delete_session(str(session_id))
+        if ok:
+            self._unread.discard(session_id)
+            if self._chat_session == session_id:
+                self._chat_session = None
+            self._publish_activity()
+        return {"ok": ok, "message": message}
+
     def interrupt(self, session_id: str) -> bool:
         try:
             return self.coordinator.interrupt(session_id)

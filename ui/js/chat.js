@@ -263,7 +263,38 @@
       if (session.unread) meta.appendChild(node('span', 'status ok', '有新回覆'));
       button.append(node('b', '', session.title || '（沒有標題）'), meta);
       button.addEventListener('click', () => { el('drawer').hidden = true; load(session.id); });
-      list.appendChild(node('li')).appendChild(button);
+
+      // 刪除要按兩次：先按垃圾桶，同一列變成確認，再按「刪除」才會真的刪，避免誤按。
+      const item = node('li');
+      const row = node('div', 'drawer-row');
+      const trash = node('button', 'btn btn-ghost btn-icon btn-sm');
+      trash.type = 'button';
+      trash.setAttribute('aria-label', `刪除對話：${session.title || '沒有標題'}`);
+      trash.setAttribute('data-tip', '刪除這段對話');
+      trash.appendChild(icon('i-trash'));
+      trash.addEventListener('click', () => {
+        const confirm = node('div', 'drawer-confirm');
+        const actions = node('div', 'row');
+        const cancel = node('button', 'btn btn-secondary btn-sm', '保留');
+        cancel.type = 'button';
+        cancel.addEventListener('click', () => { confirm.replaceWith(row); });
+        const erase = node('button', 'btn btn-danger btn-sm', '刪除');
+        erase.type = 'button';
+        erase.addEventListener('click', async () => {
+          const result = await Deska.call('delete_session', session.id);
+          if (!result.ok) { SAM.toast(result.message, 8000); confirm.replaceWith(row); return; }
+          item.remove();
+          if (session.id === state.sessionId) load(null);
+          if (!list.querySelector('li')) list.appendChild(node('li', 'muted', '還沒有對話。'));
+        });
+        actions.append(cancel, erase);
+        confirm.append(node('span', '', `刪除「${session.title || '沒有標題'}」？`), actions);
+        row.replaceWith(confirm);
+        cancel.focus();
+      });
+      row.append(button, trash);
+      item.appendChild(row);
+      list.appendChild(item);
     }
   }
 
