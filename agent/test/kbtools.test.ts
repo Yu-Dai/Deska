@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { checkKbArgs, createKbTools, joinSplitPath, splitArgs } from '../tools/kbtools.ts';
+import { checkKbArgs, checkPlan, createKbTools, joinSplitPath, splitArgs } from '../tools/kbtools.ts';
 
 const CONTEXT = { signal: new AbortController().signal } as any;
 
@@ -95,6 +95,52 @@ test('檔名有空白而沒加引號時，把被拆開的路徑接回去', () =>
     const withFlag = ['test', 'add', '--terms', 'a b'];
     joinSplitPath(withFlag, workspace);
     assert.deepEqual(withFlag, ['test', 'add', '--terms', 'a b']);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test('一般的入庫對話沒有 submit_plan 與 delete_page；整合工作區才有', () => {
+  const names = (options: object) => createKbTools({ workspace: '.', node: process.execPath, kbCli: 'unused', ...options }).map((tool) => tool.name);
+  assert.deepEqual(names({}), ['kb', 'write_page', 'read_page', 'list_pages']);
+  assert.deepEqual(names({ allowDelete: true, plan: { file: 'p', sourcesFile: 's' } }), ['kb', 'write_page', 'read_page', 'list_pages', 'delete_page', 'submit_plan']);
+});
+
+test('checkPlan：每個檔案都要剛好分到一組', () => {
+  const files = ['raw/a.c', 'raw/a.h', 'raw/b.c'];
+  assert.equal(checkPlan({ groups: [{ name: 'A', files: ['raw/a.c', 'a.h'] }, { name: 'B', files: ['raw\\b.c'] }], shared: [{ topic: 't', page: 'drv/dev', group: 2 }] }, files), null);
+  assert.match(checkPlan({ groups: [{ name: 'A', files: ['raw/a.c', 'raw/a.h'] }] }, files) ?? '', /沒有被分到任何一組：raw\/b\.c/);
+  assert.match(checkPlan({ groups: [{ name: 'A', files }, { name: 'B', files: ['raw/a.c'] }] }, files) ?? '', /同時出現在第 1 組與第 2 組/);
+  assert.match(checkPlan({ groups: [{ name: 'A', files: [...files, 'raw/zzz.c'] }] }, files) ?? '', /不在這一批檔案裡/);
+  assert.match(checkPlan({ groups: [{ name: 'A', files: [] }] }, files) ?? '', /沒有檔案/);
+  assert.match(checkPlan({ groups: [{ name: 'A', files }], shared: [{ topic: 't', page: 'wiki/drv/dev.md', group: 1 }] }, files) ?? '', /頁面代號/);
+  assert.match(checkPlan({ groups: [{ name: 'A', files }], shared: [{ topic: 't', page: 'drv/dev', group: 3 }] }, files) ?? '', /負責組別/);
+  assert.match(checkPlan({ groups: [{ name: 'A', files }], flows: [1, 2, 3, 4].map((n) => ({ title: String(n) })) }, files) ?? '', /最多 3 條/);
+});
+
+test('submit_plan 不合格時說明原因且不寫檔；delete_page 只能刪 wiki 頁面', async () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'kbtools-'));
+  try {
+    const file = join(workspace, 'plan.json');
+    const sourcesFile = join(workspace, 'sources.json');
+    writeFileSync(sourcesFile, JSON.stringify(['raw/a.c', 'raw/b.c']));
+    const tools = createKbTools({ workspace, node: process.execPath, kbCli: 'unused', allowDelete: true, plan: { file, sourcesFile } });
+    const [, writePage, , listPages, deletePage, submitPlan] = tools;
+
+    await assert.rejects(() => submitPlan.execute({ groups: [{ name: 'A', files: ['raw/a.c'] }] }, CONTEXT), /分工表不合格：這些檔案沒有被分到任何一組：raw\/b\.c。請修正後再呼叫一次 submit_plan/);
+    assert.throws(() => readFileSync(file), '不合格的分工表不能留下檔案');
+    const reply = await submitPlan.execute({ groups: [{ name: 'A', files: ['raw/a.c', 'raw/b.c'], focus: 'x' }] }, CONTEXT);
+    assert.match(String(reply), /已收到分工表：1 組/);
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).groups[0].files.length, 2);
+
+    await writePage.execute({ path: 'wiki/uart/dup.md', content: 'x' }, CONTEXT);
+    writeFileSync(join(workspace, 'kb.json'), '{}');
+    for (const path of ['kb.json', 'wiki/../kb.json', 'raw/a.c', 'wiki/uart/none.md']) {
+      await assert.rejects(() => deletePage.execute({ path }, CONTEXT), /不合格|找不到/, path);
+    }
+    assert.match(String(await deletePage.execute({ path: 'wiki/uart/dup.md' }, CONTEXT)), /已刪除 wiki\/uart\/dup\.md/);
+    assert.equal(await listPages.execute({}, CONTEXT), '（還沒有頁面）');
+    assert.equal(readFileSync(join(workspace, 'kb.json'), 'utf8'), '{}');
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }

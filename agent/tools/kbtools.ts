@@ -1,7 +1,7 @@
 // 入庫服務專用的工具。模型只能做三件事：執行白名單內的 kb 指令、讀寫 wiki/ 裡的頁面、列出頁面。
 // 所有路徑都鎖在這一次入庫的工作區（git worktree）內，動不到正在被問答使用的主工作區。
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { z } from '#deps';
 import { defineTool } from '../src/core/tools/registry.ts';
@@ -114,7 +114,51 @@ function listPages(root: string): string[] {
   return found;
 }
 
-export function createKbTools(options: { workspace: string; node: string; kbCli: string }): AgentTool[] {
+const PAGE_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const MAX_FLOWS = 3;
+
+export interface PlanInput {
+  groups: { name: string; files: string[]; focus?: string }[];
+  shared?: { topic: string; page: string; group: number }[];
+  flows?: { title: string; start?: string; hint?: string }[];
+}
+
+/** 檢查分工表。合格回傳 null，不合格回傳要給模型看的說明。expected 是這一批來源（raw/ 開頭）。 */
+export function checkPlan(plan: PlanInput, expected: string[]): string | null {
+  const normalize = (file: string) => {
+    const path = file.trim().replace(/\\/g, '/');
+    return path.startsWith('raw/') ? path : `raw/${path}`;
+  };
+  const seen = new Map<string, number>();
+  for (const [index, group] of plan.groups.entries()) {
+    if (group.files.length === 0) return `第 ${index + 1} 組沒有檔案`;
+    for (const file of group.files.map(normalize)) {
+      if (!expected.includes(file)) return `第 ${index + 1} 組的 ${file} 不在這一批檔案裡。檔名要和任務列出的完全相同`;
+      if (seen.has(file)) return `${file} 同時出現在第 ${seen.get(file)} 組與第 ${index + 1} 組，每個檔案只能在一組`;
+      seen.set(file, index + 1);
+    }
+  }
+  const missing = expected.filter((file) => !seen.has(file));
+  if (missing.length > 0) return `這些檔案沒有被分到任何一組：${missing.join('、')}`;
+  for (const item of plan.shared ?? []) {
+    if (!PAGE_ID_PATTERN.test(item.page)) return `共用主題「${item.topic}」的頁面代號「${item.page}」不合格，要寫成 分類/名稱（小寫英數與連字號），不含 wiki/ 與 .md`;
+    if (!Number.isInteger(item.group) || item.group < 1 || item.group > plan.groups.length) return `共用主題「${item.topic}」的負責組別要是 1 到 ${plan.groups.length} 的整數`;
+  }
+  if ((plan.flows ?? []).length > MAX_FLOWS) return `流程走查最多 ${MAX_FLOWS} 條`;
+  return null;
+}
+
+export interface KbToolOptions {
+  workspace: string;
+  node: string;
+  kbCli: string;
+  /** 整包規劃用：分工表寫到 file，sourcesFile 是這一批來源的清單（JSON 陣列，raw/ 開頭）。 */
+  plan?: { file: string; sourcesFile: string };
+  /** 總檢查用：允許刪除重複的頁面。 */
+  allowDelete?: boolean;
+}
+
+export function createKbTools(options: KbToolOptions): AgentTool[] {
   const { workspace, node, kbCli } = options;
 
   const kb = defineTool({
@@ -205,5 +249,57 @@ export function createKbTools(options: { workspace: string; node: string; kbCli:
     },
   });
 
-  return [kb, writePage, readPage, listPagesTool];
+  const tools: AgentTool[] = [kb, writePage, readPage, listPagesTool];
+
+  if (options.allowDelete) {
+    tools.push(defineTool({
+      name: 'delete_page',
+      description: '刪除一個 wiki 頁面。只在把兩頁重複的內容併成一頁之後，用來刪掉多出來的那一頁。刪除後要把其他頁面裡指向它的 [[連結]] 改掉，再執行 kb commit。',
+      risk: 'read',
+      inputSchema: z.object({ path: z.string().describe('例如 wiki/uart/baud-rate.md') }),
+      async execute(input: { path: string }) {
+        const path = input.path.trim().replace(/\\/g, '/');
+        if (!PAGE_PATH_PATTERN.test(path)) throw new Error(`路徑 ${path} 不合格。只能刪除 wiki/<分類>/<名稱>.md`);
+        const target = insideWorkspace(workspace, path);
+        if (!target || !existsSync(target)) throw new Error(`找不到 ${path}。目前的頁面：${listPages(workspace).join('、') || '（還沒有頁面）'}`);
+        rmSync(target);
+        return `已刪除 ${path}。記得修改其他頁面裡指向它的連結，然後執行 kb commit`;
+      },
+    }));
+  }
+
+  if (options.plan) {
+    const { file, sourcesFile } = options.plan;
+    tools.push(defineTool({
+      name: 'submit_plan',
+      description: '交出整包檔案的分工表。任務要求你規劃分工時才使用。每個檔案都要剛好分到一組；不合格會告訴你哪裡不對，修正後再交一次。',
+      risk: 'read',
+      inputSchema: z.object({
+        groups: z.array(z.object({
+          name: z.string().describe('這一組在講什麼，例如「I2C 傳輸」'),
+          files: z.array(z.string()).describe('這一組的檔案，寫成 raw/…，和任務列出的檔名完全相同'),
+          focus: z.string().optional().describe('這一組要寫清楚的重點，一兩句話'),
+        })).min(1),
+        shared: z.array(z.object({
+          topic: z.string().describe('好幾組都會提到的共用主題，例如某個核心結構'),
+          page: z.string().describe('負責寫這個主題的頁面代號，分類/名稱'),
+          group: z.number().describe('由第幾組負責寫（從 1 開始）'),
+        })).optional(),
+        flows: z.array(z.object({
+          title: z.string().describe('一條跨多個檔案、值得從頭走一遍的流程，例如「從中斷到回報觸控點」'),
+          start: z.string().optional().describe('從哪個檔案的哪個函式開始'),
+          hint: z.string().optional().describe('會經過哪些檔案或函式'),
+        })).optional(),
+      }),
+      async execute(input: PlanInput) {
+        const expected = JSON.parse(readFileSync(sourcesFile, 'utf8')) as string[];
+        const problem = checkPlan(input, expected);
+        if (problem) throw new Error(`分工表不合格：${problem}。請修正後再呼叫一次 submit_plan`);
+        writeFileSync(file, JSON.stringify(input, null, 2));
+        return `已收到分工表：${input.groups.length} 組、${(input.shared ?? []).length} 個共用主題、${(input.flows ?? []).length} 條流程。`;
+      },
+    }));
+  }
+
+  return tools;
 }

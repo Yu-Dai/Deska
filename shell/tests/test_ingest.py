@@ -53,6 +53,8 @@ def first_user_text(body) -> str:
 def good_model(body, index):
     """照 wiki-maintain 的流程走：作者 start → 寫頁面 → commit → 回報；檢查者 resolve → 回報。"""
     task, done = first_user_text(body), tool_results(body)
+    if task.startswith("這一批來源已經整理完"):
+        return {"text": "總檢查：沒有重複的頁面，也沒有需要補的連結。"}
     stem = task.split("`raw/")[1].split(".md`")[0]
     if "你是作者" in task:
         script = [
@@ -93,7 +95,7 @@ def lab(tmp_path):
         settings = apply_update(Settings(), {"model": {"base_url": fake.base_url, "model": "fake", "api_key": "k", "api_key_header": "api-key", **model}})
         changed = threading.Event()
         states: list[str] = []
-        manager = IngestManager(lambda: settings, lambda job: (states.append(f"{job.state}:{job.step}"), changed.set()))
+        manager = IngestManager(lambda: settings, lambda job: (states.append(f"{job.state}:{job.step}:{'/'.join(w['phase'] for w in job.workers)}"), changed.set()))
         fakes.append(fake); managers.append(manager)
         return manager, fake, states
 
@@ -102,6 +104,11 @@ def lab(tmp_path):
         manager.stop_all()
     for fake in fakes:
         fake.close()
+
+
+def sources_of(job):
+    """這筆工作裡真正的來源（不含總檢查、整包規劃這些額外的項目）。"""
+    return [item for item in job["sources"] if item["kind"] == "source"]
 
 
 def wait_for(manager, job_id, states=(STATE_READY, STATE_FAILED, STATE_STOPPED)):
@@ -142,7 +149,7 @@ def test_ingest_in_worktree_then_merge(lab):
     assert job["state"] == STATE_READY, job
     assert [(item["name"], item["ok"], item["pages_added"]) for item in job["sources"]] == [("baud.md", True, ["uart/baud"])]
     assert "沒有需要修正" in job["sources"][0]["checker_report"]
-    assert any(state.startswith("converting") for state in states) and any("對照原文檢查" in state for state in states)
+    assert any(state.startswith("converting") for state in states) and any("檢查中" in state for state in states) and any("併入中" in state for state in states)
 
     # 入庫完成、還沒合併：主工作區完全沒變
     assert head(kb_root) == start
@@ -199,7 +206,8 @@ def test_second_ingest_stacks_on_the_pending_one(lab, tmp_path):
     second_id = manager.submit([str(second)], str(kb_root), "fast").id
     job = wait_for(manager, second_id)
     assert job["state"] == STATE_READY, job
-    assert [item["name"] for item in job["sources"]] == ["baud.md", "parity.md"], "兩次入庫合成一個，一次合併"
+    assert [item["name"] for item in sources_of(job)] == ["baud.md", "parity.md"], "兩次入庫合成一個，一次合併"
+    assert job["sources"][-1]["kind"] == "review" and job["sources"][-1]["ok"], "有兩份來源之後要做總檢查"
     assert [item["id"] for item in manager.jobs()] == [second_id]
     assert manager.merge(second_id)[0]
     assert (kb_root / "wiki" / "uart" / "baud.md").exists() and (kb_root / "wiki" / "uart" / "parity.md").exists()
@@ -212,7 +220,7 @@ def test_model_that_does_not_finish_leaves_knowledge_base_untouched(lab):
     job = wait_for(manager, manager.submit([str(source)], str(kb_root), "fast").id)
     assert job["state"] == STATE_FAILED
     assert "沒有任何一份來源整理成功" in job["error"]
-    assert "沒有完成 kb ingest commit" in job["sources"][0]["error"], "原因列在那一份來源底下"
+    assert "沒有完成 commit" in job["sources"][0]["error"], "原因列在那一份來源底下"
     assert head(kb_root) == start and job["worktree"] == ""
     assert not list((paths.ingest_dir() / "wt").glob("*")), "失敗時暫存的工作區要清掉"
     worktrees = subprocess.run(["git", "-C", str(kb_root), "worktree", "list"], capture_output=True, text=True).stdout
@@ -418,7 +426,7 @@ def test_different_knowledge_bases_run_at_the_same_time_but_one_kb_runs_one_job(
     assert wait_for(manager, second)["state"] == STATE_READY
     job = wait_for(manager, third)
     assert job["state"] == STATE_READY, job
-    assert [item["name"] for item in job["sources"]] == ["baud.md", "gamma.md"], "同一個知識庫的兩筆接在一起，一次合併"
+    assert [item["name"] for item in sources_of(job)] == ["baud.md", "gamma.md"], "同一個知識庫的兩筆接在一起，一次合併"
     assert manager.merge(third)[0] and manager.merge(second)[0]
     assert (kb_a / "wiki" / "uart" / "gamma.md").exists() and (kb_b / "wiki" / "uart" / "beta.md").exists()
 
@@ -439,7 +447,7 @@ def test_parallel_limit_makes_extra_jobs_wait(lab, tmp_path):
 def test_stop_keeps_finished_sources_and_resume_continues(lab, tmp_path):
     kb_root, source, make = lab
     start = head(kb_root)
-    manager, fake, _ = make(slow(0.25))
+    manager, fake, _ = make(slow(0.25), parallel_per_kb=1)
     job_id = manager.submit([str(source), str(note(tmp_path, "beta")), str(note(tmp_path, "gamma"))], str(kb_root), "fast").id
 
     # 等第一份做完、第二份開始之後才停
@@ -463,7 +471,7 @@ def test_stop_keeps_finished_sources_and_resume_continues(lab, tmp_path):
     assert ok
     done = wait_for(manager, job_id, states=(STATE_READY, STATE_FAILED))
     assert done["state"] == STATE_READY, done
-    assert [(item["name"], item["ok"]) for item in done["sources"]] == [("baud.md", True), ("beta.md", True), ("gamma.md", True)]
+    assert [(item["name"], item["ok"]) for item in sources_of(done)] == [("baud.md", True), ("beta.md", True), ("gamma.md", True)]
     assert done["pending"] == []
     assert manager.merge(job_id)[0]
     for stem in ("baud", "beta", "gamma"):
@@ -472,7 +480,7 @@ def test_stop_keeps_finished_sources_and_resume_continues(lab, tmp_path):
 
 def test_stopped_job_can_merge_what_is_done_or_be_discarded(lab, tmp_path):
     kb_root, source, make = lab
-    manager, _, _ = make(slow(0.25))
+    manager, _, _ = make(slow(0.25), parallel_per_kb=1)
     job_id = manager.submit([str(source), str(note(tmp_path, "beta"))], str(kb_root), "fast").id
     pause = threading.Event()
     for _ in range(WAIT_SECONDS * 20):
@@ -508,7 +516,7 @@ def test_job_interrupted_by_shutdown_comes_back_stopped_and_can_resume(lab, tmp_
     assert reopened.resume(job_id)[0]
     done = wait_for(reopened, job_id, states=(STATE_READY, STATE_FAILED))
     assert done["state"] == STATE_READY, (done["error"], done["sources"])
-    assert sorted(item["name"] for item in done["sources"]) == ["baud.md", "beta.md"]
+    assert sorted(item["name"] for item in sources_of(done)) == ["baud.md", "beta.md"]
 
 
 def test_retry_only_redoes_failed_sources(lab, tmp_path):
@@ -523,19 +531,20 @@ def test_retry_only_redoes_failed_sources(lab, tmp_path):
             return {"text": "我做完了。"}  # 第一次沒有真的做
         return good_model(body, index)
 
-    manager, fake, _ = make(flaky)
+    manager, fake, _ = make(flaky, parallel_per_kb=1)
     job_id = manager.submit([str(source), str(note(tmp_path, "beta"))], str(kb_root), "fast").id
     partial = wait_for(manager, job_id)
     assert partial["state"] == STATE_READY and "1 份沒有成功" in partial["step"]
-    assert [(item["name"], item["ok"]) for item in partial["sources"]] == [("baud.md", True), ("beta.md", False)]
+    assert [(item["name"], item["ok"]) for item in sources_of(partial)] == [("baud.md", True), ("beta.md", False)]
     requests_before = len(fake.requests)
 
     assert manager.resume(job_id)[0]
     done = wait_for(manager, job_id, states=(STATE_READY, STATE_FAILED))
     assert done["state"] == STATE_READY and all(item["ok"] for item in done["sources"]), done
     retried = [first_user_text(request["body"]) for request in fake.requests[requests_before:]]
-    assert all("raw/beta.md" in task for task in retried), "重試只處理失敗的那一份，成功的不重做"
-    assert manager.resume(job_id) == (False, "這筆工作沒有失敗的來源")
+    assert all("raw/beta.md" in task for task in retried if not task.startswith("這一批來源已經整理完")), "重試只處理失敗的那一份，成功的不重做"
+    assert done["sources"][-1]["kind"] == "review", "兩份都完成之後要做總檢查"
+    assert manager.resume(job_id) == (False, "這筆工作沒有需要重試的項目")
 
 
 def test_failed_job_can_be_retried(lab):
@@ -689,3 +698,302 @@ def test_oversized_images_are_compressed_before_ingest(tmp_path):
     text = "\n".join(prepared.messages)
     assert "有 2 張圖片超過知識庫的 1024 KB 上限，已自動壓縮" in text
     assert "huge.svg" in text and "無法自動壓縮的格式" in text
+
+
+# ---- 同時整理多份來源：草稿各自進行，做完一份就併入 ----
+
+def is_review(task: str) -> bool:
+    return task.startswith("這一批來源已經整理完")
+
+
+def git_out(root, *args) -> str:
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True).stdout
+
+
+def test_sources_are_drafted_at_the_same_time_and_merged_in_without_the_model(lab, tmp_path):
+    kb_root, source, make = lab
+
+    def model(body, index):
+        """和 good_model 相同，另外在檢查時加一題檢索測試。"""
+        task, done = first_user_text(body), tool_results(body)
+        if "你是檢查者" in task:
+            stem = task.split("`raw/")[1].split(".md`")[0]
+            script = [
+                {"tool_calls": [{"name": "kb", "arguments": {"args": f'test add --terms "{stem}" --expect uart/{stem} --rank 3'}}]},
+                {"text": f"檢查了 uart/{stem}，加了一題檢索測試。"},
+            ]
+            return {**script[min(done, 1)], "delay": 0.2}
+        return {**good_model(body, index), "delay": 0.2}
+
+    manager, fake, states = make(model, parallel_per_kb=3)
+    start = head(kb_root)
+    job = wait_for(manager, manager.submit([str(source), str(note(tmp_path, "beta")), str(note(tmp_path, "gamma"))], str(kb_root), "fast").id)
+    assert job["state"] == STATE_READY, job
+    assert sorted(item["name"] for item in sources_of(job)) == ["baud.md", "beta.md", "gamma.md"] and all(item["ok"] for item in job["sources"])
+    assert max(state.split(":")[-1].count("/") + 1 for state in states if state.startswith("working")) >= 2, "至少有兩份同時在進行"
+    tasks = [first_user_text(request["body"]) for request in fake.requests]
+    assert not any(task.startswith("你要把一份已經寫好") for task in tasks), "頁面沒有重疊時，併入不需要模型"
+    assert sum(1 for task in tasks if is_review(task) and tool_results_of(fake, task) == 0) == 1, "全部併入後做一次總檢查"
+
+    # 索引、來源紀錄、檢索測試都是在整合工作區產生的，三份都在
+    worktree = Path(job["worktree"])
+    index = (worktree / "index.md").read_text(encoding="utf-8")
+    provenance = (worktree / ".kb" / "provenance.json").read_text(encoding="utf-8")
+    tests = (worktree / ".kb" / "query-tests.json").read_text(encoding="utf-8")
+    for stem in ("baud", "beta", "gamma"):
+        assert f"uart/{stem}" in index and f"raw/{stem}.md" in provenance and f"uart/{stem}" in tests
+    assert git_out(worktree, "status", "--porcelain").strip() == ""
+    check = subprocess.run([shutil.which("node"), str(WIKI / "src" / "cli" / "kb.js"), "--kb", str(worktree), "check"], capture_output=True, text=True)
+    assert check.returncode == 0, check.stdout + check.stderr
+    assert len(git_out(worktree, "log", "--oneline", f"{start}..HEAD", "--grep", "^ingest:").splitlines()) == 3, "一份來源一筆 commit"
+
+    # 草稿工作區與分支都收掉了，只剩這筆工作的整合工作區
+    assert [folder.name for folder in (paths.ingest_dir() / "wt").iterdir()] == [job["id"]]
+    assert git_out(kb_root, "branch", "--list", "deska/*", "--format=%(refname:short)").split() == [f"deska/ingest-{job['id']}"]
+    assert head(kb_root) == start
+    assert manager.merge(job["id"])[0]
+    assert all((kb_root / "wiki" / "uart" / f"{stem}.md").exists() for stem in ("baud", "beta", "gamma"))
+
+
+def tool_results_of(fake, task: str) -> int:
+    """這個任務的對話裡，第一個請求帶了幾個工具結果（0 表示是那段對話的開頭）。用來數「開了幾段這種對話」。"""
+    return min(tool_results(request["body"]) for request in fake.requests if first_user_text(request["body"]) == task)
+
+
+COMMON = """---
+title: 共用的鮑率說明
+type: concept
+summary: 幾份文件都提到的鮑率設定
+keywords: [共用鮑率]
+aliases: []
+sources:
+{sources}
+---
+
+## 內容
+
+{body}
+
+## 相關頁面
+
+## 來源
+
+{sources}
+"""
+
+
+def test_two_sources_writing_the_same_page_are_combined_into_one(lab, tmp_path):
+    kb_root, _, make = lab
+    first, second = note(tmp_path, "alpha"), note(tmp_path, "beta")
+
+    def model(body, index):
+        task, done = first_user_text(body), tool_results(body)
+        if task.startswith("你要把一份已經寫好"):
+            assert "要合併的頁面：wiki/uart/common.md" in task and "=== 草稿的 wiki/uart/common.md ===" in task
+            both = "  - raw/alpha.md#1. 鮑率\n  - raw/beta.md#1. 鮑率"
+            script = [
+                {"tool_calls": [{"name": "read_page", "arguments": {"path": "wiki/uart/common.md"}}]},
+                {"tool_calls": [{"name": "write_page", "arguments": {"path": "wiki/uart/common.md", "content": COMMON.format(sources=both, body="alpha 與 beta 的鮑率都由 BAUD 暫存器設定。")}}]},
+                {"tool_calls": [{"name": "kb", "arguments": {"args": "ingest commit"}}]},
+                {"text": "合併了 uart/common。"},
+            ]
+            return script[min(done, 3)]
+        if "你是作者" in task:
+            stem = task.split("`raw/")[1].split(".md`")[0]
+            own = f"  - raw/{stem}.md#1. 鮑率"
+            script = [
+                {"tool_calls": [{"name": "kb", "arguments": {"args": f"ingest start raw/{stem}.md"}}]},
+                {"tool_calls": [{"name": "write_page", "arguments": {"path": f"wiki/uart/{stem}.md", "content": PAGE.format(stem=stem)}}]},
+                {"tool_calls": [{"name": "write_page", "arguments": {"path": "wiki/uart/common.md", "content": COMMON.format(sources=own, body=f"{stem} 的鮑率由 BAUD 暫存器設定。")}}]},
+                {"tool_calls": [{"name": "kb", "arguments": {"args": "ingest commit"}}]},
+                {"text": "成功。"},
+            ]
+            return {**script[min(done, 4)], "delay": 0.3}
+        return good_model(body, index)
+
+    manager, fake, _ = make(model, parallel_per_kb=2)
+    job = wait_for(manager, manager.submit([str(first), str(second)], str(kb_root), "fast").id)
+    assert job["state"] == STATE_READY and all(item["ok"] for item in job["sources"]), job
+    assert sorted(item["merged"] for item in sources_of(job)) == [[], ["uart/common"]], "後併入的那一份和先併入的寫到同一頁"
+    common = (Path(job["worktree"]) / "wiki" / "uart" / "common.md").read_text(encoding="utf-8")
+    assert "raw/alpha.md#1. 鮑率" in common and "raw/beta.md#1. 鮑率" in common, "兩邊的來源都保留"
+    provenance = (Path(job["worktree"]) / ".kb" / "provenance.json").read_text(encoding="utf-8")
+    assert "raw/alpha.md" in provenance and "raw/beta.md" in provenance
+
+
+def test_draft_that_cannot_be_merged_in_is_reported_and_others_continue(lab, tmp_path):
+    kb_root, _, make = lab
+    first, second = note(tmp_path, "alpha"), note(tmp_path, "beta")
+
+    def model(body, index):
+        task = first_user_text(body)
+        if task.startswith("你要把一份已經寫好"):
+            return {"text": "我不會合併。"}
+        if "你是作者" in task:
+            stem = task.split("`raw/")[1].split(".md`")[0]
+            own = f"  - raw/{stem}.md#1. 鮑率"
+            script = [
+                {"tool_calls": [{"name": "kb", "arguments": {"args": f"ingest start raw/{stem}.md"}}]},
+                {"tool_calls": [{"name": "write_page", "arguments": {"path": "wiki/uart/common.md", "content": COMMON.format(sources=own, body=f"{stem} 的鮑率由 BAUD 暫存器設定。")}}]},
+                {"tool_calls": [{"name": "kb", "arguments": {"args": "ingest commit"}}]},
+                {"text": "成功。"},
+            ]
+            return {**script[min(tool_results(body), 3)], "delay": 0.3}
+        return {"text": "沒有需要修正的地方。"}
+
+    manager, _, _ = make(model, parallel_per_kb=2)
+    job = wait_for(manager, manager.submit([str(first), str(second)], str(kb_root), "fast").id)
+    assert job["state"] == STATE_READY and "1 份沒有成功" in job["step"], job
+    failed = next(item for item in sources_of(job) if not item["ok"])
+    assert "併入時沒有通過" in failed["error"], "寫入與檢查完成但併不進去時，要說清楚卡在哪一步"
+    worktree = Path(job["worktree"])
+    assert not (worktree / ".kb" / "ingest-state.json").exists() and git_out(worktree, "status", "--porcelain", "--", "wiki").strip() == ""
+
+
+# ---- 整包一起看：先規劃，再照分工同時進行 ----
+
+CODE_PAGE = """---
+title: {title}
+type: {kind}
+summary: {title} 的說明
+keywords: [{keyword}]
+aliases: []
+sources:
+  - {source}
+---
+
+## 內容
+
+{body}
+
+## 相關頁面
+
+## 來源
+
+- {source}
+"""
+GOOD_PLAN = {
+    "groups": [
+        {"name": "I2C 傳輸", "files": ["raw/pack/drv/i2c.c", "raw/pack/drv/i2c.h"], "focus": "讀寫暫存器的流程"},
+        {"name": "中斷", "files": ["raw/pack/drv/irq.c"], "focus": "中斷怎麼回報"},
+    ],
+    "shared": [{"topic": "裝置結構", "page": "driver/i2c-h", "group": 1}],
+    "flows": [{"title": "中斷到回報", "start": "irq.c 的 irq_handler", "hint": "會呼叫 i2c_read"}],
+}
+
+
+def code_bundle(tmp_path) -> Path:
+    folder = tmp_path / "pack" / "drv"
+    folder.mkdir(parents=True)
+    (folder / "i2c.h").write_text("struct dev { int addr; };\nint i2c_read(struct dev *d);\n", encoding="utf-8")
+    (folder / "i2c.c").write_text('#include "i2c.h"\nint i2c_read(struct dev *d)\n{\n    return d->addr;\n}\n', encoding="utf-8")
+    (folder / "irq.c").write_text('#include "i2c.h"\nint irq_handler(struct dev *d)\n{\n    return i2c_read(d);\n}\n', encoding="utf-8")
+    return tmp_path / "pack"
+
+
+def bundle_model(plans):
+    """照整包的流程走。plans 是每次呼叫 submit_plan 要交的內容（依序），用來測試不合格的分工表。"""
+    def model(body, index):
+        task, done = first_user_text(body), tool_results(body)
+        if task.startswith("這次要整理的是一整包"):
+            map_file = task.split("kb ingest start ")[1].split("。")[0]
+            page = CODE_PAGE.format(title="驅動概觀", kind="summary", keyword="驅動概觀", source=f"{map_file}#1. 檔案清單", body="這包驅動分成 I2C 傳輸與中斷兩部分。")
+            script = [
+                {"tool_calls": [{"name": "kb", "arguments": {"args": f"ingest start {map_file}"}}]},
+                {"tool_calls": [{"name": "write_page", "arguments": {"path": "wiki/driver/overview.md", "content": page}}]},
+                {"tool_calls": [{"name": "kb", "arguments": {"args": "ingest commit"}}]},
+                *[{"tool_calls": [{"name": "submit_plan", "arguments": plan}]} for plan in plans],
+                {"text": "概觀頁 driver/overview，分了兩組。"},
+            ]
+            return script[min(done, len(script) - 1)]
+        if task.startswith("請把一條跨多個檔案的流程"):
+            page = CODE_PAGE.format(title="中斷到回報的流程", kind="howto", keyword="中斷流程", source="raw/pack/drv/irq.c:L2-L5", body="irq_handler 呼叫 i2c_read，見 [[driver/overview]]。")
+            script = [
+                {"tool_calls": [{"name": "write_page", "arguments": {"path": "wiki/driver/irq-flow.md", "content": page}}]},
+                {"tool_calls": [{"name": "kb", "arguments": {"args": 'commit "流程走查：中斷到回報"'}}]},
+                {"text": "頁面 driver/irq-flow。"},
+            ]
+            return script[min(done, 2)]
+        if "你是作者" in task:
+            source = task.split("`")[1]
+            name = source.split("/")[-1].replace(".", "-")
+            page = CODE_PAGE.format(title=f"{name} 說明", kind="concept", keyword=name, source=f"{source}:L1-L2", body=f"{name} 的內容。")
+            script = [
+                {"tool_calls": [{"name": "kb", "arguments": {"args": f"ingest start {source}"}}]},
+                {"tool_calls": [{"name": "write_page", "arguments": {"path": f"wiki/driver/{name}.md", "content": page}}]},
+                {"tool_calls": [{"name": "kb", "arguments": {"args": "ingest commit"}}]},
+                {"text": "成功。"},
+            ]
+            return {**script[min(done, 3)], "delay": 0.1}
+        return {"text": "沒有需要修正的地方。"}
+    return model
+
+
+def test_bundle_is_planned_first_then_groups_run_by_the_plan(lab, tmp_path):
+    kb_root, _, make = lab
+    missing_one = {"groups": [{"name": "全部", "files": ["raw/pack/drv/i2c.c", "raw/pack/drv/i2c.h"]}]}
+    manager, fake, states = make(bundle_model([missing_one, GOOD_PLAN]), parallel_per_kb=3)
+    start = head(kb_root)
+    job = wait_for(manager, manager.submit([str(code_bundle(tmp_path))], str(kb_root), "fast", bundle=True).id)
+    assert job["state"] == STATE_READY and all(item["ok"] for item in job["sources"]), (job["error"], job["messages"], job["sources"])
+    assert any("規劃中" in state for state in states)
+
+    # 規劃：套件地圖是一份來源，概觀頁引用它；不合格的分工表被退回，模型修正後才收下
+    planning = job["sources"][0]
+    map_name = f"package-map-{job['id']}.md"
+    assert (planning["kind"], planning["name"], planning["pages_added"]) == ("map", map_name, ["driver/overview"])
+    assert job["plan"]["overview"] == "driver/overview" and [group["files"] for group in job["plan"]["groups"]] == [["pack/drv/i2c.c", "pack/drv/i2c.h"], ["pack/drv/irq.c"]]
+    plan_task = first_user_text(fake.requests[0]["body"])
+    assert "第 1 組：raw/pack/drv/i2c.c、raw/pack/drv/i2c.h" in plan_task, "程式先照固定規則分好組，同名的 .c 與 .h 在一起"
+    replies = [message["content"] for request in fake.requests for message in request["body"]["messages"] if message["role"] == "tool"]
+    assert any("分工表不合格" in str(reply) and "raw/pack/drv/irq.c" in str(reply) for reply in replies)
+    worktree = Path(job["worktree"])
+    map_text = (worktree / "raw" / map_name).read_text(encoding="utf-8")
+    assert "raw/pack/drv/irq.c 引用：raw/pack/drv/i2c.h" in map_text and "irq_handler" in map_text
+
+    # 照分工進行：每一組都拿到概觀頁與共用主題的分工；負責共用主題的組先做
+    tasks = [first_user_text(request["body"]) for request in fake.requests]
+    irq_task = next(task for task in tasks if task.startswith("你是作者") and "`raw/pack/drv/irq.c`" in task)
+    header_task = next(task for task in tasks if task.startswith("你是作者") and "`raw/pack/drv/i2c.h`" in task)
+    assert "概觀在頁面 driver/overview" in irq_task and "裝置結構｜頁面 driver/i2c-h｜由別組寫" in irq_task and "中斷怎麼回報" in irq_task
+    assert "裝置結構｜頁面 driver/i2c-h｜由你這一組寫" in header_task
+    assert tasks.index(irq_task) > tasks.index(header_task), "不負責共用主題的組，等負責的組併入後才開始"
+    assert sorted(item["name"] for item in sources_of(job)) == ["pack/drv/i2c.c", "pack/drv/i2c.h", "pack/drv/irq.c"]
+
+    # 流程走查與總檢查
+    flow = next(item for item in job["sources"] if item["kind"] == "flow")
+    assert flow["name"] == "流程：中斷到回報" and flow["pages_added"] == ["driver/irq-flow"]
+    review_task = next(task for task in tasks if is_review(task))
+    assert "概觀頁 driver/overview 要連到每一個模組的主要頁面" in review_task and "- driver/irq-c｜irq-c 說明" in review_task
+    assert job["sources"][-1]["kind"] == "review"
+
+    assert head(kb_root) == start
+    assert manager.merge(job["id"])[0]
+    for page in ("overview", "i2c-c", "i2c-h", "irq-c", "irq-flow"):
+        assert (kb_root / "wiki" / "driver" / f"{page}.md").exists()
+    assert (kb_root / "raw" / map_name).exists() and (kb_root / "raw" / "pack" / "drv" / "irq.c").exists()
+
+
+def test_bundle_whose_plan_never_passes_fails_loudly_and_leaves_nothing_behind(lab, tmp_path):
+    kb_root, _, make = lab
+    bad = {"groups": [{"name": "全部", "files": ["raw/pack/drv/i2c.c"]}]}
+    manager, fake, _ = make(bundle_model([bad, bad]))
+    start = head(kb_root)
+    job = wait_for(manager, manager.submit([str(code_bundle(tmp_path))], str(kb_root), "fast", bundle=True).id)
+    assert job["state"] == STATE_FAILED and "規劃沒有完成" in job["error"] and "沒有交出分工表" in job["error"], job
+    assert not any(first_user_text(request["body"]).startswith("你是作者") for request in fake.requests), "分工表不合格時不會改用別的分法繼續做"
+    assert head(kb_root) == start and job["worktree"] == "" and not list((paths.ingest_dir() / "wt").glob("*"))
+
+    # 重試時從頭規劃
+    fixed, _, _ = make(bundle_model([GOOD_PLAN]))
+    manager.stop_all()
+    assert fixed.resume(job["id"])[0]
+    assert wait_for(fixed, job["id"])["state"] == STATE_READY
+
+
+def test_single_file_is_not_treated_as_a_bundle(lab):
+    kb_root, source, make = lab
+    manager, fake, _ = make(good_model)
+    job = wait_for(manager, manager.submit([str(source)], str(kb_root), "fast", bundle=True).id)
+    assert job["state"] == STATE_READY and job["bundle"] is False and any("只有一份來源" in message for message in job["messages"])
+    assert [item["kind"] for item in job["sources"]] == ["source"], "只有一份時沒有規劃，也沒有總檢查"

@@ -35,7 +35,7 @@ const SYSTEM_PROMPT = [
   '1. 所有 kb 指令都用 kb 工具執行，args 填 kb 後面的部分。kb 已經安裝好、一定可以用，不需要先執行 kb --help 確認。知識庫位置已經固定，不要加 --kb。',
   '2. 知識庫裡的檔案用 read_page 讀，路徑從知識庫根目錄寫起：SCHEMA.md、index.md、wiki/<分類>/<名稱>.md。不要寫絕對路徑，也不要猜資料夾在哪裡。',
   '3. 新增或修改頁面用 write_page（一次寫整個檔案），列出頁面用 list_pages。來源（raw/）的內容由 kb ingest start、kb ingest part、kb resolve 提供。',
-  '4. 你沒有辦法開 subagent，也不需要：任務已經指定你是作者或檢查者，只做那個角色的事。',
+  '4. 你沒有辦法開 subagent，也不需要：任務已經指定你要做哪一件事，只做那一件。',
   '只寫來源裡有的內容。kb 的輸出會告訴你下一步，照輸出的「下一步」做。',
 ].join('\n');
 
@@ -49,7 +49,12 @@ export default defineConfig({
   // 不提供骨幹內建的檔案工具。它們以「這段對話自己的暫存資料夾」為基準，系統提示也會寫出那個資料夾的路徑，
   // 模型會以為知識庫在那裡而去讀一個空資料夾。知識庫的檔案一律透過上面的自訂工具存取。
   builtinTools: false,
-  tools: createKbTools({ workspace, node: process.execPath, kbCli }),
+  tools: createKbTools({
+    workspace, node: process.execPath, kbCli,
+    // 只有整合工作區上的那個服務會拿到這兩項：交回整包的分工表、總檢查時刪除重複的頁面。
+    plan: env.DESKA_PLAN_FILE && env.DESKA_PLAN_SOURCES ? { file: env.DESKA_PLAN_FILE, sourcesFile: env.DESKA_PLAN_SOURCES } : undefined,
+    allowDelete: env.DESKA_ALLOW_DELETE === '1',
+  }),
   subagents: { enabled: false },
   // 沒有人在旁邊核准；工具本身已經把能做的事限制在這一次入庫的工作區內。
   approval: { mode: 'never', allow: [] },

@@ -60,7 +60,7 @@
   const state = {
     version: '0.1.0（示範資料）', serviceError: null, warnings: [], hotkeyError: null, initialTab: new URLSearchParams(location.search).get('tab'),
     settings: {
-      model: { base_url: 'https://gateway.example/v1', model: 'demo-model', api_key_set: true, api_key_header: 'api-key', context_length: 32000, max_output_tokens: 4000, custom_prompt: '', supports_images: true, max_turn_minutes: 30, max_steps: 60, request_timeout_seconds: 300, max_parallel_ingest: 5 },
+      model: { base_url: 'https://gateway.example/v1', model: 'demo-model', api_key_set: true, api_key_header: 'api-key', context_length: 32000, max_output_tokens: 4000, custom_prompt: '', supports_images: true, max_turn_minutes: 30, max_steps: 60, request_timeout_seconds: 300, max_parallel_ingest: 5, parallel_per_kb: 3 },
       window: { hotkey: 'Ctrl+Alt+Space', after_send: 'orb' }, key_storage_encrypted: true,
     },
   };
@@ -72,7 +72,7 @@
       { name: 'wiring.png', path: 'D:\\doc\\notes\\img\\wiring.png', rel: 'notes/img/wiring.png', kind: 'asset', reason: '圖片：被同一批的文件引用時，會一起歸檔到知識庫的 assets' },
       { name: 'old-spec.doc', path: 'D:\\doc\\notes\\old-spec.doc', rel: 'notes/old-spec.doc', kind: 'skip', reason: '舊格式不能直接轉，請用 Office 開啟後另存成 .docx 再加入' },
     ],
-    truncated: false, targetsError: '', needsConversion: true,
+    truncated: false, targetsError: '', needsConversion: true, bundle: { available: true, suggested: false, reason: '' },
     targets: [
       { name: 'sample-uart', title: 'DB1 UART 範例知識庫', target: 'D:\\kb\\sample-kb', kind: 'local', enabled: true, writable: true, reason: '' },
       { name: 'my-notes', title: '我的筆記', target: 'D:\\kb\\my-notes', kind: 'local', enabled: true, writable: true, reason: '' },
@@ -80,9 +80,9 @@
     ],
     converter: { available: true, reason: '' }, precise: { available: true, reason: '' },
     jobs: [{
-      id: 'j-demo', kb_title: '我的筆記', state: 'ready', step: '完成 1 份，等你確認是否合併', error: '', pending: [], stop_reason: '', queue_note: '',
+      id: 'j-demo', kb_title: '我的筆記', state: 'ready', step: '完成 1 份，等你確認是否合併', error: '', pending: [], stop_reason: '', queue_note: '', workers: [],
       messages: ['[完成] gpio.docx -> gpio.md（tables=1，paragraphs=15，images=1）', '  [檢查] 文字覆蓋通過'],
-      sources: [{ name: 'gpio.md', ok: true, pages_added: ['gpio/pin-mux', 'gpio/summary'], pages_modified: ['guide/bringup'], author_report: '**來源檔**：raw/gpio.md\n\n- 新增 `gpio/pin-mux`\n- 新增 `gpio/summary`\n\n成功。', checker_report: '**檢查了 3 頁**，修正 1 處位址。\n\n**沒解決的問題：** 無。', error: '' }],
+      sources: [{ name: 'gpio.md', ok: true, pages_added: ['gpio/pin-mux', 'gpio/summary'], pages_modified: ['guide/bringup'], author_report: '**來源檔**：raw/gpio.md\n\n- 新增 `gpio/pin-mux`\n- 新增 `gpio/summary`\n\n成功。', checker_report: '**檢查了 3 頁**，修正 1 處位址。\n\n**沒解決的問題：** 無。', error: '', kind: 'source', merged: ['guide/bringup'] }],
     }],
   };
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -155,14 +155,14 @@
     kb_delete: async (target, typed) => { const index = knowledgeBases.findIndex((item) => item.target === target); if (typed !== knowledgeBases[index].name) return { ok: false, message: '輸入的代號不對' }; const [gone] = knowledgeBases.splice(index, 1); return { ok: true, message: `已刪除「${gone.title}」，資料夾在資源回收筒，需要時可以還原` }; },
     context_menu: async (enable) => { if (typeof enable === 'boolean') state.menu = enable; return { supported: true, installed: !!state.menu, error: '' }; },
     open_add: async () => {},
-    ingest_summary: async () => ({ working: 1, ready: 1, failed: 0, queued: 0, stopped: 0, step: '「我的筆記」：整理 gpio.md（1/2）' }),
+    ingest_summary: async () => ({ working: 1, ready: 1, failed: 0, queued: 0, stopped: 0, step: '「我的筆記」：寫入與檢查中：已處理 1/2 份' }),
     orb_drag: async () => {},
     reset_positions: async () => ({ ok: true }),
     add_state: async () => addState,
     add_pick: async () => addState,
     add_remove_path: async (path) => { addState.paths = addState.paths.filter((p) => p !== path); addState.items = addState.items.filter((i) => i.path !== path); return addState; },
     add_clear: async () => { addState.paths = []; addState.items = []; return addState; },
-    add_submit: async () => { addState.paths = []; addState.items = []; addState.jobs.push({ id: 'j-new', kb_title: 'DB1 UART 範例知識庫', state: 'working', step: '整理 uart-timing.md（1/2）', step_started_at: Date.now() / 1000 - 95, activity: '第 4 步：寫入頁面 wiki/uart/timing.md', error: '', messages: [], sources: [], pending: ['uart-timing.md', 'notes/bringup.md'], stop_reason: '', queue_note: '' }); return { ok: true, state: addState }; },
+    add_submit: async () => { addState.paths = []; addState.items = []; addState.jobs.push({ id: 'j-new', kb_title: 'DB1 UART 範例知識庫', state: 'working', step: '寫入與檢查中：已處理 0/3 份', step_started_at: Date.now() / 1000 - 95, activity: '', error: '', messages: [], sources: [], pending: ['uart-timing.md', 'notes/bringup.md', 'notes/pinout.md'], stop_reason: '', queue_note: '', workers: [{ label: 'uart-timing.md', phase: '寫入中', source: 'uart-timing.md', activity: '第 4 步：寫入頁面 wiki/uart/timing.md', started_at: Date.now() / 1000 - 95 }, { label: 'notes/bringup.md', phase: '檢查中', source: 'notes/bringup.md', activity: '第 2 步：執行 kb resolve raw/notes/bringup.md#2', started_at: Date.now() / 1000 - 20 }] }); return { ok: true, state: addState }; },
     ingest_action: async (action, id) => { const job = addState.jobs.find((j) => j.id === id);
       if (action === 'stop') { Object.assign(job, { state: 'stopped', step: '已停止', stop_reason: '你按了停止' }); return { ok: true, message: '已停止。', state: addState }; }
       if (action === 'resume' || action === 'retry') { Object.assign(job, { state: 'queued', step: '排隊中', queue_note: '同時整理的數量已達上限（5），下一個就輪到' }); return { ok: true, message: '', state: addState }; }

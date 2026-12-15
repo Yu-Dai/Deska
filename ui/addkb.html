@@ -36,6 +36,8 @@ body{overflow-y:auto}
 .report-title{font-size:12px;color:var(--ink-3);margin-bottom:4px}
 .details{display:flex;flex-direction:column;gap:8px;max-height:320px;overflow:auto}
 .activity{font-size:12px;color:var(--ink-3)}
+.job-workers{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none;font-size:13px}
+.job-workers li{display:flex;flex-direction:column;gap:2px}
 .toggle{padding:0;border:0;background:none;color:var(--blue-strong);font-size:12px;cursor:pointer;align-self:flex-start}
 </style>
 </head>
@@ -86,6 +88,14 @@ body{overflow-y:auto}
     <div class="panel">
       <div class="panel-head"><h3>加入到哪個知識庫</h3></div>
       <div class="panel-body stack" id="targets"></div>
+    </div>
+
+    <div class="panel" id="bundle-panel" hidden>
+      <div class="panel-head"><h3>這些檔案要怎麼看</h3></div>
+      <div class="panel-body stack">
+        <label class="radio choice"><input type="radio" name="bundle" id="bundle-off" value="off"><span class="box"></span><span class="choice-text"><b>各自獨立</b><small>每份文件自己就看得懂，例如會議紀錄、各別的規格書。幾份同時整理，彼此不參考。</small></span></label>
+        <label class="radio choice"><input type="radio" name="bundle" id="bundle-on" value="on"><span class="box"></span><span class="choice-text"><b>整包一起看</b><small>檔案之間互相引用，單看一個看不懂，例如一包程式碼。會先讀過整包的結構、寫一頁概觀並分組，再各組同時整理。<span id="bundle-note"></span></small></span></label>
+      </div>
     </div>
 
     <div class="panel" id="mode-panel" hidden>

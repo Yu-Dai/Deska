@@ -9,7 +9,7 @@ import os
 import threading
 from typing import Any, Protocol
 
-from . import __version__, catalog, contextmenu, converter, ingest, kbmanager, paths
+from . import __version__, catalog, contextmenu, converter, ingest, kbmanager, packmap, paths
 from . import settings as settings_module
 from .client import ApiError
 from .modeltest import test_model
@@ -311,10 +311,17 @@ class ShellCore:
             "truncated": len(items) >= converter.MAX_FILES,
             "targets": targets, "targetsError": targets_error,
             "needsConversion": any(item.kind == "convert" for item in items),
+            "bundle": self._bundle_hint(items),
             "converter": {"available": tomd, "reason": tomd_reason},
             "precise": {"available": precise, "reason": precise_reason},
             "jobs": self.ingest.jobs(),
         }
+
+    def _bundle_hint(self, items: list[converter.Item]) -> dict[str, Any]:
+        """要不要預先選「整包一起看」。只有一份文件時沒有這個選項。"""
+        names = [item.rel or item.source.name for item in items if item.kind in ("text", "convert")]
+        suggested, reason = packmap.suggest_bundle(names)
+        return {"available": len(names) >= 2, "suggested": suggested, "reason": reason}
 
     def add_pick(self, folder: bool) -> dict[str, Any]:
         picked = [self.ui.pick_folder()] if folder else self.ui.pick_files()
@@ -332,13 +339,13 @@ class ShellCore:
         self._add_paths = []
         return self.add_state()
 
-    def add_submit(self, target: str, mode: str) -> dict[str, Any]:
+    def add_submit(self, target: str, mode: str, bundle: bool = False) -> dict[str, Any]:
         if not self._add_paths:
             return {"ok": False, "error": "還沒有選擇要加入的檔案或資料夾"}
         if mode not in (converter.MODE_FAST, converter.MODE_PRECISE):
             return {"ok": False, "error": "請選擇轉檔方式：快速或精準"}
         try:
-            self.ingest.submit(self._add_paths, str(target), mode)
+            self.ingest.submit(self._add_paths, str(target), mode, bundle)
         except ingest.IngestError as err:
             return {"ok": False, "error": str(err)}
         self._add_paths = []

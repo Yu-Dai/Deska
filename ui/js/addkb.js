@@ -4,13 +4,15 @@
   const el = (id) => document.getElementById(id);
   const KIND_TEXT = { text: ['', '文字檔'], convert: ['info', '需要轉檔'], asset: ['', '圖片'], skip: ['warn', '不會加入'] };
   const JOB_STATUS = {
-    queued: ['', '排隊中'], converting: ['info', '轉檔中'], working: ['info', '整理中'], stopped: ['warn', '已停止'], ready: ['ok', '等你確認'],
+    queued: ['', '排隊中'], converting: ['info', '轉檔中'], working: ['info', '進行中'], stopped: ['warn', '已停止'], ready: ['ok', '等你確認'],
     merged: ['ok', '已合併'], discarded: ['', '已放棄'], failed: ['bad', '沒有完成'],
   };
   let selectedTarget = null;
   // 轉檔方式預設快速；需要模型描述圖片時再改選精準。
   const DEFAULT_MODE = 'fast';
   let selectedMode = DEFAULT_MODE;
+  // 整包一起看：null 表示使用者還沒選，照程式的建議。
+  let selectedBundle = null;
   const openLogs = new Set();
 
   function node(tag, className, text) {
@@ -117,6 +119,22 @@
     el('converter-alert-text').textContent = state.converter.reason || '';
   }
 
+  // ---- 各自獨立或整包一起看 ----
+
+  function bundleChoice(state) {
+    if (!state.bundle || !state.bundle.available) return false;
+    return selectedBundle === null ? state.bundle.suggested : selectedBundle;
+  }
+
+  function renderBundle(state) {
+    const info = state.bundle || { available: false };
+    el('bundle-panel').hidden = !info.available;
+    const on = bundleChoice(state);
+    el('bundle-on').checked = on;
+    el('bundle-off').checked = !on;
+    el('bundle-note').textContent = info.reason ? `${info.reason}。` : '';
+  }
+
   // ---- 入庫工作 ----
 
   function renderJobs(state) {
@@ -132,18 +150,36 @@
       const step = node('div', 'row');
       if (working) step.appendChild(node('span', 'spinner'));
       // 排隊中說明在等什麼；被停止的說明原因與還剩幾份。
-      const done = job.sources.filter((source) => source.ok).length;
+      const done = job.sources.filter((source) => source.ok && source.kind === 'source').length;
       const stoppedText = `${job.stop_reason || '已停止'}。已完成 ${done} 份，還有 ${job.pending.length} 份沒處理。`;
       const text = job.state === 'queued' ? (job.queue_note || '排隊中，馬上開始')
         : job.state === 'stopped' ? stoppedText : (job.error || job.step);
       step.appendChild(node('span', working ? '' : 'muted', text));
       body.appendChild(step);
-      if (working) {
-        // 整理一份文件要來回呼叫模型很多次，常常要幾分鐘。顯示經過的時間與模型最近的動作，看得出來還在進行。
+      if (working && job.workers.length > 0) {
+        // 同時在進行的每一項各一列：在做哪一步、做了多久、模型最近的動作。看得出來還在進行。
+        const workers = node('ul', 'job-workers');
+        for (const worker of job.workers) {
+          const row = node('li');
+          const line = node('div', 'row');
+          const name = worker.source && worker.source !== worker.label ? `${worker.label}：${worker.source}` : worker.label;
+          line.append(node('span', 'mono', name), node('span', 'status info', worker.phase));
+          const activity = node('div', 'activity');
+          activity.dataset.started = String(worker.started_at || 0);
+          activity.dataset.activity = worker.activity || '';
+          row.append(line, activity);
+          workers.appendChild(row);
+        }
+        body.appendChild(workers);
+      } else if (working) {
         const activity = node('div', 'activity');
         activity.dataset.started = String(job.step_started_at || 0);
         activity.dataset.activity = job.activity || '';
         body.appendChild(activity);
+      }
+      if (working && job.pending.length > 0) {
+        const waiting = job.pending.length - job.workers.filter((worker) => worker.source).length;
+        if (waiting > 0) body.appendChild(node('p', 'muted', `還有 ${waiting} 份在等。`));
       }
 
       if (job.sources.length > 0) {
@@ -151,10 +187,12 @@
         for (const source of job.sources) {
           const row = node('li');
           const line = node('div', 'row');
-          line.append(node('span', 'mono', source.name), node('span', 'status ' + (source.ok ? 'ok' : (source.error ? 'bad' : 'info')), source.ok ? '已整理' : (source.error ? '沒有成功' : '處理中')));
+          const title = source.kind === 'map' ? '整包規劃（概觀頁與分工）' : source.name;
+          line.append(node('span', source.kind === 'source' ? 'mono' : '', title), node('span', 'status ' + (source.ok ? 'ok' : (source.error ? 'bad' : 'info')), source.ok ? '已完成' : (source.error ? '沒有成功' : '處理中')));
           row.appendChild(line);
           const pages = [].concat(source.pages_added.map((page) => `新增 ${page}`), source.pages_modified.map((page) => `修改 ${page}`));
           if (pages.length > 0) row.appendChild(node('span', 'item-note mono', pages.join('、')));
+          if (source.merged.length > 0) row.appendChild(node('span', 'item-note', `和其他來源寫到同一頁，已合成一頁：${source.merged.join('、')}`));
           if (source.error) row.appendChild(node('span', 'item-note', source.error));
           sources.appendChild(row);
         }
@@ -162,8 +200,8 @@
       }
 
       const reports = job.sources.flatMap((source) => [
-        source.author_report ? [`整理 ${source.name} 的回報`, source.author_report] : null,
-        source.checker_report ? [`檢查 ${source.name} 的回報`, source.checker_report] : null,
+        source.author_report ? [source.kind === 'map' ? '整包規劃的回報' : `寫入 ${source.name} 的回報`, source.author_report] : null,
+        source.checker_report ? [source.kind === 'review' ? '總檢查的回報' : `檢查 ${source.name} 的回報`, source.checker_report] : null,
       ]).filter(Boolean);
       if (job.messages.length + reports.length > 0) {
         const log = node('div', 'details');
@@ -193,16 +231,17 @@
       };
       const actions = node('div', 'row');
       const failedSources = job.sources.filter((source) => !source.ok).length;
+      const mergeable = job.sources.some((source) => source.ok);
       if (['queued', 'converting', 'working'].includes(job.state)) {
         actions.appendChild(button('btn btn-secondary btn-sm', '停止', act('stop')));
       } else if (job.state === 'ready') {
         body.appendChild(node('p', 'muted', '合併後這些頁面才會出現在問答裡。合併不會中斷進行中的問答。'));
         actions.appendChild(button('btn btn-secondary', failedSources ? '合併已完成的' : '合併到知識庫', act('merge')));
-        if (failedSources) actions.appendChild(button('btn btn-secondary', `重試失敗的 ${failedSources} 份`, act('retry')));
+        if (failedSources) actions.appendChild(button('btn btn-secondary', `重試沒完成的 ${failedSources} 項`, act('retry')));
         actions.appendChild(button('btn btn-danger', '放棄這次入庫', act('discard')));
       } else if (job.state === 'stopped') {
         actions.appendChild(button('btn btn-secondary', '繼續', act('resume')));
-        if (done > 0) actions.appendChild(button('btn btn-secondary', '合併已完成的', act('merge')));
+        if (mergeable) actions.appendChild(button('btn btn-secondary', '合併已完成的', act('merge')));
         actions.appendChild(button('btn btn-danger', '放棄這次入庫', act('discard')));
       } else if (job.state === 'failed') {
         actions.append(button('btn btn-secondary', '重試', act('retry')), button('btn btn-danger', '放棄這次入庫', act('discard')));
@@ -231,6 +270,7 @@
     lastState = state;
     renderItems(state);
     renderTargets(state);
+    renderBundle(state);
     renderMode(state);
     renderJobs(state);
     el('form').hidden = state.paths.length === 0;
@@ -244,21 +284,24 @@
   }
 
   el('items-toggle').addEventListener('click', () => { itemsOpen = !itemsOpen; if (lastState) renderItems(lastState); });
+  el('bundle-on').addEventListener('change', () => { selectedBundle = true; });
+  el('bundle-off').addEventListener('change', () => { selectedBundle = false; });
   el('mode-fast').addEventListener('change', () => { selectedMode = 'fast'; });
   el('mode-precise').addEventListener('change', () => { selectedMode = 'precise'; });
   el('pick-files').addEventListener('click', async () => render(await Deska.call('add_pick', false)));
   el('pick-folder').addEventListener('click', async () => render(await Deska.call('add_pick', true)));
-  el('clear').addEventListener('click', async () => { fail(''); render(await Deska.call('add_clear')); });
+  el('clear').addEventListener('click', async () => { fail(''); selectedBundle = null; render(await Deska.call('add_clear')); });
   el('submit').addEventListener('click', async () => {
     if (!selectedTarget) { fail('請先選擇要加入哪個知識庫。'); return; }
     const button = el('submit');
     if (button.getAttribute('aria-disabled') === 'true') return;
     button.setAttribute('aria-disabled', 'true');
     try {
-      const result = await Deska.call('add_submit', selectedTarget, selectedMode);
+      const result = await Deska.call('add_submit', selectedTarget, selectedMode, lastState ? bundleChoice(lastState) : false);
       if (!result.ok) { fail(result.error); return; }
       fail('');
       selectedMode = DEFAULT_MODE;
+      selectedBundle = null;
       render(result.state);
       SAM.toast('已開始在背景加入，可以關閉這個視窗。完成後會再開啟請你確認。', 7000);
     } finally {

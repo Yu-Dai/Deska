@@ -19,6 +19,7 @@ DEFAULT_MAX_STEPS = 60
 # 所以預設給得寬一點；每個請求都用新連線之後，這個時限只是最後一道防線。
 DEFAULT_REQUEST_TIMEOUT_SECONDS = 300
 MAX_PARALLEL_INGEST = 5
+DEFAULT_PARALLEL_PER_KB = 3
 DEFAULT_HOTKEY = "Ctrl+Alt+Space"
 
 
@@ -37,8 +38,10 @@ class ModelSettings:
     max_steps: int | None = DEFAULT_MAX_STEPS
     # 模型端點超過這麼久沒有送來任何資料，就放棄這一次請求並重試。
     request_timeout_seconds: int | None = DEFAULT_REQUEST_TIMEOUT_SECONDS
-    # 同時整理幾個知識庫（加入我的知識庫）。同一個知識庫一次只會處理一份。
+    # 同時整理幾個知識庫（加入我的知識庫）。
     max_parallel_ingest: int | None = MAX_PARALLEL_INGEST
+    # 一次加入好幾份文件時，同一個知識庫裡同時整理幾份。
+    parallel_per_kb: int | None = DEFAULT_PARALLEL_PER_KB
 
     @property
     def is_configured(self) -> bool:
@@ -82,7 +85,7 @@ def _positive_int(value: Any) -> int | None:
 
 
 _COORDINATE_FIELDS = ("orb_x", "orb_y", "input_x", "input_bottom")
-_INT_FIELDS = ("context_length", "max_output_tokens", "max_turn_minutes", "max_steps", "request_timeout_seconds", "max_parallel_ingest")
+_INT_FIELDS = ("context_length", "max_output_tokens", "max_turn_minutes", "max_steps", "request_timeout_seconds", "max_parallel_ingest", "parallel_per_kb")
 
 
 def _fill(target: Any, source: dict[str, Any]) -> None:
@@ -123,6 +126,8 @@ def validate(settings: Settings) -> list[str]:
         problems.append("模型沒有回應的等待時間要填大於 0 的整數（秒）")
     if not settings.model.max_parallel_ingest or settings.model.max_parallel_ingest > MAX_PARALLEL_INGEST:
         problems.append(f"同時整理的知識庫數量要填 1 到 {MAX_PARALLEL_INGEST}")
+    if not settings.model.parallel_per_kb or settings.model.parallel_per_kb > MAX_PARALLEL_INGEST:
+        problems.append(f"每個知識庫同時整理的文件數量要填 1 到 {MAX_PARALLEL_INGEST}")
     try:
         parse_hotkey(settings.window.hotkey)
     except ValueError as err:

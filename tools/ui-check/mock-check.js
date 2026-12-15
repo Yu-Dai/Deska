@@ -181,6 +181,7 @@ const server = http.createServer((req, res) => {
   if (await a.locator('#items').isVisible()) problems.push('檔案清單應該預設收起');
   if (!(await a.locator('#items-count').innerText()).includes('共 4 個檔案')) problems.push('檔案統計不對：' + await a.locator('#items-count').innerText());
   if (await a.locator('#picked li').count() !== 2) problems.push('上方只列使用者選的 2 個項目');
+  if (!(await a.locator('#bundle-panel').isVisible()) || !(await a.locator('#bundle-off').isChecked())) problems.push('有兩份以上文件時要能選「各自獨立」或「整包一起看」，沒有建議時預設各自獨立');
   await a.click('#items-toggle'); await a.waitForTimeout(100);
   if (await a.locator('#items li').count() !== 4) problems.push('展開後應該列出 4 個檔案');
   await a.click('text=顯示轉檔訊息與回報'); await a.waitForTimeout(200);
@@ -197,10 +198,15 @@ const server = http.createServer((req, res) => {
   await a.waitForTimeout(1200);
   const activity = await a.locator('.activity').first().innerText();
   if (!/已進行 1 分 \d+ 秒，最近的動作：第 4 步/.test(activity)) problems.push('整理中沒有顯示經過時間與最近動作：' + activity);
+  // 同時進行的每一項各一列，寫出在做哪一步；還沒輪到的說明有幾份在等
+  const workers = await a.locator('#jobs .panel').first().locator('.job-workers li').allInnerTexts();
+  if (workers.length !== 2 || !workers[0].includes('寫入中') || !workers[1].includes('檢查中')) problems.push('同時進行的項目顯示不對：' + workers.join(' | '));
+  if (!(await a.locator('#jobs .panel').first().innerText()).includes('還有 1 份在等')) problems.push('沒有顯示還有幾份在等');
+  await a.screenshot({ path: path.join(out, 'addkb-working.png') });
   // 進行中可以停止；停止後有繼續與放棄；繼續後顯示排隊的原因
   await a.locator('#jobs .panel').first().locator('text=停止').click(); await a.waitForTimeout(300);
   const stopped = await a.locator('#jobs .panel').first().innerText();
-  if (!stopped.includes('你按了停止') || !stopped.includes('還有 2 份沒處理') || !stopped.includes('繼續') || !stopped.includes('放棄這次入庫')) problems.push('停止後的顯示不完整：' + stopped);
+  if (!stopped.includes('你按了停止') || !stopped.includes('還有 3 份沒處理') || !stopped.includes('繼續') || !stopped.includes('放棄這次入庫')) problems.push('停止後的顯示不完整：' + stopped);
   await a.screenshot({ path: path.join(out, 'addkb-stopped.png') });
   await a.locator('#jobs .panel').first().locator('text=繼續').click(); await a.waitForTimeout(300);
   if (!(await a.locator('#jobs .panel').first().innerText()).includes('已達上限（5）')) problems.push('排隊中沒有說明在等什麼');
