@@ -94,3 +94,14 @@ test('中斷訊號會立刻取消請求', async () => {
     await server.close();
   }
 });
+
+test('有設定額外欄位（思考程度）時加進請求內容，其他內容不變', async () => {
+  const server = await startServer(() => 'ok');
+  const modelFetch = createModelFetch({ idleTimeoutMs: 2_000, log: () => {}, extraBody: { reasoning_effort: 'low' } });
+  try {
+    const response = await modelFetch(server.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: '中文內容' }) });
+    assert.equal(await response.text(), 'data: {"text":"中文內容","reasoning_effort":"low"}\n\ndata: [DONE]\n\n');
+  } finally {
+    await server.close();
+  }
+});

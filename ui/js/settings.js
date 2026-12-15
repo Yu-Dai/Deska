@@ -42,6 +42,7 @@
     el('m-minutes').value = model.max_turn_minutes || '';
     el('m-steps').value = model.max_steps || '';
     el('m-timeout').value = model.request_timeout_seconds || '';
+    el('m-effort').value = model.reasoning_effort || '';
     el('m-parallel').value = model.max_parallel_ingest || '';
     el('m-per-kb').value = model.parallel_per_kb || '';
     afterSend = win.after_send;
@@ -62,7 +63,7 @@
         base_url: el('m-base-url').value, model: el('m-model').value, api_key: el('m-api-key').value,
         api_key_header: el('m-api-key-header').value, context_length: el('m-context').value,
         max_output_tokens: el('m-output').value, supports_images: el('m-images').checked, custom_prompt: el('m-prompt').value,
-        max_turn_minutes: el('m-minutes').value, max_steps: el('m-steps').value, request_timeout_seconds: el('m-timeout').value, max_parallel_ingest: el('m-parallel').value, parallel_per_kb: el('m-per-kb').value,
+        max_turn_minutes: el('m-minutes').value, max_steps: el('m-steps').value, request_timeout_seconds: el('m-timeout').value, reasoning_effort: el('m-effort').value.trim().toLowerCase(), max_parallel_ingest: el('m-parallel').value, parallel_per_kb: el('m-per-kb').value,
       },
       window: { hotkey: el('w-hotkey').value, after_send: afterSend },
     };

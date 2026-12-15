@@ -18,6 +18,8 @@ DEFAULT_MAX_STEPS = 60
 # 模型在輸出很長的內容（例如寫一整頁）時，有些閘道會整段產生完才送出，中間一兩分鐘沒有資料是正常的。
 # 所以預設給得寬一點；每個請求都用新連線之後，這個時限只是最後一道防線。
 DEFAULT_REQUEST_TIMEOUT_SECONDS = 300
+# 空字串代表不指定。其餘是 OpenAI 相容端點常見的 reasoning_effort 值。
+REASONING_EFFORTS = ("", "none", "minimal", "low", "medium", "high")
 MAX_PARALLEL_INGEST = 5
 DEFAULT_PARALLEL_PER_KB = 3
 DEFAULT_HOTKEY = "Ctrl+Alt+Space"
@@ -33,6 +35,8 @@ class ModelSettings:
     max_output_tokens: int | None = None
     custom_prompt: str = ""
     supports_images: bool = True
+    # 請求裡帶的思考程度（reasoning_effort）。留空就不帶，由模型端自己決定。
+    reasoning_effort: str = ""
     # 一個問題最多做多久、最多呼叫模型幾次。超過就停下來，可以在對話中請它繼續。
     max_turn_minutes: int | None = DEFAULT_MAX_TURN_MINUTES
     max_steps: int | None = DEFAULT_MAX_STEPS
@@ -122,6 +126,8 @@ def validate(settings: Settings) -> list[str]:
         problems.append("送出後的行為只能是「縮成呼吸圖示」「縮起」「留在畫面上」其中之一")
     if not settings.model.max_turn_minutes or not settings.model.max_steps:
         problems.append("時間上限與步數上限都要填大於 0 的整數")
+    if settings.model.reasoning_effort.strip().lower() not in REASONING_EFFORTS:
+        problems.append("思考程度只能填 none、minimal、low、medium、high 其中之一，或留空（不指定）")
     if not settings.model.request_timeout_seconds:
         problems.append("模型沒有回應的等待時間要填大於 0 的整數（秒）")
     if not settings.model.max_parallel_ingest or settings.model.max_parallel_ingest > MAX_PARALLEL_INGEST:

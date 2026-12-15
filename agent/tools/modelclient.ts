@@ -23,7 +23,17 @@ function seconds(sinceMs: number): string {
   return ((Date.now() - sinceMs) / MS_PER_SECOND).toFixed(1);
 }
 
-export function createModelFetch(options: { idleTimeoutMs: number; log?: (line: string) => void }): typeof fetch {
+/** 在送給模型的請求內容裡加上額外的欄位（例如思考程度）。內容不是 JSON 物件時原樣送出。 */
+function withExtraBody(body: string, extra: Record<string, unknown>): string {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return JSON.stringify({ ...parsed, ...extra });
+  } catch { /* 不是 JSON：不動它 */ }
+  return body;
+}
+
+export function createModelFetch(options: { idleTimeoutMs: number; log?: (line: string) => void; extraBody?: Record<string, unknown> }): typeof fetch {
+  const extraBody = options.extraBody && Object.keys(options.extraBody).length > 0 ? options.extraBody : null;
   const log = options.log ?? ((line: string) => process.stderr.write(`${line}\n`));
   const idleSeconds = Math.round(options.idleTimeoutMs / MS_PER_SECOND);
 
@@ -34,7 +44,8 @@ export function createModelFetch(options: { idleTimeoutMs: number; log?: (line: 
     const headers: Record<string, string> = {};
     new Headers(init?.headers).forEach((value, key) => { headers[key] = value; });
     headers.connection = 'close';
-    const body = init?.body;
+    const body = extraBody && typeof init?.body === 'string' ? withExtraBody(init.body, extraBody) : init?.body;
+    if (typeof body === 'string') headers['content-length'] = String(Buffer.byteLength(body));
     const signal = init?.signal ?? undefined;
     let settled = false;
 
@@ -99,10 +110,12 @@ export function createDeskaModel(env: NodeJS.ProcessEnv): LanguageModel | { base
   const apiKeyHeader = env.AGENT_API_KEY_HEADER ?? '';
   const timeoutSeconds = Number(env.DESKA_MODEL_TIMEOUT_SECONDS);
   const idleTimeoutMs = (Number.isFinite(timeoutSeconds) && timeoutSeconds > 0 ? timeoutSeconds : DEFAULT_IDLE_TIMEOUT_SECONDS) * MS_PER_SECOND;
+  // 思考程度：設定頁有填才帶。模型端不支援時通常會忽略這個欄位。
+  const reasoningEffort = (env.DESKA_REASONING_EFFORT ?? '').trim();
   const provider = createOpenAICompatible({
     name: 'custom', baseURL, includeUsage: true,
     ...(apiKeyHeader ? { headers: { [apiKeyHeader]: apiKey } } : { apiKey }),
-    fetch: createModelFetch({ idleTimeoutMs }),
+    fetch: createModelFetch({ idleTimeoutMs, ...(reasoningEffort ? { extraBody: { reasoning_effort: reasoningEffort } } : {}) }),
   });
   return provider.chatModel(modelId);
 }
