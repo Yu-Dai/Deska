@@ -25,7 +25,8 @@ STATUS_STOPPED = "stopped"
 RECONNECT_DELAY_SECONDS = 1.0
 PREVIEW_CHARS = 140
 _SESSION_ID = re.compile(r"^[A-Za-z0-9_-]+$")
-ERROR_RESUMES = 1
+# 模型沒回應或回應中斷時的重試只在這一層（服務那邊不重試），兩層都重試會讓等待時間相乘。
+ERROR_RESUMES = 2
 _MARKDOWN_NOISE = re.compile(r"```.*?```|[#*_`>|]|\[\[|\]\]", re.DOTALL)
 _REASON_TEXT = {
     "max_steps": "步數達到上限，還沒做完。可以在對話中請它繼續",

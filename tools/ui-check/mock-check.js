@@ -197,11 +197,15 @@ const server = http.createServer((req, res) => {
   if (await a.locator('#jobs .panel').count() !== 2) problems.push('送出後應該多一筆入庫工作');
   await a.waitForTimeout(1200);
   const activity = await a.locator('.activity').first().innerText();
-  if (!/已進行 1 分 \d+ 秒，最近的動作：第 4 步/.test(activity)) problems.push('整理中沒有顯示經過時間與最近動作：' + activity);
+  if (!/這個階段已進行 1 分 \d+ 秒，上一步：第 4 步/.test(activity)) problems.push('整理中沒有顯示階段經過時間與上一步：' + activity);
+  const modelNow = await a.locator('.model-now').allInnerTexts();
+  if (!/模型思考中 4\d 秒，已收到 3,260 字/.test(modelNow[0] || '')) problems.push('整理中沒有顯示模型正在思考與收到的字數：' + modelNow[0]);
+  if (!/等待模型回應 \d+ 秒/.test(modelNow[1] || '')) problems.push('整理中沒有顯示正在等待模型回應：' + modelNow[1]);
   // 同時進行的每一項各一列，寫出在做哪一步；還沒輪到的說明有幾份在等
   const workers = await a.locator('#jobs .panel').first().locator('.job-workers li').allInnerTexts();
   if (workers.length !== 2 || !workers[0].includes('寫入中') || !workers[1].includes('檢查中')) problems.push('同時進行的項目顯示不對：' + workers.join(' | '));
   if (!(await a.locator('#jobs .panel').first().innerText()).includes('還有 1 份在等')) problems.push('沒有顯示還有幾份在等');
+  await a.locator('.job-workers').first().scrollIntoViewIfNeeded();
   await a.screenshot({ path: path.join(out, 'addkb-working.png') });
   // 進行中可以停止；停止後有繼續與放棄；繼續後顯示排隊的原因
   await a.locator('#jobs .panel').first().locator('text=停止').click(); await a.waitForTimeout(300);

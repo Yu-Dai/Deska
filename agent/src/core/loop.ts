@@ -238,6 +238,10 @@ async function callModel(deps: LoopDeps): Promise<void> {
         reasoning += piece;
         deps.publish({ type: 'reasoning.delta', text: piece });
       }
+    } else if (part.type === 'tool-input-delta') {
+      // 工具呼叫的內容也是一段一段產生的（寫一整頁時會持續很久）。只通知字數，介面才不會像停住。
+      const chars = String(part.delta ?? '').length;
+      if (chars > 0) deps.publish({ type: 'toolcall.delta', chars });
     } else if (part.type === 'tool-call') {
       toolCalls.push({
         id: part.toolCallId,

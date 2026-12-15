@@ -164,10 +164,21 @@
           const line = node('div', 'row');
           const name = worker.source && worker.source !== worker.label ? `${worker.label}：${worker.source}` : worker.label;
           line.append(node('span', 'mono', name), node('span', 'status info', worker.phase));
+          // 第一行：模型此刻在做什麼（等待、思考、回覆、執行工具），計的是這一次的時間。
+          const now = node('div', 'model-now');
+          now.dataset.state = worker.model_state || '';
+          now.dataset.since = String(worker.model_since || 0);
+          now.dataset.chars = String(worker.model_chars || 0);
+          now.dataset.last = String(worker.model_last_at || 0);
+          now.dataset.note = worker.model_note || '';
+          row.append(line, now);
+          if (worker.model_state === 'thinking' && worker.model_tail) row.appendChild(node('div', 'model-tail', '…' + worker.model_tail.replace(/\s+/g, ' ').slice(-TAIL_SHOWN_CHARS)));
+          // 第二行：整個階段做了多久、上一步是什麼。
           const activity = node('div', 'activity');
           activity.dataset.started = String(worker.started_at || 0);
           activity.dataset.activity = worker.activity || '';
-          row.append(line, activity);
+          activity.dataset.stage = '1';
+          row.appendChild(activity);
           workers.appendChild(row);
         }
         body.appendChild(workers);
@@ -257,12 +268,37 @@
     }
   }
 
+  function span(seconds) {
+    return seconds >= 60 ? `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `${seconds} 秒`;
+  }
+  // 超過這麼久沒有收到新內容，就在畫面上講出來：使用者才分得出「還在輸出」和「停住了」。
+  const QUIET_SECONDS = 15;
+  const TAIL_SHOWN_CHARS = 60;
+  const MODEL_LABELS = { waiting: '等待模型回應', thinking: '模型思考中', writing: '模型回覆中', calling: '模型正在寫內容' };
+
   function tick() {
+    const clock = Date.now() / 1000;
+    for (const line of document.querySelectorAll('.model-now')) {
+      const state = line.dataset.state;
+      const elapsed = span(Math.max(0, Math.floor(clock - Number(line.dataset.since))));
+      let text = '';
+      if (state === 'retry') text = line.dataset.note;
+      else if (state === 'tool') text = `執行中：${line.dataset.note}（${elapsed}）`;
+      else if (state === 'waiting') text = `${MODEL_LABELS.waiting} ${elapsed}`;
+      else if (MODEL_LABELS[state]) {
+        const quiet = Math.floor(clock - Number(line.dataset.last));
+        text = `${MODEL_LABELS[state]} ${elapsed}，已收到 ${Number(line.dataset.chars).toLocaleString()} 字`
+          + (quiet >= QUIET_SECONDS ? `（已經 ${span(quiet)}沒有新內容）` : '');
+      }
+      line.textContent = text;
+      line.hidden = !text;
+    }
     for (const line of document.querySelectorAll('.activity')) {
       const started = Number(line.dataset.started);
-      const seconds = started > 0 ? Math.max(0, Math.floor(Date.now() / 1000 - started)) : 0;
-      const elapsed = seconds >= 60 ? `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `${seconds} 秒`;
-      line.textContent = `這一步已進行 ${elapsed}` + (line.dataset.activity ? `，最近的動作：${line.dataset.activity}` : '');
+      const elapsed = span(started > 0 ? Math.max(0, Math.floor(clock - started)) : 0);
+      line.textContent = line.dataset.stage
+        ? `這個階段已進行 ${elapsed}` + (line.dataset.activity ? `，上一步：${line.dataset.activity}` : '')
+        : `這一步已進行 ${elapsed}` + (line.dataset.activity ? `，最近的動作：${line.dataset.activity}` : '');
     }
   }
   setInterval(tick, 1000);

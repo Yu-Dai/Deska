@@ -1000,3 +1000,48 @@ def test_single_file_is_not_treated_as_a_bundle(lab):
     job = wait_for(manager, manager.submit([str(source)], str(kb_root), "fast", bundle=True).id)
     assert job["state"] == STATE_READY and job["bundle"] is False and any("只有一份來源" in message for message in job["messages"])
     assert [item["kind"] for item in job["sources"]] == ["source"], "只有一份時沒有規劃，也沒有總檢查"
+
+
+def test_model_activity_is_shown_while_a_step_is_being_generated(lab):
+    """模型思考或寫內容的當下，介面就要看得到狀態與已收到的字數，不是等整步結束才更新。"""
+    kb_root, source, make = lab
+    thought = "先確認這份來源在講什麼，再決定要寫哪些頁面。" * 4
+
+    def thinking_model(body, index):
+        return {**good_model(body, index), "reasoning": thought}
+
+    manager, _, _ = make(thinking_model)
+    seen: list[tuple[str, int, str, str]] = []
+    manager._on_change = lambda job: seen.extend(
+        (w.get("model_state", ""), w.get("model_chars", 0), w.get("model_tail", ""), w.get("model_note", "")) for w in job.workers)
+
+    job = wait_for(manager, manager.submit([str(source)], str(kb_root), "fast").id)
+    assert job["state"] == STATE_READY, job
+    states = {item[0] for item in seen}
+    assert {"waiting", "thinking", "tool"} <= states, states
+    thinking = [item for item in seen if item[0] == "thinking"]
+    assert max(item[1] for item in thinking) > 0, "思考中要帶已收到的字數"
+    assert all(item[2] in thought for item in thinking) and any(item[2] for item in thinking), "思考中要帶最近的思考內容"
+    assert any(item[0] == "tool" and "ingest start" in item[3] for item in seen), "執行工具時要說明在執行什麼"
+
+
+def test_failed_model_request_is_retried_once_visibly_then_continues(lab):
+    """模型端點沒有回應：只由殼層重試，畫面上看得到第幾次與原因；重試成功就繼續。"""
+    kb_root, source, make = lab
+    broken = {"left": 1}
+
+    def flaky(body, index):
+        if broken["left"] > 0:
+            broken["left"] -= 1
+            raise RuntimeError("端點壞掉")
+        return good_model(body, index)
+
+    manager, fake, _ = make(flaky)
+    notes: list[str] = []
+    manager._on_change = lambda job: notes.extend(w.get("model_note", "") for w in job.workers if w.get("model_state") == "retry")
+
+    job = wait_for(manager, manager.submit([str(source)], str(kb_root), "fast").id)
+    assert job["state"] == STATE_READY, job
+    assert any(note.startswith("模型回應中斷，重試第 1 次（最多 2 次）：") for note in notes), notes
+    # 底層不再自己重試：壞掉的那一次只送出一個請求，接著就是殼層的那一次重試。
+    assert first_user_text(fake.requests[0]["body"]) == first_user_text(fake.requests[1]["body"])

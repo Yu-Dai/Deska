@@ -12,6 +12,7 @@
 | 圖片 | 新增 `images.ts`。`user.message` 與 `tool.result` 事件多了 `images`（只記檔名，圖片存在 session 的 `images/`）。`runner.sendMessage(text, images)`。MCP 工具回傳的圖片不再被丟掉。工具可以用 `withImages(text, images)` 回傳圖片 | 訊息只收文字；MCP 的圖片內容在 `mcp.ts` 被換成「未顯示」 |
 | 輸出上限 | `limits.maxOutputTokens`，呼叫模型時帶入 | 沒有對應的設定欄位 |
 | 思考內容 | 端點在串流裡提供思考內容（`reasoning_content`）時，即時送出 `reasoning.delta` 事件，並記在 `assistant.message` 的 `reasoning` 欄位。不會送回給模型 | 迴圈原本直接忽略這種片段 |
+| 工具內容的進度 | 模型產生工具呼叫的內容時（例如要寫入的整頁文字），送出 `toolcall.delta` 事件，只帶字數 | 迴圈原本忽略這種片段，介面在模型寫長內容時看起來像停住 |
 | 內建工具開關 | `builtinTools`：`true`（預設）、`false`、或只列出要保留的工具名稱 | 內建工具一律註冊 |
 
 圖片給模型的方式：使用者附的圖放在該則 user 訊息；工具回傳的圖放在「緊接在那一批工具結果之後」的一則 user 訊息，
@@ -32,4 +33,6 @@
 - 新增 `ingest.config.ts`（入庫服務的設定）與 `tools/kbtools.ts`（入庫用的自訂工具，走骨幹的 `defineTool` 擴充點，沒有改 `src/core/`）。
 - 刪除了範例 skill。
 - 新增 `test/images.test.ts`；`test/fixtures/echo-mcp.mjs` 多一個回傳圖片的工具。
-- 新增 `tools/modelclient.ts`：自訂連模型的方式（每個請求用新連線、無回應逾時後重試、記錄每個請求的時間）。透過設定的 `model` 欄位帶入，沒有改 `src/core/`。
+- 新增 `tools/modelclient.ts`：自訂連模型的方式（每個請求用新連線、無回應逾時、記錄每個請求的時間）。透過設定的 `model` 欄位帶入，沒有改 `src/core/`。
+
+- 兩份設定的 `limits.modelRetries` 都設為 0：模型沒回應或回應中斷時只由殼層接續重試（最多 2 次，畫面上看得到第幾次與原因）。兩層都重試時，等待時間會相乘。

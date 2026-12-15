@@ -61,6 +61,8 @@ export default defineConfig({
   limits: {
     maxOutputTokens, maxSteps: INGEST_MAX_STEPS, maxTurnMs: INGEST_MAX_MINUTES * MS_PER_MINUTE,
     maxTurnTokens: INGEST_MAX_STEPS * TOKENS_PER_STEP_BUDGET,
+    // 模型沒回應時不在這一層重試：由殼層接續重試並顯示在畫面上，兩層都重試會讓等待時間相乘。
+    modelRetries: 0,
   },
   // kb 的輸出本身有長度上限（來源一段最多 300 行），所以直接給模型，不截斷成「請另外讀檔」。
   context: { maxContextTokens, maxInlineToolOutputChars: KB_MAX_OUTPUT_CHARS, sendImages: env.DESKA_SEND_IMAGES !== '0' },

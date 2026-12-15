@@ -101,7 +101,8 @@ export default defineConfig({
   approval: { mode: 'ask', allow: ['wiki__*'] },
 
   // 用量上限跟著步數走，避免步數還沒到就先被用量擋下。
-  limits: { maxOutputTokens, maxSteps, maxTurnMs: maxTurnMinutes * MS_PER_MINUTE, maxTurnTokens: maxSteps * TOKENS_PER_STEP_BUDGET },
+  // modelRetries 設 0：模型沒回應時由殼層接續重試（看得到第幾次），兩層都重試會讓等待時間相乘。
+  limits: { maxOutputTokens, maxSteps, maxTurnMs: maxTurnMinutes * MS_PER_MINUTE, maxTurnTokens: maxSteps * TOKENS_PER_STEP_BUDGET, modelRetries: 0 },
   context: { maxContextTokens, maxInlineToolOutputChars, sendImages: env.DESKA_SEND_IMAGES !== '0' },
 
   server: { corsOrigins: env.DESKA_CORS_ORIGINS ? env.DESKA_CORS_ORIGINS.split(',') : [] },

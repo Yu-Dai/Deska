@@ -36,9 +36,13 @@ export type EventOf<T extends EventBody['type']> = Extract<AgentEvent, { type: T
 export type TextDeltaEvent = { type: 'text.delta'; text: string };
 export type ReasoningDeltaEvent = { type: 'reasoning.delta'; text: string };
 
+// 模型正在產生某個工具呼叫的內容（例如要寫入的整頁文字）。只帶字數，讓介面知道模型還在輸出。
+export type ToolCallDeltaEvent = { type: 'toolcall.delta'; chars: number };
+
 export type EphemeralEvent =
   | TextDeltaEvent
   | ReasoningDeltaEvent
+  | ToolCallDeltaEvent
   | { type: 'subagent.event'; subagentId: string; event: AgentEvent | TextDeltaEvent }
   | { type: 'fatal'; message: string };
 

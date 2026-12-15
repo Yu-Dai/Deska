@@ -69,6 +69,14 @@ KB_TIMEOUT_SECONDS = 300
 REPORT_CHARS = 1200
 # 模型回應到一半中斷（網路或閘道的問題）時，接續同一段對話再試幾次。接續不會重做已經完成的步驟。
 ERROR_RESUMES = 2
+# 重試前先等幾秒（第 1 次、第 2 次）：端點忙碌或限流時，馬上再送通常還是失敗。
+RESUME_DELAYS = (2.0, 8.0)
+RETRY_NOTE_CHARS = 200
+# 模型目前在做什麼（給介面顯示）。
+MODEL_WAITING, MODEL_THINKING, MODEL_WRITING, MODEL_CALLING, MODEL_TOOL, MODEL_RETRY = "waiting", "thinking", "writing", "calling", "tool", "retry"
+_DELTA_STATES = {"reasoning.delta": MODEL_THINKING, "text.delta": MODEL_WRITING, "toolcall.delta": MODEL_CALLING}
+THINKING_TAIL_CHARS = 160
+PROGRESS_NOTIFY_SECONDS = 1.0
 TROUBLE_CHARS = 700
 _INGEST_STATE_FILE = ".kb/ingest-state.json"
 _CREATE_NO_WINDOW = 0x08000000
@@ -295,6 +303,7 @@ class IngestManager:
         self._slots = threading.BoundedSemaphore(TOTAL_WORKER_LIMIT)
         self._skills: dict[str, skillparts.SkillParts] = {}
         self._last_trouble: dict[str, str] = {}
+        self._notified: dict[str, float] = {}
         self._stop_requests: set[str] = set()
         self._stopping = False
         self._load()
@@ -797,7 +806,7 @@ class IngestManager:
                         job.workers[:] = [item for item in job.workers if item is not row]
 
     def _phase(self, job: Job, worker: dict[str, Any], phase: str, source: str = "") -> None:
-        worker.update({"phase": phase, "source": source, "activity": "", "started_at": time.time()})
+        worker.update({"phase": phase, "source": source, "activity": "", "started_at": time.time(), "model_state": "", "model_note": "", "model_tail": ""})
         self._changed(job)
 
     # ---- 同時進行的草稿 ----
@@ -1215,41 +1224,68 @@ class IngestManager:
         last_seq, report, error, steps, resumes = 0, "", "", 0, 0
         calls_text: dict[Any, str] = {}
         self._last_trouble.pop(seat.key, None)
-        worker["activity"] = "等待模型回應"
-        self._changed(job)
+        worker["activity"] = ""
+        # 這一次向模型提問的統計：什麼時候送出、什麼時候收到第一個字、各種內容收到多少字。
+        ask = {"at": time.time(), "first": 0.0, "thinking": 0, "writing": 0, "calling": 0}
+        running_tools = 0
+        self._model_state(job, worker, MODEL_WAITING)
         while True:
             self._check_stop(job)
             try:
                 for event in client.stream_events(session["id"], after=last_seq):
                     last_seq = event.get("seq", last_seq)
                     kind = event.get("type")
-                    if kind == "assistant.message":
+                    if kind in _DELTA_STATES:
+                        piece = str(event.get("text", ""))
+                        count = int(event.get("chars", 0) or 0) if kind == "toolcall.delta" else len(piece)
+                        state = _DELTA_STATES[kind]
+                        if not ask["first"]:
+                            ask["first"] = time.time()
+                        ask[state] += count
+                        self._model_progress(job, worker, state, count, piece if kind == "reasoning.delta" else "")
+                    elif kind == "assistant.message":
                         if event.get("text"):
                             report = event["text"]
                         calls = event.get("toolCalls") or []
                         for call in calls:
                             calls_text[call.get("id")] = self._describe(call)
                         steps += 1
+                        now = time.time()
+                        log.info("ingest: [%s] 第 %d 步：%.1f 秒後收到第一個字，思考 %d 字、回覆 %d 字、工具內容 %d 字，共 %.1f 秒",
+                                 worker.get("label", ""), steps, (ask["first"] or now) - ask["at"], ask["thinking"], ask["writing"], ask["calling"], now - ask["at"])
                         worker["activity"] = f"第 {steps} 步：" + (self._describe(calls[-1]) if calls else "撰寫回報")
-                        self._changed(job)
+                        running_tools = len(calls)
+                        if calls:
+                            self._model_state(job, worker, MODEL_TOOL, self._describe(calls[0]))
+                        else:
+                            self._changed(job)
+                    elif kind == "tool.started":
+                        self._model_state(job, worker, MODEL_TOOL, calls_text.get(event.get("callId"), str(event.get("name", ""))), save=False)
                     elif kind == "tool.result":
                         output = str(event.get("output", ""))
                         if not event.get("ok", True) or "[錯誤]" in output or "結束碼 0]" not in output and "[kb 結束碼" in output:
                             self._last_trouble[seat.key] = f"{calls_text.get(event.get('callId'), event.get('name', ''))}\n{output[-TROUBLE_CHARS:]}"
+                        running_tools -= 1
+                        if running_tools <= 0:
+                            # 工具都做完了，接下來是把結果交回模型，等它的下一步。
+                            ask = {"at": time.time(), "first": 0.0, "thinking": 0, "writing": 0, "calling": 0}
+                            self._model_state(job, worker, MODEL_WAITING, save=False)
                     elif kind == "error":
                         error = event.get("message", "")
                     elif kind == "turn.finished":
                         reason = event.get("reason", "done")
                         if reason == "error" and resumes < ERROR_RESUMES:
+                            # 模型沒回應或回應中斷時，只在這裡重試（底層不重試），次數與原因都顯示在畫面上。
                             resumes += 1
+                            log.info("ingest: [%s] 模型回應中斷（%s），接續同一段對話重試第 %d 次（最多 %d 次）", worker.get("label", ""), error, resumes, ERROR_RESUMES)
+                            self._model_state(job, worker, MODEL_RETRY, f"模型回應中斷，重試第 {resumes} 次（最多 {ERROR_RESUMES} 次）：{error or '沒有說明原因'}"[:RETRY_NOTE_CHARS])
+                            self._wait(job, RESUME_DELAYS[min(resumes, len(RESUME_DELAYS)) - 1])
                             try:
                                 client.resume(session["id"])
                             except (ApiError, OSError):
                                 pass
                             else:
-                                log.info("ingest: 模型回應中斷（%s），接續同一段對話重試第 %d 次", error, resumes)
-                                worker["activity"] = f"模型回應中斷，重試第 {resumes} 次"
-                                self._changed(job)
+                                ask = {"at": time.time(), "first": 0.0, "thinking": 0, "writing": 0, "calling": 0}
                                 continue
                         text = report[-REPORT_CHARS:] + (f"\n（錯誤：{error}）" if reason == "error" and error else "")
                         return reason, text
@@ -1259,6 +1295,44 @@ class IngestManager:
                 if not seat.service.running:
                     return "error", "入庫服務意外結束"
                 time.sleep(1)
+
+    def _wait(self, job: Job, seconds: float) -> None:
+        """等一下再重試；等的時候仍然可以被停止。"""
+        until = time.time() + seconds
+        while time.time() < until:
+            self._check_stop(job)
+            time.sleep(0.2)
+
+    def _model_state(self, job: Job, worker: dict[str, Any], state: str, note: str = "", save: bool = True) -> None:
+        """模型目前在做什麼換了一種（等待、思考、回覆、執行工具、重試）：重新計時並通知介面。"""
+        now = time.time()
+        worker.update({"model_state": state, "model_since": now, "model_chars": 0, "model_last_at": now, "model_tail": "", "model_note": note})
+        self._notify(job, save)
+
+    def _model_progress(self, job: Job, worker: dict[str, Any], state: str, chars: int, piece: str) -> None:
+        """收到模型的一小段輸出：累計字數，介面最多一秒更新一次。"""
+        now = time.time()
+        switched = worker.get("model_state") != state
+        if switched:
+            worker.update({"model_state": state, "model_since": now, "model_chars": 0, "model_tail": "", "model_note": ""})
+        worker["model_chars"] = worker.get("model_chars", 0) + chars
+        worker["model_last_at"] = now
+        if piece:
+            worker["model_tail"] = (worker.get("model_tail", "") + piece)[-THINKING_TAIL_CHARS:]
+        # 換了一種狀態要馬上讓介面知道；同一種狀態只是字數增加，一秒通知一次就夠。
+        if switched or now - self._notified.get(job.id, 0.0) >= PROGRESS_NOTIFY_SECONDS:
+            self._notify(job, save=False)
+
+    def _notify(self, job: Job, save: bool) -> None:
+        self._notified[job.id] = time.time()
+        if save:
+            self._changed(job)
+            return
+        # 只是字數在跳：通知介面就好，不需要每次都把所有工作寫回磁碟。
+        try:
+            self._on_change(job)
+        except Exception:  # noqa: BLE001 - 介面更新失敗不能中斷入庫
+            log.exception("on_change 失敗")
 
 
 @dataclass
