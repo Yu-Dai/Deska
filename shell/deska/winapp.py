@@ -12,7 +12,7 @@ from typing import Any
 
 import webview
 
-from . import paths
+from . import appicon, paths
 from .bridge import Api
 from .hotkey import HotkeyListener
 from .shellcore import WINDOW_ADD, WINDOW_CHAT, WINDOW_INPUT, WINDOW_ORB, WINDOW_SETTINGS, WINDOW_VIEWER, ShellCore
@@ -27,7 +27,6 @@ FALLBACK_TASKBAR_HEIGHT = 48
 # 透明的浮動視窗一開始放在螢幕外：pywebview 為了讓透明效果生效，會在頁面開始載入時把視窗顯示出來，
 # 不管我們有沒有要求隱藏。放在螢幕外就不會閃一下；真正要顯示時再移到正確的位置。
 OFFSCREEN = -32000
-ICON_SIZES = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (256, 256)]
 _GWL_EXSTYLE = -20
 _WS_EX_TOOLWINDOW = 0x00000080
 _WS_EX_APPWINDOW = 0x00040000
@@ -83,20 +82,7 @@ def _on_any_screen(x: int, y: int, size: int) -> bool:
         return True
 
 
-def app_icon() -> str | None:
-    """視窗標題列與工作列用的圖示。Windows 要 .ico 格式，所以從 ui/assets/logo.png 轉一份放在使用者資料夾。
-    換了 logo.png 之後重新啟動就會跟著換。轉檔失敗時回傳 None，視窗會用預設圖示。"""
-    try:
-        from PIL import Image
-
-        source = paths.ui_dir() / "assets" / "logo.png"
-        target = paths.data_dir() / "app.ico"
-        if not target.exists() or target.stat().st_mtime < source.stat().st_mtime:
-            Image.open(source).convert("RGBA").save(target, format="ICO", sizes=ICON_SIZES)
-        return str(target)
-    except Exception:  # noqa: BLE001 - 圖示只是外觀，失敗不影響功能
-        log.warning("無法產生視窗圖示", exc_info=True)
-        return None
+app_icon = appicon.app_icon
 
 
 def _show_without_focus(window: Any) -> bool:

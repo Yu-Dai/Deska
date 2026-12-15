@@ -46,15 +46,34 @@ def install() -> str:
         return "右鍵選單只支援 Windows"
     import winreg
 
+    from .appicon import app_icon
+
+    icon = app_icon()
     try:
         for parent in _PARENTS:
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"{parent}\{_KEY_NAME}") as key:
                 winreg.SetValue(key, None, winreg.REG_SZ, MENU_LABEL)
+                # 選單項目左邊的圖示，和視窗用同一份（從 ui/assets/logo.png 轉出來的）。產生失敗就不顯示圖示。
+                if icon:
+                    winreg.SetValueEx(key, "Icon", 0, winreg.REG_SZ, icon)
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"{parent}\{_KEY_NAME}\command") as key:
                 winreg.SetValue(key, None, winreg.REG_SZ, launch_command())
     except OSError as err:
         return f"無法寫入登錄檔：{err}"
     return ""
+
+
+def refresh() -> None:
+    """Deska 啟動時呼叫：右鍵選單已經加入的話重寫一次，舊版加入的項目才會補上圖示，換了 logo 也會跟著換。"""
+    if not is_supported():
+        return
+    import winreg
+
+    try:
+        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"{_PARENTS[0]}\{_KEY_NAME}"))
+    except OSError:
+        return  # 沒有加入過，不主動加
+    install()
 
 
 def uninstall() -> str:

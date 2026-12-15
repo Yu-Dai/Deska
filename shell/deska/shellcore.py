@@ -70,6 +70,7 @@ class ShellCore:
 
     def start(self) -> None:
         kbmanager.ensure_config()
+        contextmenu.refresh()
         self._hotkey_error = self.ui.set_hotkey(self.settings.window.hotkey)
         if self.settings.model.is_configured:
             # 先把服務開起來，第一次提問就不用等。失敗不擋啟動，問題會顯示在設定頁。
