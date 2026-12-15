@@ -169,14 +169,24 @@
     head.type = 'button';
     head.setAttribute('aria-expanded', 'false');
     head.append(icon('i-chevron'), node('span', 'think-title', '思考過程'));
-    const body = node('div', 'think-body');
+    const body = node('div', 'think-body md');
     body.hidden = true;
+    const block = { box, head, body, text: '', final: false, timer: null };
     head.addEventListener('click', () => {
       body.hidden = !body.hidden;
       head.setAttribute('aria-expanded', String(!body.hidden));
+      // 收起時不排版（省時間），展開的當下才把目前的內容排出來。
+      if (!body.hidden) renderThink(block);
     });
     box.append(head, body);
-    return { box, head, body, text: '' };
+    return block;
+  }
+
+  // 思考內容和回覆一樣是 Markdown。收起時不排版；思考進行中每隔一小段時間排一次，不是每收到幾個字就排。
+  function renderThink(block) {
+    if (block.body.hidden) return;
+    DeskaRender.markdown(block.body, block.text, { final: block.final });
+    if (!block.final) block.body.scrollTop = block.body.scrollHeight;
   }
 
   function showThinking(text, replace) {
@@ -186,9 +196,10 @@
       // 思考區塊要排在這一輪的回覆草稿前面。
       if (state.draft) thread.insertBefore(state.think.box, state.draft); else append(state.think.box);
     }
-    state.think.text = replace ? text : state.think.text + text;
-    state.think.body.textContent = state.think.text;
-    if (!state.think.body.hidden) state.think.body.scrollTop = state.think.body.scrollHeight;
+    const block = state.think;
+    block.text = replace ? text : block.text + text;
+    if (block.body.hidden || block.timer) return;
+    block.timer = setTimeout(() => { block.timer = null; renderThink(block); }, DRAFT_RENDER_INTERVAL_MS);
   }
 
   function endThinking(finalText) {
@@ -200,7 +211,11 @@
     }
     const block = state.think || thinkBlock();
     if (!state.think) append(block.box);
-    block.body.textContent = text;
+    clearTimeout(block.timer);
+    block.timer = null;
+    block.text = text;
+    block.final = true;
+    renderThink(block);
     block.head.querySelector('.think-title').textContent = `思考過程（${text.length} 字）`;
     state.think = null;
   }

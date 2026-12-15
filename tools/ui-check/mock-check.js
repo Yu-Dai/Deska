@@ -76,6 +76,7 @@ const server = http.createServer((req, res) => {
   if (await page.locator('.think-body:visible').count() !== 0) problems.push('思考區塊應該預設收起');
   await thinks.last().locator('.think-head').click(); await page.waitForTimeout(100);
   if (!(await thinks.last().locator('.think-body').innerText()).includes('整理成一句話')) problems.push('展開後沒有顯示思考內容');
+  if (await thinks.last().locator('.think-body strong').count() !== 1 || await thinks.last().locator('.think-body li').count() !== 2) problems.push('思考內容沒有排版成 Markdown');
   await page.screenshot({ path: path.join(out, 'chat-think.png') });
   await thinks.last().locator('.think-head').click();
   if (await page.inputValue('#message') !== '') problems.push('送出後輸入框沒有清空');

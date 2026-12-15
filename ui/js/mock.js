@@ -99,7 +99,7 @@
     await wait(600);
     send({ seq: ++seq, type: 'tool.result', callId: 'x' + (seq - 1), name: 'wiki__SearchWiki', ok: true, output: '' });
     await wait(500);
-    const reply = '<think>查到了，整理成一句話回答。</think>這是示範回覆：實際使用時，這裡會是根據知識庫內容寫出的答案，並標出來源頁面。';
+    const reply = '<think>查到了，**整理成一句話**回答。\n\n- 先講結論\n- 再標來源</think>這是示範回覆：實際使用時，這裡會是根據知識庫內容寫出的答案，並標出來源頁面。';
     for (let i = 0; i < reply.length; i += 4) { send({ type: 'text.delta', text: reply.slice(i, i + 4) }); await wait(40); }
     send({ seq: ++seq, type: 'assistant.message', text: reply, toolCalls: [] });
     send({ seq: ++seq, type: 'turn.finished', reason: 'done' });

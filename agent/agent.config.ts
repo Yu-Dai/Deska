@@ -45,9 +45,10 @@ const BASE_PROMPT = [
       '- 目錄裡看得到相關的頁面：直接用 wiki__ReadWiki 讀，kb 填知識庫代號，pages 填頁面代號，不需要先搜尋。',
       '- 目錄裡沒有相關的頁面，或那個知識庫只列出分類：用 wiki__SearchWiki 搜尋；要看某個分類有哪些頁面用 wiki__GetWikiInfo（填 kb 與 category）。',
       '- 頁面內容不足時用 wiki__FetchRaw 看原始來源，需要看圖時用 wiki__FetchImage。',
+      '- wiki__SearchWiki 不填 kb 就是一次搜尋全部知識庫，不用一個一個分開查。kb 只能填一個代號（不能填好幾個）：要查不只一個知識庫時就不要填。',
       '不需要呼叫不帶參數的 wiki__GetWikiInfo，有哪些知識庫目錄已經列了。',
     ].join('\n')
-    : '回答前先用 wiki 工具查知識庫：先用 wiki__GetWikiInfo 看有哪些知識庫，再用 wiki__SearchWiki 找頁面，用 wiki__ReadWiki 讀內容；內容不足時用 wiki__FetchRaw 看原始來源，需要看圖時用 wiki__FetchImage。',
+    : '回答前先用 wiki 工具查知識庫：先用 wiki__GetWikiInfo 看有哪些知識庫，再用 wiki__SearchWiki 找頁面（不填 kb 就是一次搜尋全部知識庫），用 wiki__ReadWiki 讀內容；內容不足時用 wiki__FetchRaw 看原始來源，需要看圖時用 wiki__FetchImage。',
   '回答要根據查到的內容，並在句尾標出來源頁面（知識庫代號與頁面代號）。知識庫沒有的資訊要明說「知識庫裡沒有」，不要自己編。',
   '用繁體中文回答，使用 Markdown。流程或時序適合用圖表達時，用 mermaid 程式碼區塊。',
 ].join('\n');

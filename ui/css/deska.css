@@ -84,7 +84,8 @@ body.floating{background:transparent;overflow:hidden}
 .think-head:hover{background:var(--sunken);color:var(--ink-2)}
 .think-head .icon{width:12px;height:12px;transition:transform .12s;transform:rotate(-90deg)}
 .think-head[aria-expanded="true"] .icon{transform:none}
-.think-body{padding:8px 12px;border-left:2px solid var(--line-strong);color:var(--ink-2);font-size:13px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow-y:auto}
+.think-body{padding:8px 12px;border-left:2px solid var(--line-strong);color:var(--ink-2);font-size:13px;line-height:1.6;overflow-wrap:anywhere;max-height:320px;overflow-y:auto}
+.think-body.md h1,.think-body.md h2,.think-body.md h3,.think-body.md h4{font-size:13px}
 
 /* 程式碼上色：只用品牌代號，兩種主題都可讀 */
 .hljs-comment,.hljs-quote{color:var(--ink-3);font-style:italic}
