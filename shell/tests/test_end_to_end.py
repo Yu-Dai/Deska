@@ -293,3 +293,17 @@ def test_reasoning_effort_is_sent_only_when_configured(rig_factory):
     low.coordinator.submit("問題")
     low.wait()
     assert low.fake.requests[0]["body"]["reasoning_effort"] == "low"
+
+
+def test_subagents_are_offered_only_when_turned_on(rig_factory):
+    """設定頁打開「分頭查詢」才提供 delegate 工具與交辦的規則；預設關閉。"""
+    def tools_and_prompt(rig):
+        rig.coordinator.submit("問題")
+        rig.wait()
+        body = rig.fake.requests[0]["body"]
+        return [tool["function"]["name"] for tool in body.get("tools", [])], body["messages"][0]["content"]
+
+    names, prompt = tools_and_prompt(rig_factory(lambda body, index: {"text": "好"}))
+    assert "delegate" not in names and "什麼時候交辦給 subagent" not in prompt
+    names, prompt = tools_and_prompt(rig_factory(lambda body, index: {"text": "好"}, use_subagents=True))
+    assert "delegate" in names and "要讀超過 5 頁" in prompt

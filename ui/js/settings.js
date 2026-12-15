@@ -37,6 +37,7 @@
     el('m-context').value = model.context_length || '';
     el('m-output').value = model.max_output_tokens || '';
     el('m-images').checked = model.supports_images;
+    el('m-subagents').checked = model.use_subagents === true;
     el('m-prompt').value = model.custom_prompt;
     el('w-hotkey').value = win.hotkey;
     el('m-minutes').value = model.max_turn_minutes || '';
@@ -62,7 +63,7 @@
       model: {
         base_url: el('m-base-url').value, model: el('m-model').value, api_key: el('m-api-key').value,
         api_key_header: el('m-api-key-header').value, context_length: el('m-context').value,
-        max_output_tokens: el('m-output').value, supports_images: el('m-images').checked, custom_prompt: el('m-prompt').value,
+        max_output_tokens: el('m-output').value, supports_images: el('m-images').checked, use_subagents: el('m-subagents').checked, custom_prompt: el('m-prompt').value,
         max_turn_minutes: el('m-minutes').value, max_steps: el('m-steps').value, request_timeout_seconds: el('m-timeout').value, reasoning_effort: el('m-effort').value.trim().toLowerCase(), max_parallel_ingest: el('m-parallel').value, parallel_per_kb: el('m-per-kb').value,
       },
       window: { hotkey: el('w-hotkey').value, after_send: afterSend },

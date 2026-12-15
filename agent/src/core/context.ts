@@ -70,7 +70,43 @@ export type BuildOptions = {
   keepRecentToolResults: number;
   // 讀出圖片內容。沒給（或讀不到檔案）時，圖片改用一行文字說明，不送給模型。
   loadImage?: (ref: ImageRef) => Uint8Array | null;
+  // 見 ContextLimits.elideToolInputs。
+  elideToolInputs?: Record<string, string[]>;
+  keepRecentToolInputs?: number;
 };
+
+function elidedNote(value: string): string {
+  return `[這段內容已經送出並處理完成，為了節省上下文在這裡省略，共 ${value.length} 字。需要時重新讀取]`;
+}
+
+// 找出哪些工具呼叫的輸入可以省略：設定裡有列、已經成功完成、而且不是最近的幾次。回傳「訊息序號:呼叫編號」。
+function elidableCalls(visible: readonly AgentEvent[], options: BuildOptions): Set<string> {
+  const fields = options.elideToolInputs;
+  if (!fields || Object.keys(fields).length === 0) return new Set();
+  const waiting = new Map<string, string>();
+  const finished: string[] = [];
+  for (const event of visible) {
+    if (event.type === 'assistant.message') {
+      for (const call of event.toolCalls) if (fields[call.name]) waiting.set(call.id, `${event.seq}:${call.id}`);
+    } else if (event.type === 'tool.result') {
+      const key = waiting.get(event.callId);
+      if (key === undefined) continue;
+      waiting.delete(event.callId);
+      if (event.ok) finished.push(key);
+    }
+  }
+  const keep = Math.max(0, options.keepRecentToolInputs ?? 0);
+  return new Set(keep > 0 ? finished.slice(0, -keep) : finished);
+}
+
+function elideInput(input: Record<string, unknown>, fields: string[]): Record<string, unknown> {
+  const copy: Record<string, unknown> = { ...input };
+  for (const field of fields) {
+    const value = copy[field];
+    if (typeof value === 'string' && value.length > 0) copy[field] = elidedNote(value);
+  }
+  return copy;
+}
 
 function imageParts(refs: readonly ImageRef[] | undefined, options: BuildOptions): { parts: any[]; skipped: number } {
   const parts: any[] = [];
@@ -92,6 +128,7 @@ export function buildMessages(events: readonly AgentEvent[], options: BuildOptio
   const visible = events.filter((e) => e.seq > (compaction?.uptoSeq ?? 0));
   const resultCount = visible.filter((e) => e.type === 'tool.result').length;
   const trimBelow = options.trimOldToolResults ? resultCount - options.keepRecentToolResults : 0;
+  const elidable = elidableCalls(visible, options);
 
   const messages: ModelMessage[] = [];
   if (compaction) messages.push({ role: 'user', content: SUMMARY_HEADER + compaction.summary });
@@ -116,7 +153,8 @@ export function buildMessages(events: readonly AgentEvent[], options: BuildOptio
       const parts: any[] = [];
       if (event.text) parts.push({ type: 'text', text: event.text });
       for (const call of event.toolCalls) {
-        const input = call.input !== null && typeof call.input === 'object' ? call.input : {};
+        const raw = call.input !== null && typeof call.input === 'object' ? (call.input as Record<string, unknown>) : {};
+        const input = elidable.has(`${event.seq}:${call.id}`) ? elideInput(raw, options.elideToolInputs?.[call.name] ?? []) : raw;
         parts.push({ type: 'tool-call', toolCallId: call.id, toolName: call.name, input });
       }
       if (parts.length > 0) messages.push({ role: 'assistant', content: parts });

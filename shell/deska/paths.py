@@ -55,11 +55,6 @@ def kb_cli_script() -> Path:
     return wiki_dir() / "src" / "cli" / "kb.js"
 
 
-def wiki_skills_dir() -> Path:
-    """llm-wiki 內附的 skill（wiki-maintain），入庫服務會載入。"""
-    return wiki_dir() / "skills"
-
-
 def tomd_dir() -> Path:
     """to-markdown 轉檔技能的位置（MySkill_Repo 的 to-markdown 資料夾）。"""
     override = os.environ.get("DESKA_TOMD")

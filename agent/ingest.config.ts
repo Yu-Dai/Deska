@@ -30,13 +30,12 @@ const maxContextTokens = contextLength
   : DEFAULT_MAX_CONTEXT_TOKENS;
 
 const SYSTEM_PROMPT = [
-  '你負責維護一個 LLM Wiki 知識庫。每次的任務會附上你要遵守的「規則」與你這個角色的步驟，照著做。',
-  '步驟是為有終端機的環境寫的。這裡沒有終端機，也沒有一般的讀檔寫檔工具，所以有四點不同：',
-  '1. 所有 kb 指令都用 kb 工具執行，args 填 kb 後面的部分。kb 已經安裝好、一定可以用，不需要先執行 kb --help 確認。知識庫位置已經固定，不要加 --kb。',
-  '2. 知識庫裡的檔案用 read_page 讀，路徑從知識庫根目錄寫起：SCHEMA.md、index.md、wiki/<分類>/<名稱>.md。不要寫絕對路徑，也不要猜資料夾在哪裡。',
-  '3. 新增或修改頁面用 write_page（一次寫整個檔案），列出頁面用 list_pages。來源（raw/）的內容由 kb ingest start、kb ingest part、kb resolve 提供。',
-  '4. 你沒有辦法開 subagent，也不需要：任務已經指定你要做哪一件事，只做那一件。',
-  '只寫來源裡有的內容。kb 的輸出會告訴你下一步，照輸出的「下一步」做。',
+  '你負責維護一個 LLM Wiki 知識庫。每次的任務會說明要做哪一件事，只做那一件。需要的資料通常已經附在任務裡，不用再讀一次。',
+  '工具：',
+  '- kb：執行 kb 指令，args 填 kb 後面的部分。知識庫位置已經固定，不要加 --kb，也不需要先執行 kb --help。',
+  '- read_page、write_page、list_pages：讀、寫（一次寫整個檔案）、列出頁面。路徑從知識庫根目錄寫起：wiki/<分類>/<名稱>.md。',
+  '規則：只能新增或修改 wiki/ 裡的頁面；不要改 index.md、log.md、.kb/、raw/；不要執行 git；只寫來源裡有的內容，不確定的不要寫。',
+  'kb 的輸出會告訴你下一步或怎麼修正，照著做。',
 ].join('\n');
 
 export default defineConfig({
@@ -65,5 +64,9 @@ export default defineConfig({
     modelRetries: 0,
   },
   // kb 的輸出本身有長度上限（來源一段最多 300 行），所以直接給模型，不截斷成「請另外讀檔」。
-  context: { maxContextTokens, maxInlineToolOutputChars: KB_MAX_OUTPUT_CHARS, sendImages: env.DESKA_SEND_IMAGES !== '0' },
+  // 寫好的頁面不用每一步都整頁重送：成功寫入後，較早的 write_page 內容在之後的請求裡改成一行說明（最近兩次保留，方便接著修改）。
+  context: {
+    maxContextTokens, maxInlineToolOutputChars: KB_MAX_OUTPUT_CHARS, sendImages: env.DESKA_SEND_IMAGES !== '0',
+    elideToolInputs: { write_page: ['content'] },
+  },
 });

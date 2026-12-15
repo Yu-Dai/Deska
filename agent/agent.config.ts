@@ -67,6 +67,21 @@ const maxInlineToolOutputChars = Math.max(
 
 const customPrompt = (env.DESKA_CUSTOM_PROMPT ?? '').trim();
 
+const subagentsEnabled = env.DESKA_SUBAGENTS === '1';
+const SUBAGENT_PROMPT = [
+  '你負責替主對話查知識庫，把查到的內容整理成摘要交回去。只做交辦的這一件事。',
+  '用 wiki__ReadWiki 讀頁面（kb 填知識庫代號，pages 填頁面代號），找不到再用 wiki__SearchWiki；頁面內容不足時用 wiki__FetchRaw 看原始來源。',
+  '回報裡每一項事實後面都標出來源頁面（知識庫代號與頁面代號）。知識庫裡沒有的要明說沒有，不要自己補。',
+].join('\n');
+// 什麼時候該交辦寫得很具體：模型自己判斷時容易派太多，或一兩頁的小問題也派出去。
+const DELEGATE_RULES = [
+  '## 什麼時候交辦給 subagent',
+  '- 要讀超過 5 頁，或要看好幾段原始來源（wiki__FetchRaw）才能回答：把「讀哪些頁面、要找什麼」交辦出去，只收回摘要。',
+  '- 要比對兩個以上的知識庫：每個知識庫交辦一個，同時進行。',
+  '- 一兩頁就能回答的問題自己查，不要交辦。',
+  '交辦時 goal 寫清楚要回答的問題，context 寫上知識庫代號與要讀的頁面代號，expectedOutput 要求每一項事實都標出來源頁面。',
+].join('\n');
+
 // wiki MCP 由 Deska 內附的 llm-wiki 提供。沒設定路徑時不掛，服務仍可啟動（純聊天）。
 const wikiServer = env.DESKA_WIKI_MCP
   ? {
@@ -84,6 +99,7 @@ export default defineConfig({
   // 目錄放在最後面：前面的守則比較短，不會被長目錄擠到看不見。
   systemPrompt: [
     BASE_PROMPT,
+    subagentsEnabled ? DELEGATE_RULES : '',
     customPrompt ? `## 使用者的額外指示\n${customPrompt}` : '',
     catalog ? `# 知識庫目錄\n\n${catalog}` : '',
   ].filter(Boolean).join('\n\n'),
@@ -95,7 +111,10 @@ export default defineConfig({
   // 不提供寫檔與執行指令。
   builtinTools: ['read_file', 'list_dir'],
   mcpServers: wikiServer,
-  subagents: { enabled: false },
+  // 預設關閉。設定頁打開後，模型可以把「要讀很多頁」的查詢交給 subagent，只收回摘要，主對話的上下文不會被塞滿。
+  subagents: subagentsEnabled
+    ? { enabled: true, maxParallel: 3, maxPerTurn: 6, types: { general: { description: '查知識庫並交回摘要。可以使用所有 wiki 工具。', systemPrompt: SUBAGENT_PROMPT } } }
+    : { enabled: false },
 
   // wiki MCP 是唯讀的，不需要每次詢問。
   approval: { mode: 'ask', allow: ['wiki__*'] },

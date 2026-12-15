@@ -1,0 +1,280 @@
+"""交給模型的任務文字，以及由程式事先取好、直接附在任務裡的資料。
+
+原則：模型每多來回一次，就要把整段對話重讀一遍。內容固定、不需要模型判斷的步驟（開始處理來源、讀完每一段、
+讀 SCHEMA.md、把頁面引用的原文取出來）由程式先做好附上，模型拿到任務的第一步就能開始寫或開始比對。
+任務只寫當下要做的事。共通的規則寫在入庫服務的系統提示裡（agent/ingest.config.ts），這裡不重複。
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+Kb = Callable[..., "tuple[int, str]"]
+
+# 來源超過這麼多行就不處理：一段對話裝不下，寫出來的頁面也顧不到全部內容。
+MAX_SOURCE_LINES = 5000
+# 沒有設定上下文長度時，入庫服務用的上限（和 agent/ingest.config.ts 的 DEFAULT_MAX_CONTEXT_TOKENS、CONTEXT_SAFETY_RATIO 一致）。
+DEFAULT_CONTEXT_TOKENS = 60_000
+CONTEXT_SAFETY_RATIO = 0.75
+# 附在任務裡的資料最多用掉上下文的一半，其餘留給模型寫頁面與來回修正。
+ATTACH_SHARE = 0.5
+# 一個 token 大約幾個字。中文接近 1、程式碼接近 3 到 4，取保守的值，寧可少附一點。
+CHARS_PER_TOKEN = 1.5
+MIN_BUDGET_CHARS = 6_000
+# 一份來源最多為幾頁各加一題檢索測試。
+TESTS_PER_SOURCE = 2
+
+AUTHOR_TASK = (
+    "請把來源 `{source}` 整理成知識庫頁面。只處理這一份。\n"
+    "這份來源已經開始處理：kb ingest start 已經執行過，不要再執行。它的輸出附在最後，照裡面「你要做的事」做。\n"
+    "做到 kb ingest commit 顯示「ingest 完成」為止。連續 3 次沒通過時，執行 kb ingest abort，回報失敗與最後一次的錯誤訊息。\n"
+    "完成後只回報這幾項：新增的頁面代號、修改的頁面代號、成功或失敗、沒解決的問題。"
+)
+CHECK_TASK = (
+    "請對照原文檢查頁面 `wiki/{page}.md`（它是整理 {source} 時寫的）。頁面內容和它引用的原文都附在最後，不用再讀一次。\n"
+    "找這三種問題：\n"
+    "- 頁面寫的內容，在引用的原文裡找不到依據。\n"
+    "- 頁面寫的數值、名稱、步驟順序與原文不一致。\n"
+    "- 來源引用指到的位置與頁面內容無關。\n"
+    "有問題就用 write_page 把整頁改好寫回：刪掉沒有依據的內容，把不一致的地方改成與原文相同，把引用改到正確的位置。"
+    "只能依原文修正，不要補充原文沒有的內容。有修改就執行 kb commit \"檢查 {page}：<一句話說明修正了什麼>\"。沒有問題就不要寫頁面。\n"
+    "附上的原文不夠判斷時，才用 kb resolve <來源引用> 讀其他段落。只檢查這一頁。\n"
+    "{test}"
+    "完成後只回報：修正了什麼（哪一句、為什麼）{test_report}、沒解決的問題。沒有修正就回報「沒有需要修正的地方」。"
+)
+TEST_NOTE = (
+    "檢查完後為這一頁加一題檢索測試，關鍵字用使用者實際會問的詞：kb test add --terms \"<關鍵字>,<關鍵字>\" --expect {page} --rank 3\n"
+    "它說這題現在不會通過時，在這一頁的 keywords 或 aliases 補上關鍵字，執行 kb commit \"補關鍵字\"，再加一次。\n"
+)
+
+BUNDLE_NOTE = (
+    "\n這份來源屬於一整包互相引用的檔案。整包的概觀頁（{overview}）附在後面。\n"
+    "這一組（{group}）要寫清楚的重點：{focus}\n"
+    "看不懂的函式或型別定義在別的檔案時，先看後面附的「其他檔案的摘要」；還需要細節才用 kb search --grep \"<名稱>\" --scope raw 找出它在哪個檔案的哪幾行，"
+    "再用 kb resolve raw/<檔案>:L起-L迄 讀那一段。\n"
+    "{shared}"
+)
+SHARED_NOTE = (
+    "共用主題的分工（整包只寫一次）：\n{lines}\n"
+    "由別組寫的主題：不要為它另開頁面，也不要重寫它的內容。那一頁已經存在時（list_pages 看得到）用 [[頁面代號]] 連過去；"
+    "還不存在時只用文字提到主題名稱，不要寫連結。\n"
+)
+SUMMARY_TASK = (
+    "請讀下面附的檔案，交回一份摘要。這份摘要是給另一個人排分工用的，他不會讀這些檔案，只看你的摘要。\n"
+    "不要寫頁面，不要執行 kb ingest。檔案內容已經附上；標示「沒有附完」的檔案，需要時用 kb resolve raw/<檔案>:L起-L迄 讀後面的部分。\n"
+    "只回覆下面這五項，每項一到三行，全部加起來不超過 600 字，只寫檔案裡看得到的內容：\n"
+    "用途：這些檔案在做什麼。\n"
+    "提供：給別的檔案用的函式、結構、常數（最多 8 個，寫名稱與一句話）。\n"
+    "依賴：用到了哪些別的檔案的什麼東西。\n"
+    "共用主題：別的檔案可能也會講到的主題（核心結構、共同的流程）。沒有寫「無」。\n"
+    "流程：這些檔案參與了哪些跨檔案的流程，從哪個函式進來、交給誰。沒有寫「無」。\n\n"
+    "要讀的檔案：{files}"
+)
+PLAN_TASK = (
+    "這次要整理的是一整包互相引用的檔案，共 {count} 個。你現在只做兩件事：寫一頁概觀，然後排出分工。不要整理個別檔案。\n"
+    "需要的資料都附在最後：程式自動產生的「套件地圖」（{map}，已經執行過 kb ingest start，不要再執行）、每一組檔案的摘要、這個知識庫的 SCHEMA.md。"
+    "不用自己讀檔案；摘要真的不夠時，最多用 kb resolve raw/<檔案>:L起-L迄 看 {peek} 個檔案。\n\n"
+    "第一件：寫概觀頁\n"
+    "1. 寫一頁 type: summary 的概觀頁：這包東西是什麼、分成哪些模組、模組之間怎麼互相呼叫或傳資料。"
+    "sources 引用 {map} 的章節（例如 {map}#1. 檔案清單），讀過的檔案也可以引用（raw/<檔案>:L起-L迄）。只寫地圖、摘要與你讀到的內容，不確定的不要寫。\n"
+    "2. 執行 kb ingest commit，做到顯示「ingest 完成」。\n\n"
+    "第二件：排分工\n"
+    "3. 呼叫 submit_plan。\n"
+    "- groups：把下面的檔案分組。之後每一組由一段獨立的對話整理，各組同時進行、彼此看不到對方，所以關係密切的檔案要放同一組。"
+    "每個檔案都要剛好在一組。下面是程式照固定規則先分好的，沒有更好的分法就照用。\n"
+    "- shared：好幾組都會提到的共用主題（核心結構、共用的函式庫、共同的流程）。每個主題指定一個頁面代號與負責的組，其他組只連過去、不重寫。沒有就留空。\n"
+    "- flows：跨好幾個檔案、值得從頭到尾走一遍的流程，最多 {flows} 條。沒有就留空。\n"
+    "submit_plan 說不合格時，照訊息修正再交一次。\n\n"
+    "完成後只回報：概觀頁的代號、分了幾組、有哪些共用主題與流程。\n\n"
+    "這一批檔案與先分好的組：\n{groups}"
+)
+MERGE_TASK = (
+    "你要把一份已經寫好、檢查過的草稿併進知識庫。來源是 `{source}`，已經執行過 kb ingest start，不要再執行一次。\n"
+    "下面這些頁面，知識庫裡已經有另一個版本（另一份來源同時寫的）。草稿的版本附在最後。\n"
+    "一頁一頁處理：用 read_page 讀知識庫裡現在的版本，和草稿的版本合成一頁，用 write_page 寫回同一個路徑。\n"
+    "- 兩邊的內容都要保留，重複的句子只留一份。\n"
+    "- sources、keywords、aliases 兩邊的都要保留。\n"
+    "- 不要加入兩邊都沒有的內容，不要寫 updated 欄位。\n"
+    "全部處理完後執行 kb ingest commit，有 [錯誤] 就照訊息修正到通過。連續 3 次沒通過就停下來，回報最後一次的錯誤訊息。\n"
+    "完成後只回報：合併了哪些頁面、沒解決的問題。"
+)
+FIX_TASK = (
+    "你要把一份已經寫好、檢查過的草稿併進知識庫。來源是 `{source}`，頁面已經放進 wiki/，也執行過 kb ingest start，不要再執行一次。\n"
+    "執行 kb ingest commit 時沒有通過，訊息附在最後。照每一項的「正確寫法」修改頁面，再執行 kb ingest commit，直到通過。\n"
+    "只修正訊息指出的問題，不要改其他內容。連續 3 次沒通過就停下來，回報最後一次的錯誤訊息。\n"
+    "完成後只回報：修正了什麼、沒解決的問題。"
+)
+FLOW_TASK = (
+    "請把一條跨多個檔案的流程從頭到尾走一遍，寫成一頁。流程：{title}\n起點：{start}\n線索：{hint}\n"
+    "整包的概觀頁（{overview}）附在最後，頁面的格式照它寫。\n"
+    "1. 從起點開始：用 kb search --grep \"<函式名>\" --scope raw 找出函式定義在哪個檔案的哪幾行，用 kb resolve raw/<檔案>:L起-L迄 讀那一段，"
+    "再順著它呼叫的下一個函式往下走。\n"
+    "2. 寫一頁 type: howto 的頁面，照順序寫出每一步：在哪個檔案的哪個函式、做了什麼、把什麼交給下一步。"
+    "每一步都要在 sources 有對應的引用（raw/<檔案>:L起-L迄）。\n"
+    "3. 提到已經有頁面的模組或主題時，用 [[頁面代號]] 連過去（用 list_pages 看有哪些頁面）。\n"
+    "4. 只寫你實際讀到的程式碼。找不到定義、走不下去時就寫到那裡為止，並在回報裡說明。\n"
+    "5. 執行 kb commit \"流程走查：{title}\"，有 [錯誤] 就照訊息修正到通過。\n"
+    "完成後只回報：頁面代號、走過哪些檔案與函式、沒解決的問題。"
+)
+REVIEW_TASK = (
+    "這一批來源已經整理完。它們是同時寫的，寫的時候彼此看不到對方。請做一次總檢查，只看下面列出的頁面。\n"
+    "1. 用 read_page 把這些頁面讀過一遍。\n"
+    "2. 找重複：兩頁講的是同一件事（同一個東西、同一個觀念、同一組步驟）。把內容併到其中一頁，"
+    "兩邊的內容與 sources、keywords、aliases 都保留，重複的句子只留一份；用 delete_page 刪掉另一頁，"
+    "並把其他頁面裡指向被刪頁面的 [[連結]] 改成留下的那一頁。只是主題相關、內容不同的頁面不算重複，不要合併。\n"
+    "3. 補連結：一頁提到的東西在另一頁有專門的說明，卻沒有 [[連結]] 時補上。{extra}\n"
+    "4. 不要新增來源沒有的內容，不要改寫沒有問題的句子，不要寫 updated 欄位。\n"
+    "5. 有修改就執行 kb commit \"總檢查：<一句話說明>\"，有 [錯誤] 就照訊息修正到通過"
+    "（檢索測試指向被刪除的頁面時，用 kb test remove <題號> 移除那一題）。沒有需要改的就不用 commit。\n"
+    "完成後只回報：合併了哪些頁面、補了哪些連結、沒解決的問題。\n\n要看的頁面：\n{pages}"
+)
+
+
+class BriefError(Exception):
+    """事先替模型準備資料時出了問題（例如來源無法開始處理）。訊息直接給使用者看。"""
+
+
+def budget_chars(context_length: int | None, max_output_tokens: int | None) -> int:
+    """任務裡最多可以附多少字的資料。依設定頁的上下文長度計算，和入庫服務算上限的方式一致。"""
+    tokens = max(1_000, int(context_length * CONTEXT_SAFETY_RATIO) - (max_output_tokens or 0)) if context_length else DEFAULT_CONTEXT_TOKENS
+    return max(MIN_BUDGET_CHARS, int(tokens * ATTACH_SHARE * CHARS_PER_TOKEN))
+
+
+@dataclass
+class Started:
+    text: str            # 要附在任務裡的 kb ingest start 輸出（已經併入後面各段）
+    lines: int = 0
+    parts: int = 1
+    attached: int = 1    # 附上了前幾段
+
+
+_START_HEAD = re.compile(r"^開始處理來源：.+?（共 (\d+) 行，分 (\d+) 段）")
+_NEXT_STEP = re.compile(r"\n*下一步：[^\n]*\s*$")
+
+
+def start_source(kb: Kb, root: str, source: str, budget: int) -> Started:
+    """替模型執行 kb ingest start，並把來源的其餘各段一起讀好。裝不下的段落留給模型自己用 kb ingest part 讀。
+
+    輸出的開頭不是「開始處理來源」時（例如來源有新版，kb 走的是更新流程），原樣交給模型照 kb 的指示做。
+    """
+    code, output = kb(root, "ingest", "start", source)
+    if code != 0:
+        raise BriefError(f"kb ingest start {source} 沒有成功：\n{output.strip()[-700:]}")
+    head = _START_HEAD.match(output)
+    if not head:
+        return Started(text=output.strip())
+    lines, parts = int(head[1]), int(head[2])
+    if lines > MAX_SOURCE_LINES:
+        kb(root, "ingest", "abort")
+        raise BriefError(f"來源太長：共 {lines} 行，上限是 {MAX_SOURCE_LINES} 行。請把它拆成幾份再加入")
+    text = _NEXT_STEP.sub("", output)
+    attached = 1
+    for number in range(2, parts + 1):
+        code, part = kb(root, "ingest", "part", str(number))
+        part = _NEXT_STEP.sub("", part).strip()
+        if code != 0 or len(text) + len(part) > budget:
+            break
+        text += "\n\n" + part
+        attached = number
+    if attached == parts:
+        reading = f"2. 讀完下面的來源內容。全部 {parts} 段都附在下面，不用再執行 kb ingest part。" if parts > 1 else ""
+        text += "\n\n下一步：在 wiki/ 寫好頁面後執行 kb ingest commit。"
+    else:
+        rest = f"kb ingest part {parts}" if attached + 1 == parts else f"kb ingest part {attached + 1} … kb ingest part {parts}"
+        reading = f"2. 讀完來源內容。下面附了第 1 到 {attached} 段，其餘用 {rest} 讀取，全部讀完再動手寫。"
+        text += f"\n\n下一步：kb ingest part {attached + 1} 讀取下一段（共 {parts} 段，前 {attached} 段已經附在上面）。"
+    rewritten = []
+    for line in text.split("\n"):
+        if line.startswith("1. 先讀 SCHEMA.md"):
+            line = "1. 這個知識庫的分類方式與用語（SCHEMA.md）附在最後，不用再讀。"
+        elif line.startswith("2. 讀完下面的來源內容") and reading:
+            line = reading
+        rewritten.append(line)
+    return Started(text="\n".join(rewritten).strip(), lines=lines, parts=parts, attached=attached)
+
+
+def schema_text(root: str) -> str:
+    try:
+        return (Path(root) / "SCHEMA.md").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def author_task(source: str, started: Started, schema: str, note: str = "") -> str:
+    sections = [AUTHOR_TASK.format(source=source) + note]
+    sections.append(f"== kb ingest start {source} 的輸出 ==\n{started.text}")
+    if schema:
+        sections.append(f"== SCHEMA.md（這個知識庫的分類方式與用語）==\n{schema}")
+    return "\n\n".join(sections)
+
+
+def page_sources(text: str) -> list[str]:
+    """頁面開頭 sources 欄位列的來源引用。"""
+    lines = text.split("\n")
+    if not lines or lines[0].strip() != "---":
+        return []
+    found, inside = [], False
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        if re.match(r"^sources\s*:", line):
+            inside = True
+            continue
+        if inside:
+            item = re.match(r"^\s+-\s+(.+?)\s*$", line)
+            if not item:
+                inside = False
+                continue
+            found.append(item[1].strip().strip("\"'"))
+    return found
+
+
+def check_task(kb: Kb, root: str, page: str, source: str, budget: int, with_test: bool) -> str | None:
+    """檢查一頁的任務：附上頁面內容與它引用的每一段原文。頁面不存在時回傳 None。"""
+    try:
+        text = (Path(root) / "wiki" / f"{page}.md").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    task = CHECK_TASK.format(page=page, source=source, test=TEST_NOTE.format(page=page) if with_test else "",
+                             test_report="、加了哪一題檢索測試" if with_test else "")
+    sections = [task, f"== 頁面 wiki/{page}.md ==\n{text.strip()}"]
+    used, skipped, seen = len(text), [], set()
+    for reference in page_sources(text):
+        if reference in seen:
+            continue
+        seen.add(reference)
+        code, excerpt = kb(root, "resolve", reference)
+        excerpt = excerpt.rstrip()
+        if code != 0:
+            sections.append(f"== 引用 {reference}：kb resolve 找不到這個位置 ==\n{excerpt[-400:]}")
+        elif used + len(excerpt) > budget:
+            skipped.append(reference)
+        else:
+            used += len(excerpt)
+            sections.append(f"== 引用 {reference} 指到的原文 ==\n{excerpt}")
+    if skipped:
+        sections.append("這些引用的原文太長沒有附上，需要時用 kb resolve 讀：\n" + "\n".join(f"- {item}" for item in skipped))
+    return "\n\n".join(sections)
+
+
+def files_text(raw_dir: Path, names: list[str], budget: int) -> str:
+    """把一組檔案的內容附上（左邊標行數）。總長超過上限時，每個檔案平均分配，沒有附完的標示出來。"""
+    share = max(1_000, budget // max(1, len(names)))
+    sections = []
+    for name in names:
+        try:
+            lines = (raw_dir / name).read_text(encoding="utf-8", errors="replace").split("\n")
+        except OSError as err:
+            sections.append(f"== raw/{name}：讀不到（{err}）==")
+            continue
+        shown, used = [], 0
+        for number, line in enumerate(lines, start=1):
+            used += len(line) + 7
+            if used > share:
+                break
+            shown.append(f"{number:5d}  {line}")
+        note = "" if len(shown) == len(lines) else f"，沒有附完：這裡只有第 1-{len(shown)} 行"
+        sections.append(f"== raw/{name}（共 {len(lines)} 行{note}）==\n" + "\n".join(shown))
+    return "\n\n".join(sections)

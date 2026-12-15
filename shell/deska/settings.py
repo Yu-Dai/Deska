@@ -37,6 +37,8 @@ class ModelSettings:
     supports_images: bool = True
     # 請求裡帶的思考程度（reasoning_effort）。留空就不帶，由模型端自己決定。
     reasoning_effort: str = ""
+    # 問答時讓模型把「要讀很多頁」的查詢交給 subagent，只收回摘要。預設關閉。
+    use_subagents: bool = False
     # 一個問題最多做多久、最多呼叫模型幾次。超過就停下來，可以在對話中請它繼續。
     max_turn_minutes: int | None = DEFAULT_MAX_TURN_MINUTES
     max_steps: int | None = DEFAULT_MAX_STEPS

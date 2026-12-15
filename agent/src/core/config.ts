@@ -37,6 +37,10 @@ export type ContextLimits = {
   maxInlineToolOutputChars: number;
   // 模型不支援圖片輸入時設為 false：圖片不會送給模型，改用一行文字說明。
   sendImages: boolean;
+  // 工具名稱 → 欄位名稱。這些工具呼叫成功之後，呼叫時帶的這幾個欄位（例如寫檔工具的整份內容）在之後的請求裡改成一行說明，
+  // 不再每一步都重送。最近的 keepRecentToolInputs 次呼叫保留原樣，方便模型接著修改。
+  elideToolInputs?: Record<string, string[]>;
+  keepRecentToolInputs: number;
 };
 
 export type SubagentType = {
@@ -110,6 +114,7 @@ export const DEFAULT_CONTEXT_LIMITS: ContextLimits = {
   keepRecentMessages: 8,
   maxInlineToolOutputChars: 8_000,
   sendImages: true,
+  keepRecentToolInputs: 2,
 };
 
 export const DEFAULT_SERVER: ServerConfig = { port: 4317, corsOrigins: [] };

@@ -172,6 +172,7 @@ function buildOptions(deps: LoopDeps, trimOldToolResults: boolean): BuildOptions
   return {
     trimOldToolResults,
     keepRecentToolResults: context.keepRecentToolResults,
+    ...(context.elideToolInputs ? { elideToolInputs: context.elideToolInputs, keepRecentToolInputs: context.keepRecentToolInputs } : {}),
     ...(context.sendImages ? { loadImage: (ref) => deps.store.readImage(ref) } : {}),
   };
 }

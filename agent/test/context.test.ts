@@ -140,3 +140,31 @@ test('超過 context 上限時先摘要，摘要存成新事件，舊事件不�
     await h.cleanup();
   }
 });
+
+test('buildMessages：已經成功寫入的內容在之後的請求裡省略，最近幾次與失敗的保留原樣', () => {
+  const write = (id: string, content: string) => ({ id, name: 'write_page', input: { path: `wiki/${id}.md`, content } });
+  const usage = { inputTokens: null, outputTokens: null };
+  const done = (callId: string, ok: boolean): EventBody => ({ type: 'tool.result', callId, name: 'write_page', ok, output: ok ? '已寫入' : '寫不進去', durationMs: 1 });
+  const events = sequence([
+    { type: 'user.message', text: '寫三頁' },
+    { type: 'assistant.message', text: '', toolCalls: [write('a', '甲'.repeat(500))], usage, finishReason: 'tool-calls' },
+    done('a', true),
+    { type: 'assistant.message', text: '', toolCalls: [write('b', '乙'.repeat(500))], usage, finishReason: 'tool-calls' },
+    done('b', false),
+    { type: 'assistant.message', text: '', toolCalls: [write('c', '丙'.repeat(500))], usage, finishReason: 'tool-calls' },
+    done('c', true),
+    { type: 'assistant.message', text: '', toolCalls: [write('d', '丁'.repeat(500))], usage, finishReason: 'tool-calls' },
+  ]);
+  const inputs = (options: Parameters<typeof buildMessages>[1]) => buildMessages(events, options)
+    .filter((m) => m.role === 'assistant').map((m) => (m.content as any[])[0].input as { path: string; content: string });
+
+  const elided = inputs({ trimOldToolResults: false, keepRecentToolResults: 5, elideToolInputs: { write_page: ['content'] }, keepRecentToolInputs: 1 });
+  assert.match(elided[0].content, /省略，共 500 字/);
+  assert.equal(elided[0].path, 'wiki/a.md', '只省略指定的欄位');
+  assert.equal(elided[1].content, '乙'.repeat(500), '沒寫成功的要留著，模型才能照著修');
+  assert.equal(elided[2].content, '丙'.repeat(500), '最近一次成功的保留原樣');
+  assert.equal(elided[3].content, '丁'.repeat(500), '還沒有結果的保留原樣');
+
+  const untouched = inputs({ trimOldToolResults: false, keepRecentToolResults: 5 });
+  assert.equal(untouched[0].content, '甲'.repeat(500), '沒有設定時完全不省略');
+});

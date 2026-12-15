@@ -128,6 +128,7 @@ body{overflow-y:auto}
         <div class="field" id="f-output"><label class="label" for="m-output">Max output tokens</label><input class="input mono num" id="m-output" inputmode="numeric" placeholder="例如 4000" autocomplete="off"><span class="hint">單次回覆的上限。留空由模型端決定。</span></div>
       </div>
       <label class="switch"><input type="checkbox" id="m-images" checked><span class="track"></span>這個模型看得懂圖片（關閉後，附圖與知識庫的圖片不會送給模型）</label>
+      <label class="switch"><input type="checkbox" id="m-subagents"><span class="track"></span>問答要讀很多頁時，分頭查詢再彙整（實驗功能：問題要讀超過 5 頁或跨知識庫時，模型會派出幾段獨立的查詢，只收回摘要，長對話比較不會越來越慢；模型判斷不準時反而會多花時間）</label>
       <div class="field"><label class="label" for="m-prompt">自訂 Prompt</label><textarea class="textarea" id="m-prompt" placeholder="例如：回答盡量簡短；暫存器位址一律用十六進位。"></textarea><span class="hint">會加在 Deska 內建的指示後面。留空不加。</span></div>
       <div class="grid">
         <div class="field"><label class="label" for="m-minutes">單一問題的時間上限（分鐘）</label><input class="input mono num" id="m-minutes" inputmode="numeric" autocomplete="off"><span class="hint">超過就停下來，可以在對話中請它繼續。預設 30。</span></div>

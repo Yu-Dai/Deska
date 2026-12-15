@@ -3,7 +3,7 @@
 整個流程不碰知識庫的主工作區（問答正在讀的那一份），直到使用者按下合併。
 合併只做快轉（fast-forward）；主工作區在這段期間被別的方式改過時不會硬合，改請使用者決定。
 
-每一份來源的做法照 wiki-maintain skill：先寫入頁面，再由另一段全新的對話對照原文檢查。排順序與派工由這裡的程式負責。
+每一份來源先由一段對話寫入頁面，再由另外的對話一頁一頁對照原文檢查。排順序、派工，以及不需要模型判斷的步驟（見 briefs.py）由這裡的程式負責。
 
 同一筆工作裡的來源會同時進行（數量由設定決定）：
 - 每一份來源（整包時是每一組）有自己的草稿工作區，寫入與檢查都在那裡做，彼此看不到對方。
@@ -34,7 +34,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from . import converter, kbmanager, packmap, paths, skillparts
+from . import briefs, converter, kbmanager, packmap, paths
 from .client import AgentClient, ApiError
 from .service import AgentService, ServiceError, build_ingest_env
 from .settings import Settings
@@ -81,91 +81,6 @@ TROUBLE_CHARS = 700
 _INGEST_STATE_FILE = ".kb/ingest-state.json"
 _CREATE_NO_WINDOW = 0x08000000
 
-# 任務的前半是交辦事項，後半附上 wiki-maintain 技能裡這個角色需要的章節（由 skillparts 取出）。
-AUTHOR_TASK = (
-    "你是作者。請照下面的「規則」與「處理一份來源的步驟」處理這一份來源：`{source}`。\n"
-    "只處理這一份，做到 kb ingest commit 顯示「ingest 完成」。不要處理其他來源，不要再派工。\n"
-    "kb ingest start 的第一行會顯示來源「共 N 行」。超過 5000 行時，先不要寫頁面：執行 kb ingest abort，回報「來源太長」。\n"
-    "kb ingest commit 連續 3 次沒通過時，執行 kb ingest abort，回報失敗與最後一次的錯誤訊息。\n"
-    "完成後只回報這幾項：來源檔、新增的頁面代號、修改的頁面代號、成功或失敗、沒解決的問題。"
-)
-CHECKER_TASK = (
-    "你是檢查者。作者剛處理完來源 `{source}`，新增或修改了這些頁面：{pages}。\n"
-    "請照下面的「規則」與「檢查者的步驟」檢查這些頁面。不要處理其他來源，不要再派工。\n"
-    "完成後只回報這幾項：檢查了哪些頁面、修正了什麼（哪一頁、哪一句、為什麼）、新增了哪些檢索測試、沒解決的問題。"
-)
-
-
-BUNDLE_NOTE = (
-    "\n這份來源屬於一整包互相引用的檔案。整包的概觀在頁面 {overview}，先用 read_page 讀它。\n"
-    "這一組（{group}）要寫清楚的重點：{focus}\n"
-    "看不懂的函式或型別定義在別的檔案時，用 kb search --grep \"<名稱>\" --scope raw 找出它在哪個檔案的哪幾行，"
-    "再用 kb resolve raw/<檔案>:L起-L迄 讀那一段。\n"
-    "{shared}"
-)
-SHARED_NOTE = (
-    "共用主題的分工（整包只寫一次）：\n{lines}\n"
-    "由別組寫的主題：不要為它另開頁面，也不要重寫它的內容。那一頁已經存在時（list_pages 看得到）用 [[頁面代號]] 連過去；"
-    "還不存在時只用文字提到主題名稱，不要寫連結。\n"
-)
-PLAN_TASK = (
-    "這次要整理的是一整包互相引用的檔案，共 {count} 個。你現在只做兩件事：寫一頁概觀，然後排出分工。不要整理個別檔案。\n\n"
-    "第一件：寫概觀頁\n"
-    "1. 執行 kb ingest start {map}。它是程式自動產生的「套件地圖」：檔案清單、誰引用誰、每個檔案定義了什麼、可能的進入點。\n"
-    "2. 挑關鍵的檔案看一下（說明文件、標頭檔、進入點），用 kb resolve raw/<檔案>:L1-L150 讀開頭。最多看 {peek} 個檔案，不要把所有檔案讀完。\n"
-    "3. 寫一頁 type: summary 的概觀頁：這包東西是什麼、分成哪些模組、模組之間怎麼互相呼叫或傳資料。"
-    "sources 引用 {map} 的章節（例如 {map}#1. 檔案清單），讀過的檔案也可以引用（raw/<檔案>:L起-L迄）。只寫你讀到的內容，不確定的不要寫。\n"
-    "4. 執行 kb ingest commit，做到顯示「ingest 完成」。\n\n"
-    "第二件：排分工\n"
-    "5. 呼叫 submit_plan。\n"
-    "- groups：把下面的檔案分組。之後每一組由一段獨立的對話整理，各組同時進行、彼此看不到對方，所以關係密切的檔案要放同一組。"
-    "每個檔案都要剛好在一組。下面是程式照固定規則先分好的，沒有更好的分法就照用。\n"
-    "- shared：好幾組都會提到的共用主題（核心結構、共用的函式庫、共同的流程）。每個主題指定一個頁面代號與負責的組，其他組只連過去、不重寫。沒有就留空。\n"
-    "- flows：跨好幾個檔案、值得從頭到尾走一遍的流程，最多 {flows} 條。沒有就留空。\n"
-    "submit_plan 說不合格時，照訊息修正再交一次。\n\n"
-    "完成後只回報：概觀頁的代號、分了幾組、有哪些共用主題與流程。\n\n"
-    "這一批檔案與先分好的組：\n{groups}"
-)
-MERGE_TASK = (
-    "你要把一份已經寫好、檢查過的草稿併進知識庫。來源是 `{source}`，已經執行過 kb ingest start，不要再執行一次。\n"
-    "下面這些頁面，知識庫裡已經有另一個版本（另一份來源同時寫的）。草稿的版本附在最後。\n"
-    "一頁一頁處理：用 read_page 讀知識庫裡現在的版本，和草稿的版本合成一頁，用 write_page 寫回同一個路徑。\n"
-    "- 兩邊的內容都要保留，重複的句子只留一份。\n"
-    "- sources、keywords、aliases 兩邊的都要保留。\n"
-    "- 不要加入兩邊都沒有的內容，不要寫 updated 欄位。\n"
-    "全部處理完後執行 kb ingest commit，有 [錯誤] 就照訊息修正到通過。連續 3 次沒通過就停下來，回報最後一次的錯誤訊息。\n"
-    "完成後只回報：合併了哪些頁面、沒解決的問題。"
-)
-FIX_TASK = (
-    "你要把一份已經寫好、檢查過的草稿併進知識庫。來源是 `{source}`，頁面已經放進 wiki/，也執行過 kb ingest start，不要再執行一次。\n"
-    "執行 kb ingest commit 時沒有通過，訊息附在最後。照每一項的「正確寫法」修改頁面，再執行 kb ingest commit，直到通過。\n"
-    "只修正訊息指出的問題，不要改其他內容。連續 3 次沒通過就停下來，回報最後一次的錯誤訊息。\n"
-    "完成後只回報：修正了什麼、沒解決的問題。"
-)
-FLOW_TASK = (
-    "請把一條跨多個檔案的流程從頭到尾走一遍，寫成一頁。流程：{title}\n起點：{start}\n線索：{hint}\n"
-    "整包的概觀在頁面 {overview}，先用 read_page 讀它，頁面的格式也照它寫。\n"
-    "1. 從起點開始：用 kb search --grep \"<函式名>\" --scope raw 找出函式定義在哪個檔案的哪幾行，用 kb resolve raw/<檔案>:L起-L迄 讀那一段，"
-    "再順著它呼叫的下一個函式往下走。\n"
-    "2. 寫一頁 type: howto 的頁面，照順序寫出每一步：在哪個檔案的哪個函式、做了什麼、把什麼交給下一步。"
-    "每一步都要在 sources 有對應的引用（raw/<檔案>:L起-L迄）。\n"
-    "3. 提到已經有頁面的模組或主題時，用 [[頁面代號]] 連過去（用 list_pages 看有哪些頁面）。\n"
-    "4. 只寫你實際讀到的程式碼。找不到定義、走不下去時就寫到那裡為止，並在回報裡說明。\n"
-    "5. 執行 kb commit \"流程走查：{title}\"，有 [錯誤] 就照訊息修正到通過。\n"
-    "完成後只回報：頁面代號、走過哪些檔案與函式、沒解決的問題。"
-)
-REVIEW_TASK = (
-    "這一批來源已經整理完。它們是同時寫的，寫的時候彼此看不到對方。請做一次總檢查，只看下面列出的頁面。\n"
-    "1. 用 read_page 把這些頁面讀過一遍。\n"
-    "2. 找重複：兩頁講的是同一件事（同一個東西、同一個觀念、同一組步驟）。把內容併到其中一頁，"
-    "兩邊的內容與 sources、keywords、aliases 都保留，重複的句子只留一份；用 delete_page 刪掉另一頁，"
-    "並把其他頁面裡指向被刪頁面的 [[連結]] 改成留下的那一頁。只是主題相關、內容不同的頁面不算重複，不要合併。\n"
-    "3. 補連結：一頁提到的東西在另一頁有專門的說明，卻沒有 [[連結]] 時補上。{extra}\n"
-    "4. 不要新增來源沒有的內容，不要改寫沒有問題的句子，不要寫 updated 欄位。\n"
-    "5. 有修改就執行 kb commit \"總檢查：<一句話說明>\"，有 [錯誤] 就照訊息修正到通過"
-    "（檢索測試指向被刪除的頁面時，用 kb test remove <題號> 移除那一題）。沒有需要改的就不用 commit。\n"
-    "完成後只回報：合併了哪些頁面、補了哪些連結、沒解決的問題。\n\n要看的頁面：\n{pages}"
-)
 FINISH_REASONS = {
     "done": "模型說做完了，但沒有完成 commit",
     "max_steps": "模型用完了步數還沒做完",
@@ -301,7 +216,6 @@ class IngestManager:
         self._locks: dict[str, threading.RLock] = {}
         self._main: dict[str, _Seat] = {}
         self._slots = threading.BoundedSemaphore(TOTAL_WORKER_LIMIT)
-        self._skills: dict[str, skillparts.SkillParts] = {}
         self._last_trouble: dict[str, str] = {}
         self._notified: dict[str, float] = {}
         self._stop_requests: set[str] = set()
@@ -348,11 +262,6 @@ class IngestManager:
             raise IngestError(f"不能加入「{choice['title']}」：{choice['reason']}")
         if not self._get_settings().model.is_configured:
             raise IngestError("還沒設定模型。請先到設定頁填入模型 URL 與模型名稱")
-        try:
-            # 送出時就檢查技能的章節取不取得到：有問題當場告訴使用者，而不是排隊跑到一半才失敗。
-            skillparts.load()
-        except skillparts.SkillError as err:
-            raise IngestError(str(err)) from err
         if mode == converter.MODE_PRECISE:
             ready, reason = converter.precise_ready(self._get_settings().model)
             if not ready:
@@ -505,7 +414,6 @@ class IngestManager:
             self._main.pop(job.id, None)
             for service in self._services.pop(job.id, []):
                 service.stop()
-            self._skills.pop(job.id, None)
             self._locks.pop(job.id, None)
             with self._lock:
                 job.workers, job.stage_note, job.wait_note = [], "", ""
@@ -596,8 +504,9 @@ class IngestManager:
             job.state, job.step, job.stop_reason = STATE_STOPPED, "已停止", message
             return
         # 沒有任何成果：worktree 清掉（裡面沒有值得保留的 commit）。
-        job.state, job.error, job.step = STATE_FAILED, message, "沒有完成"
+        # 先清掉再改狀態：介面一看到「沒有完成」，工作區就已經不在了。
         self._remove_worktree(job)
+        job.state, job.error, job.step = STATE_FAILED, message, "沒有完成"
 
     def _settle_stopped(self, job: Job) -> None:
         with self._lock:
@@ -679,10 +588,6 @@ class IngestManager:
         self._prepare_worktree(job)
         self._fill_raw(job, job.worktree)
 
-        try:
-            self._skills[job.id] = skillparts.load()
-        except skillparts.SkillError as err:
-            raise IngestError(str(err)) from err
         self._locks[job.id] = threading.RLock()
 
         if job.bundle and not job.plan.get("groups"):
@@ -825,8 +730,8 @@ class IngestManager:
             if not files:
                 continue
             lines = [f"- {item['topic']}｜頁面 {item['page']}｜{'由你這一組寫' if item['group'] == number else '由別組寫'}" for item in plan.get("shared", [])]
-            note = BUNDLE_NOTE.format(overview=plan.get("overview", ""), group=group["name"], focus=group["focus"] or "（沒有特別指定）",
-                                      shared=SHARED_NOTE.format(lines="\n".join(lines)) if lines else "")
+            note = briefs.BUNDLE_NOTE.format(overview=plan.get("overview", ""), group=group["name"], focus=group["focus"] or "（沒有特別指定）",
+                                             shared=briefs.SHARED_NOTE.format(lines="\n".join(lines)) if lines else "") + self._bundle_context(job, files)
             # 負責共用主題的組先做：其他組開始時那些頁面已經在了，可以直接連過去。
             wave = 0 if number in owners or not owners else 1
             units.append(_Unit(number, group["name"], files, note, wave))
@@ -834,9 +739,24 @@ class IngestManager:
         planned = {name for group in plan["groups"] for name in group["files"]}
         extra = [name for name in pending if name not in planned]
         if extra:
-            note = BUNDLE_NOTE.format(overview=plan.get("overview", ""), group="其他檔案", focus="（沒有特別指定）", shared="")
+            note = briefs.BUNDLE_NOTE.format(overview=plan.get("overview", ""), group="其他檔案", focus="（沒有特別指定）", shared="") + self._bundle_context(job, extra)
             units.append(_Unit(len(plan["groups"]) + 1, "其他檔案", extra, note, 1))
         return units
+
+    def _overview_text(self, job: Job) -> str:
+        overview = job.plan.get("overview", "")
+        text = _read(Path(job.worktree) / "wiki" / f"{overview}.md") if overview else ""
+        return f"\n\n== 概觀頁 wiki/{overview}.md ==\n{text.strip()}" if text else ""
+
+    def _bundle_context(self, job: Job, own: list[str]) -> str:
+        """整包時附給每一組的背景：概觀頁，加上規劃前各組交回的摘要裡「別的檔案」的部分。模型不用再花一步去讀。"""
+        others = [f"【{'、'.join(item['files'])}】\n{item['text']}" for item in job.plan.get("summaries", [])
+                  if item.get("text") and not set(item["files"]) <= set(own)]
+        return self._overview_text(job) + ("\n\n== 其他檔案的摘要 ==\n" + "\n\n".join(others) if others else "")
+
+    def _budget(self) -> int:
+        model = self._get_settings().model
+        return briefs.budget_chars(model.context_length, model.max_output_tokens)
 
     def _draft_all(self, job: Job) -> None:
         units = self._units(job)
@@ -942,13 +862,19 @@ class IngestManager:
             git(job.kb_root, "branch", "-D", f"deska/ingest-{Path(root).name}")
 
     def _one_source(self, job: Job, seat: "_Seat", result: SourceResult, note: str = "") -> tuple[str, str]:
-        """在草稿工作區處理一份來源：寫入頁面，再由另一段對話對照原文檢查。回傳（開始前, 完成後）的 commit。"""
+        """在草稿工作區處理一份來源：寫入頁面，再一頁一頁對照原文檢查。回傳（開始前, 完成後）的 commit。"""
         source = f"raw/{result.name}"
         before = self._head(seat.root)
-        skill = self._skills[job.id]
 
         self._phase(job, seat.worker, "寫入中", result.name)
-        reason, result.author_report = self._converse(job, seat, f"{AUTHOR_TASK.format(source=source)}{note}\n\n{skill.rules}\n\n{skill.author}")
+        try:
+            # 開始處理來源、讀完每一段、讀 SCHEMA.md 都不需要模型判斷：程式先做好，模型第一步就能開始寫。
+            started = briefs.start_source(kb, seat.root, source, self._budget())
+        except briefs.BriefError as err:
+            self._restore(seat.root)
+            result.error = str(err)
+            return before, before
+        reason, result.author_report = self._converse(job, seat, briefs.author_task(source, started, briefs.schema_text(seat.root), note))
         trouble = self._last_trouble.pop(seat.key, "")
         self._check_stop(job)
         after = self._head(seat.root)
@@ -962,26 +888,34 @@ class IngestManager:
         added, modified = self._changed_pages(seat.root, before, after)
 
         if added or modified:
-            self._phase(job, seat.worker, "檢查中", result.name)
-            result.checker_report = self._check_pages(job, seat, source, added + modified)
+            result.checker_report = self._check_pages(job, seat, source, added + modified, result.name)
         return before, self._head(seat.root)
 
-    def _check_pages(self, job: Job, seat: "_Seat", source: str, pages: list[str]) -> str:
-        """另開一段對話對照原文檢查剛寫好的頁面。回傳檢查的回報。"""
-        skill = self._skills[job.id]
-        _, report = self._converse(job, seat, f"{CHECKER_TASK.format(source=source, pages='、'.join(pages))}\n\n{skill.rules}\n\n{skill.checker}")
-        self._last_trouble.pop(seat.key, None)
-        self._check_stop(job)
-        if self._in_progress(seat.root):
-            kb(seat.root, "ingest", "abort")
-        # 檢查時改了頁面卻沒有 commit 的話替它 commit；通不過驗證就放棄那些修改，保留檢查前的版本。
-        if git(seat.root, "status", "--porcelain", "--", "wiki")[1].strip():
-            code, _ = kb(seat.root, "commit", f"檢查 {source}：依原文修正")
-            if code != 0:
-                git(seat.root, "checkout", "--", "wiki")
-                git(seat.root, "clean", "-fdq", "wiki")
-                report += "\n（檢查時的修改沒有通過驗證，已還原成檢查前的版本）"
-        return report
+    def _check_pages(self, job: Job, seat: "_Seat", source: str, pages: list[str], shown: str = "") -> str:
+        """對照原文檢查剛寫好的頁面。一頁一段全新的對話，頁面與它引用的原文由程式先取好附上，每段對話都很短。回傳檢查的回報。"""
+        reports, tested = [], 0
+        for number, page in enumerate(pages, start=1):
+            self._check_stop(job)
+            with_test = tested < briefs.TESTS_PER_SOURCE
+            task = briefs.check_task(kb, seat.root, page, source, self._budget(), with_test)
+            if task is None:
+                continue
+            tested += 1 if with_test else 0
+            self._phase(job, seat.worker, f"檢查中（第 {number}/{len(pages)} 頁）", shown)
+            _, report = self._converse(job, seat, task)
+            self._last_trouble.pop(seat.key, None)
+            self._check_stop(job)
+            if self._in_progress(seat.root):
+                kb(seat.root, "ingest", "abort")
+            # 檢查時改了頁面卻沒有 commit 的話替它 commit；通不過驗證就放棄那些修改，保留檢查前的版本。
+            if git(seat.root, "status", "--porcelain", "--", "wiki")[1].strip():
+                code, _ = kb(seat.root, "commit", f"檢查 {page}：依原文修正")
+                if code != 0:
+                    git(seat.root, "checkout", "--", "wiki")
+                    git(seat.root, "clean", "-fdq", "wiki")
+                    report += "\n（檢查時的修改沒有通過驗證，已還原成檢查前的版本）"
+            reports.append(f"**{page}**\n\n{report.strip()}")
+        return "\n\n".join(reports)
 
     def _changed_pages(self, root: str, before: str, after: str) -> tuple[list[str], list[str]]:
         _, output = git(root, "diff", "--name-status", "--no-renames", before, after, "--", "wiki")
@@ -1040,11 +974,11 @@ class IngestManager:
             task = ""
             if overlaps:
                 drafts = "\n\n".join(f"=== 草稿的 {path} ===\n{post}" for path, post in overlaps)
-                task = f"{MERGE_TASK.format(source=source)}\n\n{self._skills[job.id].rules}\n\n要合併的頁面：{'、'.join(path for path, _ in overlaps)}\n\n{drafts}"
+                task = f"{briefs.MERGE_TASK.format(source=source)}\n\n要合併的頁面：{'、'.join(path for path, _ in overlaps)}\n\n{drafts}"
             else:
                 code, output = kb(job.worktree, "ingest", "commit")
                 if code != 0:
-                    task = f"{FIX_TASK.format(source=source)}\n\n{self._skills[job.id].rules}\n\n== kb ingest commit 的訊息 ==\n{output[-REPORT_CHARS * 3:]}"
+                    task = f"{briefs.FIX_TASK.format(source=source)}\n\n== kb ingest commit 的訊息 ==\n{output[-REPORT_CHARS * 3:]}"
             reason, report, trouble = "done", "", ""
             if task:
                 with self._main_work(job, worker=seat.worker) as main_seat:
@@ -1081,7 +1015,6 @@ class IngestManager:
 
     def _plan(self, job: Job) -> None:
         """整包的第一步：模型讀套件地圖、寫概觀頁、交出分工表。分工表不合格就報錯停下來，不會改用別的分法。"""
-        self._progress(job, "規劃中：先寫概觀頁，再排出分工（這一步還不會整理個別檔案）")
         job.wait_note = f"規劃完成後開始整理 {len(job.pending)} 份。"
         work_dir = paths.ingest_dir() / "work" / job.id
         map_name = job.plan["map"]
@@ -1090,14 +1023,27 @@ class IngestManager:
         plan_file = work_dir / "plan.json"
         plan_file.unlink(missing_ok=True)
         (work_dir / "plan-sources.json").write_text(json.dumps([f"raw/{name}" for name in sources], ensure_ascii=False), encoding="utf-8")
-        groups = "\n".join(f"第 {number} 組：{'、'.join(f'raw/{name}' for name in files)}"
-                           for number, files in enumerate(packmap.pre_group(work_dir / "raw", sources), start=1))
-        skill = self._skills[job.id]
-        task = (PLAN_TASK.format(count=len(sources), map=f"raw/{map_name}", peek=PLAN_PEEK_FILES, flows=packmap.MAX_FLOWS, groups=groups)
-                + f"\n\n{skill.rules}\n\n{skill.author}")
+        pre_groups = packmap.pre_group(work_dir / "raw", sources)
+        # 先分頭讀檔：每一組各開一段對話讀完自己的檔案、交回摘要。規劃的那段對話只看地圖與摘要，不用自己把檔案讀進來。
+        summaries = self._summarize_groups(job, work_dir / "raw", pre_groups)
+        self._progress(job, "規劃中：寫概觀頁，再排出分工（這一步還不會整理個別檔案）")
+        groups = "\n".join(f"第 {number} 組：{'、'.join(f'raw/{name}' for name in files)}" for number, files in enumerate(pre_groups, start=1))
+        digest = "\n\n".join(f"【第 {number} 組：{'、'.join(item['files'])}】\n{item['text']}" for number, item in enumerate(summaries, start=1))
         result = SourceResult(name=map_name, kind=KIND_MAP)
         before = self._head(job.worktree)
         with self._main_work(job, label="整包規劃", phase="規劃中") as seat:
+            try:
+                started = briefs.start_source(kb, job.worktree, f"raw/{map_name}", self._budget())
+            except briefs.BriefError as err:
+                self._restore(job.worktree)
+                raise IngestError(f"規劃沒有完成：{err}") from err
+            schema = briefs.schema_text(job.worktree)
+            task = "\n\n".join(filter(None, [
+                briefs.PLAN_TASK.format(count=len(sources), map=f"raw/{map_name}", peek=PLAN_PEEK_FILES, flows=packmap.MAX_FLOWS, groups=groups),
+                f"== 各組檔案的摘要 ==\n{digest}",
+                f"== kb ingest start raw/{map_name} 的輸出 ==\n{started.text}",
+                f"== SCHEMA.md（這個知識庫的分類方式與用語）==\n{schema}" if schema else "",
+            ]))
             reason, result.author_report = self._converse(job, seat, task)
             trouble = self._last_trouble.pop(seat.key, "")
         self._check_stop(job)
@@ -1126,21 +1072,99 @@ class IngestManager:
             job.wait_note = ""
         self._changed(job)
 
+    def _summarize_groups(self, job: Job, raw_dir: Path, groups: list[list[str]]) -> list[dict[str, Any]]:
+        """規劃前分頭讀檔。同時進行，做完的記在 job.plan["summaries"]：中途失敗後重試，已經讀完的組不用重讀。
+
+        任何一組沒有交出摘要就報錯停下來，不會少一組摘要照樣規劃。
+        """
+        def known() -> dict[tuple[str, ...], dict[str, Any]]:
+            return {tuple(item["files"]): item for item in job.plan.get("summaries", []) if item.get("text")}
+
+        todo = collections.deque((number, files) for number, files in enumerate(groups, start=1) if tuple(files) not in known())
+        errors: list[str] = []
+        stopped = threading.Event()
+
+        def note() -> None:
+            job.step = f"規劃中：先分頭讀檔，每一組交回摘要（已讀完 {len(known())}/{len(groups)} 組）"
+            self._changed(job)
+
+        def work() -> None:
+            while not stopped.is_set():
+                try:
+                    number, files = todo.popleft()
+                except IndexError:
+                    return
+                try:
+                    text = self._summarize(job, raw_dir, number, files)
+                except _Stopped:
+                    stopped.set()
+                    return
+                except Exception as err:  # noqa: BLE001 - 記下來，其他組照常讀完，最後一起回報
+                    if not isinstance(err, IngestError):
+                        log.exception("讀檔摘要失敗")
+                    errors.append(str(err) if isinstance(err, IngestError) else f"第 {number} 組發生未預期的錯誤：{err!r}")
+                    continue
+                with self._lock:
+                    done = known()
+                    done[tuple(files)] = {"files": files, "text": text}
+                    job.plan["summaries"] = [done[tuple(item)] for item in groups if tuple(item) in done]
+                note()
+
+        job.step_started_at = time.time()
+        note()
+        threads = [threading.Thread(target=work, name=f"deska-summary-{job.id}-{index}", daemon=True) for index in range(min(self.per_kb(), len(todo)))]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        if stopped.is_set():
+            raise _Stopped()
+        self._check_stop(job)
+        # 讀檔的對話不該改到任何檔案；萬一改了，還原成乾淨的狀態再開始規劃。
+        self._restore(job.worktree)
+        if errors:
+            raise IngestError("規劃沒有完成：" + "；".join(errors))
+        return [known()[tuple(files)] for files in groups]
+
+    def _summarize(self, job: Job, raw_dir: Path, number: int, files: list[str]) -> str:
+        while not self._slots.acquire(timeout=0.5):
+            self._check_stop(job)
+        worker = {"label": f"第 {number} 組", "phase": "閱讀中", "source": "、".join(files), "activity": "", "started_at": time.time()}
+        with self._lock:
+            job.workers.append(worker)
+        seat = None
+        try:
+            self._changed(job)
+            seat = self._open_seat(job, job.worktree, worker)
+            task = briefs.SUMMARY_TASK.format(files="、".join(f"raw/{name}" for name in files)) + "\n\n" + briefs.files_text(raw_dir, files, self._budget())
+            reason, report = self._converse(job, seat, task)
+            self._last_trouble.pop(seat.key, None)
+            self._check_stop(job)
+            if reason != "done" or not report.strip():
+                why = "模型沒有回覆內容" if reason == "done" else FINISH_REASONS.get(reason, reason)
+                raise IngestError(f"第 {number} 組（{'、'.join(files)}）的摘要沒有完成：{why}" + (f"\n{report.strip()}" if report.strip() else ""))
+            return report.strip()
+        finally:
+            if seat is not None:
+                self._close_seat(job, seat)
+            with self._lock:
+                job.workers[:] = [item for item in job.workers if item is not worker]
+            self._slots.release()
+
     def _walk_flows(self, job: Job) -> None:
         """整包的最後：把規劃時列出的流程各走一遍，寫成一頁，再對照原文檢查。走不成的記在清單上，不影響其他來源。"""
         flows = [flow for flow in job.plan.get("flows", []) if not flow.get("done")]
         if not flows or not any(item.ok and item.kind == KIND_SOURCE for item in job.sources):
             return
         self._progress(job, "流程走查中")
-        skill = self._skills[job.id]
         for flow in flows:
             self._check_stop(job)
             result = SourceResult(name=f"流程：{flow['title']}", kind=KIND_FLOW)
             before = self._head(job.worktree)
-            task = FLOW_TASK.format(title=flow["title"], start=flow["start"] or "（沒有指定，從概觀頁判斷）", hint=flow["hint"] or "（沒有）",
+            task = briefs.FLOW_TASK.format(title=flow["title"], start=flow["start"] or "（沒有指定，從概觀頁判斷）", hint=flow["hint"] or "（沒有）",
                                     overview=job.plan.get("overview", ""))
             with self._main_work(job, label=result.name, phase="寫入中") as seat:
-                reason, result.author_report = self._converse(job, seat, f"{task}\n\n{skill.rules}")
+                reason, result.author_report = self._converse(job, seat, task + self._overview_text(job))
                 trouble = self._last_trouble.pop(seat.key, "")
                 self._check_stop(job)
                 after = self._head(job.worktree)
@@ -1151,7 +1175,6 @@ class IngestManager:
                     self._restore(job.worktree)
                     result.ok, flow["done"] = True, True
                     result.pages_added, result.pages_modified = self._changed_pages(job.worktree, before, after)
-                    self._phase(job, seat.worker, "檢查中")
                     result.checker_report = self._check_pages(job, seat, f"流程「{flow['title']}」", result.pages_added + result.pages_modified)
             with self._lock:
                 job.sources.append(result)
@@ -1180,7 +1203,7 @@ class IngestManager:
             if len(batch) < 2:
                 continue
             listing = "\n".join(f"- {page}｜{_title(Path(job.worktree) / 'wiki' / f'{page}.md')}" for page in batch)
-            task = f"{REVIEW_TASK.format(extra=extra, pages=listing)}\n\n{self._skills[job.id].rules}"
+            task = briefs.REVIEW_TASK.format(extra=extra, pages=listing)
             with self._main_work(job, label="總檢查", phase="總檢查中") as seat:
                 reason, report = self._converse(job, seat, task)
                 trouble = self._last_trouble.pop(seat.key, "")
@@ -1251,8 +1274,10 @@ class IngestManager:
                             calls_text[call.get("id")] = self._describe(call)
                         steps += 1
                         now = time.time()
-                        log.info("ingest: [%s] 第 %d 步：%.1f 秒後收到第一個字，思考 %d 字、回覆 %d 字、工具內容 %d 字，共 %.1f 秒",
-                                 worker.get("label", ""), steps, (ask["first"] or now) - ask["at"], ask["thinking"], ask["writing"], ask["calling"], now - ask["at"])
+                        sent = (event.get("usage") or {}).get("inputTokens")
+                        log.info("ingest: [%s %s] 第 %d 步：送出 %s token，%.1f 秒後收到第一個字，思考 %d 字、回覆 %d 字、工具內容 %d 字，共 %.1f 秒",
+                                 worker.get("label", ""), worker.get("phase", ""), steps, sent if sent is not None else "?",
+                                 (ask["first"] or now) - ask["at"], ask["thinking"], ask["writing"], ask["calling"], now - ask["at"])
                         worker["activity"] = f"第 {steps} 步：" + (self._describe(calls[-1]) if calls else "撰寫回報")
                         running_tools = len(calls)
                         if calls:
