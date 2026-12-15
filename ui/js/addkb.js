@@ -177,7 +177,10 @@
         activity.dataset.activity = job.activity || '';
         body.appendChild(activity);
       }
-      if (working && job.pending.length > 0) {
+      if (working && job.wait_note) {
+        // 還沒開始的那些在等什麼（例如整包時，先處理共用主題的組）。
+        body.appendChild(node('p', 'muted', job.wait_note));
+      } else if (working && job.pending.length > 0) {
         const waiting = job.pending.length - job.workers.filter((worker) => worker.source).length;
         if (waiting > 0) body.appendChild(node('p', 'muted', `還有 ${waiting} 份在等。`));
       }

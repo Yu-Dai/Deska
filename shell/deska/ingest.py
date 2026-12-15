@@ -211,6 +211,9 @@ class Job:
     # 目前同時在進行的每一項（給介面顯示）：label、phase、source、activity、started_at。
     workers: list[dict[str, Any]] = field(default_factory=list)
     reviewed: bool = False       # 總檢查做過了
+    # 給介面顯示：目前在哪個階段（放在進度前面），以及還沒開始的那些在等什麼。
+    stage_note: str = ""
+    wait_note: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -496,7 +499,7 @@ class IngestManager:
             self._skills.pop(job.id, None)
             self._locks.pop(job.id, None)
             with self._lock:
-                job.workers = []
+                job.workers, job.stage_note, job.wait_note = [], "", ""
                 self._threads.pop(job.id, None)
                 self._stop_requests.discard(job.id)
             self._changed(job)
@@ -541,7 +544,7 @@ class IngestManager:
             try:
                 raw = {key: value for key, value in raw.items() if key in known}
                 raw["sources"] = [SourceResult(**item) for item in raw.get("sources", [])]
-                raw["workers"] = []
+                raw["workers"], raw["stage_note"], raw["wait_note"] = [], "", ""
                 job = Job(**raw)
             except TypeError:
                 continue
@@ -739,7 +742,7 @@ class IngestManager:
         with self._lock:
             done = sum(1 for item in job.sources if item.kind == KIND_SOURCE)
             total = done + len(job.pending)
-        job.step = f"寫入與檢查中：已處理 {done}/{total} 份"
+        job.step = f"{job.stage_note or '寫入與檢查中'}：已處理 {done}/{total} 份"
         self._changed(job)
 
     # ---- 工作區與入庫服務 ----
@@ -830,9 +833,19 @@ class IngestManager:
         units = self._units(job)
         if not units:
             return
-        self._overall(job)
-        for wave in sorted({unit.wave for unit in units}):
+        waves = sorted({unit.wave for unit in units})
+        for wave in waves:
             todo = collections.deque(unit for unit in units if unit.wave == wave)
+            if len(waves) > 1:
+                # 分兩段時說清楚：先做負責共用主題的組，其餘的等它們的頁面併入後才同時開始。
+                later = [unit for unit in units if unit.wave > wave]
+                if later:
+                    job.stage_note = f"先處理共用主題（{'、'.join(unit.label for unit in todo)}）"
+                    job.wait_note = (f"其餘 {len(later)} 組（共 {sum(len(unit.sources) for unit in later)} 份）要引用共用主題的頁面，"
+                                     "等上面這幾組完成後會同時開始。")
+                else:
+                    job.stage_note, job.wait_note = f"共用主題已完成，其餘 {len(todo)} 組同時進行", ""
+            self._overall(job)
             stopped = threading.Event()
             threads = [threading.Thread(target=self._draft_worker, args=(job, todo, stopped), name=f"deska-draft-{job.id}-{index}", daemon=True)
                        for index in range(min(self.per_kb(), len(todo)))]
@@ -843,6 +856,7 @@ class IngestManager:
             if stopped.is_set():
                 raise _Stopped()
             self._check_stop(job)
+        job.stage_note, job.wait_note = "", ""
 
     def _draft_worker(self, job: Job, todo: "collections.deque[_Unit]", stopped: threading.Event) -> None:
         while not stopped.is_set():
@@ -1058,7 +1072,8 @@ class IngestManager:
 
     def _plan(self, job: Job) -> None:
         """整包的第一步：模型讀套件地圖、寫概觀頁、交出分工表。分工表不合格就報錯停下來，不會改用別的分法。"""
-        self._progress(job, "規劃中：閱讀整包的結構並排出分工")
+        self._progress(job, "規劃中：先寫概觀頁，再排出分工（這一步還不會整理個別檔案）")
+        job.wait_note = f"規劃完成後開始整理 {len(job.pending)} 份。"
         work_dir = paths.ingest_dir() / "work" / job.id
         map_name = job.plan["map"]
         with self._lock:
@@ -1099,6 +1114,7 @@ class IngestManager:
         with self._lock:
             job.plan.update(plan, overview=overview)
             job.sources.append(result)
+            job.wait_note = ""
         self._changed(job)
 
     def _walk_flows(self, job: Job) -> None:

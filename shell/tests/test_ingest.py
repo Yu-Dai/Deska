@@ -936,7 +936,10 @@ def test_bundle_is_planned_first_then_groups_run_by_the_plan(lab, tmp_path):
     start = head(kb_root)
     job = wait_for(manager, manager.submit([str(code_bundle(tmp_path))], str(kb_root), "fast", bundle=True).id)
     assert job["state"] == STATE_READY and all(item["ok"] for item in job["sources"]), (job["error"], job["messages"], job["sources"])
-    assert any("規劃中" in state for state in states)
+    assert any("規劃中：先寫概觀頁，再排出分工" in state for state in states)
+    assert any("先處理共用主題（I2C 傳輸）：已處理" in state for state in states), "分兩段時，進度要說明現在先做哪幾組"
+    assert any("共用主題已完成，其餘 1 組同時進行：已處理" in state for state in states)
+    assert job["stage_note"] == "" and job["wait_note"] == ""
 
     # 規劃：套件地圖是一份來源，概觀頁引用它；不合格的分工表被退回，模型修正後才收下
     planning = job["sources"][0]
