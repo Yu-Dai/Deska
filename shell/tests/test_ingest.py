@@ -538,14 +538,12 @@ def test_job_interrupted_by_shutdown_comes_back_stopped_and_can_resume(lab, tmp_
 
 def test_retry_only_redoes_failed_sources(lab, tmp_path):
     kb_root, source, make = lab
-    attempts = {"beta": 0}
+    broken = {"on": True}
 
     def flaky(body, index):
         task = first_user_text(body)
-        if is_author(task) and "raw/beta.md" in task and tool_results(body) == 0:
-            attempts["beta"] += 1
-        if "raw/beta.md" in task and attempts["beta"] == 1:
-            return {"text": "我做完了。"}  # 第一次沒有真的做
+        if "raw/beta.md" in task and broken["on"]:
+            return {"text": "我做完了。"}  # 重試之前都沒有真的做（交回去修一次也一樣）
         return good_model(body, index)
 
     manager, fake, _ = make(flaky, parallel_per_kb=1)
@@ -555,6 +553,7 @@ def test_retry_only_redoes_failed_sources(lab, tmp_path):
     assert [(item["name"], item["ok"]) for item in sources_of(partial)] == [("baud.md", True), ("beta.md", False)]
     requests_before = len(fake.requests)
 
+    broken["on"] = False
     assert manager.resume(job_id)[0]
     done = wait_for(manager, job_id, states=(STATE_READY, STATE_FAILED))
     assert done["state"] == STATE_READY and all(item["ok"] for item in done["sources"]), done
@@ -566,15 +565,15 @@ def test_retry_only_redoes_failed_sources(lab, tmp_path):
 
 def test_failed_job_can_be_retried(lab):
     kb_root, source, make = lab
-    calls = {"count": 0}
+    broken = {"on": True}
 
     def model(body, index):
-        calls["count"] += 1
-        return {"text": "我做完了。"} if calls["count"] == 1 else good_model(body, index)
+        return {"text": "我做完了。"} if broken["on"] else good_model(body, index)
 
     manager, _, _ = make(model)
     job_id = manager.submit([str(source)], str(kb_root), "fast").id
     assert wait_for(manager, job_id)["state"] == STATE_FAILED
+    broken["on"] = False
     assert manager.resume(job_id)[0]
     assert wait_for(manager, job_id, states=(STATE_READY, STATE_FAILED))["state"] == STATE_READY
 
@@ -1149,3 +1148,55 @@ def test_old_ingest_session_records_are_removed_at_startup(lab):
     os.utime(old, (long_ago, long_ago))
     make(good_model)
     assert not old.exists() and recent.exists()
+
+
+def _user_texts(body) -> list[str]:
+    return [m["content"] if isinstance(m["content"], str) else m["content"][0]["text"] for m in body["messages"] if m["role"] == "user"]
+
+
+def test_forgotten_commit_is_done_by_the_program_when_the_page_is_valid(lab):
+    """模型寫好頁面就說做完、忘了 commit：頁面通過驗證的話，程式收尾就好，不算失敗也不用再問模型。"""
+    kb_root, source, make = lab
+
+    def forgetful(body, index):
+        task = first_user_text(body)
+        if not is_author(task):
+            return good_model(body, index)
+        stem = task.split("`raw/")[1].split(".md`")[0]
+        if tool_results(body) == 0:
+            return {"tool_calls": [{"name": "write_page", "arguments": {"path": f"wiki/uart/{stem}.md", "content": PAGE.format(stem=stem)}}]}
+        return {"text": "寫好了。"}
+
+    manager, fake, _ = make(forgetful)
+    job = wait_for(manager, manager.submit([str(source)], str(kb_root), "fast").id)
+    assert job["state"] == STATE_READY and job["sources"][0]["ok"], job
+    assert not any("還沒有完成" in text for request in fake.requests for text in _user_texts(request["body"])), "通過驗證就不用再問模型"
+
+
+def test_failed_commit_is_handed_back_to_the_same_conversation_once(lab):
+    """模型說做完了但 commit 沒通過：把訊息交回同一段對話讓它當場修，不是整份判失敗等重試。"""
+    kb_root, source, make = lab
+
+    def careless(body, index):
+        task = first_user_text(body)
+        if not is_author(task):
+            return good_model(body, index)
+        stem = task.split("`raw/")[1].split(".md`")[0]
+        path = f"wiki/uart/{stem}.md"
+        users, done = _user_texts(body), tool_results(body)
+        if len(users) == 1:
+            # 第一輪：引用了不存在的章節，沒 commit 就說做完。
+            bad = PAGE.format(stem=stem).replace("#1. 鮑率", "#9. 不存在的章節")
+            return {"tool_calls": [{"name": "write_page", "arguments": {"path": path, "content": bad}}]} if done == 0 else {"text": "做完了。"}
+        assert "還沒有完成" in users[-1] and "kb ingest commit 的訊息" in users[-1]
+        fix = [{"tool_calls": [{"name": "write_page", "arguments": {"path": path, "content": PAGE.format(stem=stem)}}]},
+               {"tool_calls": [{"name": "kb", "arguments": {"args": "kb ingest commit"}}]},
+               {"text": "修正了引用的章節，成功。"}]
+        return fix[min(done - 1, len(fix) - 1)]
+
+    manager, fake, _ = make(careless)
+    job = wait_for(manager, manager.submit([str(source)], str(kb_root), "fast").id)
+    assert job["state"] == STATE_READY and job["sources"][0]["ok"], job
+    assert "修正了引用的章節" in job["sources"][0]["author_report"]
+    follow_ups = {tuple(_user_texts(r["body"])) for r in fake.requests if len(_user_texts(r["body"])) > 1}
+    assert len(follow_ups) == 1, "只交回一次"

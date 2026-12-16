@@ -84,7 +84,7 @@ _INGEST_STATE_FILE = ".kb/ingest-state.json"
 _CREATE_NO_WINDOW = 0x08000000
 
 FINISH_REASONS = {
-    "done": "模型說做完了，但沒有完成 commit",
+    "done": "模型說做完了，但沒有完成 commit（已經把錯誤訊息交回給它修過一次）",
     "max_steps": "模型用完了步數還沒做完",
     "timeout": "超過時間上限",
     "token_budget": "用量達到上限",
@@ -219,6 +219,7 @@ class IngestManager:
         self._main: dict[str, _Seat] = {}
         self._slots = threading.BoundedSemaphore(TOTAL_WORKER_LIMIT)
         self._last_trouble: dict[str, str] = {}
+        self._last_session: dict[str, tuple[str, int]] = {}
         self._dirty: set[str] = set()
         self._ticker_stop = threading.Event()
         threading.Thread(target=self._progress_ticker, name="deska-ingest-progress", daemon=True).start()
@@ -899,6 +900,19 @@ class IngestManager:
         reason, result.author_report = self._converse(job, seat, briefs.author_task(source, started, briefs.schema_text(seat.root), note))
         trouble = self._last_trouble.pop(seat.key, "")
         self._check_stop(job)
+        if reason == "done" and self._in_progress(seat.root):
+            # 模型說做完了，但這份來源還沒收尾。頁面多半已經寫好，只差 commit 或一兩處沒通過驗證：
+            # 程式先執行一次 commit（驗證照常進行）；沒通過就把訊息交回同一段對話，讓模型當場修一次。
+            code, output = kb(seat.root, "ingest", "commit")
+            if code != 0:
+                log.info("ingest: [%s] 模型回報完成但 commit 沒通過，交回同一段對話修正一次", seat.worker.get("label", ""))
+                self._phase(job, seat.worker, "修正中", result.name)
+                reason, report = self._converse(job, seat, briefs.UNFINISHED_TASK.format(output=output[-TROUBLE_CHARS * 2:]), follow_up=True)
+                result.author_report = report or result.author_report
+                trouble = self._last_trouble.pop(seat.key, "") or trouble or f"kb ingest commit\n{output[-TROUBLE_CHARS:]}"
+                self._check_stop(job)
+                if reason == "done" and self._in_progress(seat.root) and kb(seat.root, "ingest", "commit")[0] == 0:
+                    trouble = ""
         after = self._head(seat.root)
         if self._in_progress(seat.root) or after == before:
             # 沒寫完：把草稿還原成乾淨的狀態，這份來源算失敗，同一組的其他來源照常進行。
@@ -1258,15 +1272,20 @@ class IngestManager:
             return f"{ {'write_page': '寫入頁面', 'read_page': '閱讀', 'delete_page': '刪除頁面'}[name] } {arguments.get('path', '')}"
         return {"list_pages": "列出現有頁面", "submit_plan": "交出分工表"}.get(name, f"使用 {name}")
 
-    def _converse(self, job: Job, seat: "_Seat", task: str) -> tuple[str, str]:
-        """開一段新的對話交辦任務，等它結束。回傳（結束原因, 最後的回覆）。被要求停止時丟出 _Stopped。"""
+    def _converse(self, job: Job, seat: "_Seat", task: str, follow_up: bool = False) -> tuple[str, str]:
+        """開一段新的對話交辦任務，等它結束。回傳（結束原因, 最後的回覆）。被要求停止時丟出 _Stopped。
+        follow_up 為真時不開新對話，接在這個座位上一段對話後面說：模型還記得剛才做了什麼。"""
         client, worker = seat.client, seat.worker
+        previous = self._last_session.get(seat.key) if follow_up else None
         try:
-            session = client.create_session(task)
+            if previous:
+                session = client.send_message(previous[0], task)
+            else:
+                session = client.create_session(task)
         except (ApiError, OSError) as err:
             self._check_stop(job)
             return "error", f"無法交辦：{err}"
-        last_seq, report, error, steps, resumes = 0, "", "", 0, 0
+        last_seq, report, error, steps, resumes = (previous[1] if previous else 0), "", "", 0, 0
         calls_text: dict[Any, str] = {}
         self._last_trouble.pop(seat.key, None)
         worker["activity"] = ""
@@ -1335,6 +1354,7 @@ class IngestManager:
                                 ask = {"at": time.time(), "first": 0.0, "thinking": 0, "writing": 0, "calling": 0}
                                 continue
                         text = report[-REPORT_CHARS:] + (f"\n（錯誤：{error}）" if reason == "error" and error else "")
+                        self._last_session[seat.key] = (session["id"], last_seq)
                         return reason, text
                     self._check_stop(job)
             except (urllib.error.URLError, OSError, ApiError):

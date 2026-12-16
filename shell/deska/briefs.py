@@ -32,6 +32,12 @@ AUTHOR_TASK = (
     "做到 kb ingest commit 顯示「ingest 完成」為止。連續 3 次沒通過時，執行 kb ingest abort，回報失敗與最後一次的錯誤訊息。\n"
     "完成後只回報這幾項：新增的頁面代號、修改的頁面代號、成功或失敗、沒解決的問題。"
 )
+UNFINISHED_TASK = (
+    "這份來源還沒有完成：kb ingest commit 沒有通過，訊息附在最後。\n"
+    "照訊息修正頁面，再執行 kb ingest commit，直到顯示「ingest 完成」。只修正訊息指出的問題，不要重寫其他內容。\n"
+    "修不好就執行 kb ingest abort，回報最後一次的錯誤訊息。\n\n"
+    "== kb ingest commit 的訊息 ==\n{output}"
+)
 CHECK_TASK = (
     "請對照原文檢查頁面 `wiki/{page}.md`（它是整理 {source} 時寫的）。頁面內容和它引用的原文都附在最後，不用再讀一次。\n"
     "找這三種問題：\n"
