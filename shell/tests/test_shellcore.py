@@ -367,3 +367,19 @@ def test_delete_session_removes_it_but_not_while_answering(shell):
     for bad in ("../settings", "..", "", "no-such-session", "a/b"):
         assert api.delete_session(bad)["ok"] is False
     assert paths.settings_file().exists(), "編號不合格時不能刪到別的東西"
+
+
+def test_progress_updates_only_send_the_job_list(shell):
+    """入庫進行中的進度更新一份文件會來幾百次：只送工作清單，不重新掃描檔案與檢查每個知識庫。"""
+    core, ui, _, _ = shell
+
+    class Job:
+        id, state, step = "j1", "working", "寫入中"
+
+    core._on_ingest_change(Job())
+    full = len(ui.events("addkb", "add-state"))
+    assert full >= 1, "狀態改變時送完整的畫面狀態"
+    for _ in range(5):
+        core._on_ingest_change(Job())
+    assert len(ui.events("addkb", "add-state")) == full, "狀態沒變就不再送完整的畫面狀態"
+    assert len(ui.events("addkb", "add-jobs")) == 5

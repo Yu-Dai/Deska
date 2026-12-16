@@ -349,5 +349,7 @@
   });
 
   Deska.on('add-state', render);
+  // 進行中的進度更新只帶工作清單：只重畫工作的部分，表單與知識庫清單不動。
+  Deska.on('add-jobs', (jobs) => { if (!lastState) return; lastState.jobs = jobs; renderJobs(lastState); tick(); });
   Deska.ready.then(() => Deska.call('add_state')).then(render).catch((err) => fail(`讀取狀態失敗：${err.message}`));
 })();

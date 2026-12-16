@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -1028,6 +1029,29 @@ def test_model_activity_is_shown_while_a_step_is_being_generated(lab):
     assert max(item[1] for item in thinking) > 0, "思考中要帶已收到的字數"
     assert all(item[2] in thought for item in thinking) and any(item[2] for item in thinking), "思考中要帶最近的思考內容"
     assert any(item[0] == "tool" and "寫入頁面 wiki/uart/baud.md" in item[3] for item in seen), "執行工具時要說明在執行什麼"
+
+
+def test_slow_screen_updates_do_not_slow_down_reading_the_model(lab):
+    """通知介面再慢，也不能拖慢讀取模型輸出：模型每吐幾個字就通知一次的話，慢的介面會讓入庫慢上幾百倍。"""
+    kb_root, source, make = lab
+    thought = "先確認這份來源在講什麼，再決定要寫哪些頁面。" * 40  # 假模型每 6 個字送一段，一步就有一百多段
+
+    def thinking_model(body, index):
+        return {**good_model(body, index), "reasoning": thought}
+
+    manager, _, _ = make(thinking_model)
+    calls: list[tuple[str, tuple]] = []
+
+    def slow_screen(job):
+        calls.append((threading.current_thread().name,
+                      tuple((w.get("model_state", ""), w.get("model_since", 0)) for w in job.workers)))
+        time.sleep(0.2)
+
+    manager._on_change = slow_screen
+    job = wait_for(manager, manager.submit([str(source)], str(kb_root), "fast").id)
+    assert job["state"] == STATE_READY, job
+    reading = [stamp for name, stamp in calls if name != "deska-ingest-progress" and any(state == "thinking" for state, _ in stamp)]
+    assert len(reading) == len(set(reading)), "讀取模型輸出的迴圈只在狀態切換時通知一次，字數增加不在這裡通知"
 
 
 def test_failed_model_request_is_retried_once_visibly_then_continues(lab):

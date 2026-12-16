@@ -63,6 +63,7 @@ class ShellCore:
         self.ingest = ingest.IngestManager(lambda: self.settings, self._on_ingest_change)
         self._add_paths: list[str] = []
         self._ingest_states: dict[str, str] = {}
+        self._ingest_step: tuple[str, str] = ("", "")
         self._stop = threading.Event()
         self.catalog_check_seconds = CATALOG_CHECK_SECONDS
 
@@ -379,6 +380,15 @@ class ShellCore:
     def _on_ingest_change(self, job: ingest.Job) -> None:
         previous = self._ingest_states.get(job.id)
         self._ingest_states[job.id] = job.state
+        if job.state == previous:
+            # 進行中的進度更新，一份文件會來幾百次：只送工作清單。完整的畫面狀態要重新掃描檔案、
+            # 執行 kb 與 git 檢查每個知識庫，一次要好幾秒，只有狀態真的變了才需要。
+            self.ui.emit(WINDOW_ADD, "add-jobs", self.ingest.jobs())
+            step = (job.id, job.step)
+            if step != self._ingest_step:
+                self._ingest_step = step
+                self.ui.emit(WINDOW_SETTINGS, "ingest-summary", self.ingest_summary())
+            return
         self.ui.emit(WINDOW_ADD, "add-state", self.add_state())
         self.ui.emit(WINDOW_SETTINGS, "ingest-summary", self.ingest_summary())
         self._publish_activity()

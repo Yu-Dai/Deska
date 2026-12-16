@@ -77,6 +77,7 @@ MODEL_WAITING, MODEL_THINKING, MODEL_WRITING, MODEL_CALLING, MODEL_TOOL, MODEL_R
 _DELTA_STATES = {"reasoning.delta": MODEL_THINKING, "text.delta": MODEL_WRITING, "toolcall.delta": MODEL_CALLING}
 THINKING_TAIL_CHARS = 160
 PROGRESS_NOTIFY_SECONDS = 1.0
+SLOW_NOTIFY_SECONDS = 0.5
 TROUBLE_CHARS = 700
 _INGEST_STATE_FILE = ".kb/ingest-state.json"
 _CREATE_NO_WINDOW = 0x08000000
@@ -217,7 +218,9 @@ class IngestManager:
         self._main: dict[str, _Seat] = {}
         self._slots = threading.BoundedSemaphore(TOTAL_WORKER_LIMIT)
         self._last_trouble: dict[str, str] = {}
-        self._notified: dict[str, float] = {}
+        self._dirty: set[str] = set()
+        self._ticker_stop = threading.Event()
+        threading.Thread(target=self._progress_ticker, name="deska-ingest-progress", daemon=True).start()
         self._stop_requests: set[str] = set()
         self._stopping = False
         self._load()
@@ -359,6 +362,7 @@ class IngestManager:
     def stop_all(self) -> None:
         """Deska 結束時呼叫。進行中的工作下次啟動時會以「已停止」出現。"""
         self._stopping = True
+        self._ticker_stop.set()
         for services in list(self._services.values()):
             for service in list(services):
                 service.stop()
@@ -1344,20 +1348,40 @@ class IngestManager:
         worker["model_last_at"] = now
         if piece:
             worker["model_tail"] = (worker.get("model_tail", "") + piece)[-THINKING_TAIL_CHARS:]
-        # 換了一種狀態要馬上讓介面知道；同一種狀態只是字數增加，一秒通知一次就夠。
-        if switched or now - self._notified.get(job.id, 0.0) >= PROGRESS_NOTIFY_SECONDS:
+        # 換了一種狀態要馬上讓介面知道。只是字數增加時不在這裡通知：這裡是讀取模型輸出的迴圈，模型每吐幾個字就會進來一次，
+        # 通知介面只要慢一點，整段對話就會被拖慢好幾百倍。改成記下「有變動」，由另一條執行緒每秒通知一次。
+        if switched:
             self._notify(job, save=False)
+        else:
+            self._dirty.add(job.id)
 
     def _notify(self, job: Job, save: bool) -> None:
-        self._notified[job.id] = time.time()
+        self._dirty.discard(job.id)
         if save:
             self._changed(job)
             return
-        # 只是字數在跳：通知介面就好，不需要每次都把所有工作寫回磁碟。
+        # 只是模型的狀態在變：通知介面就好，不需要每次都把所有工作寫回磁碟。
+        self._tell(job)
+
+    def _tell(self, job: Job) -> None:
+        started = time.time()
         try:
             self._on_change(job)
         except Exception:  # noqa: BLE001 - 介面更新失敗不能中斷入庫
             log.exception("on_change 失敗")
+        took = time.time() - started
+        if took >= SLOW_NOTIFY_SECONDS:
+            # 通知介面應該是幾毫秒的事。變慢時記下來：它會直接拖慢入庫。
+            log.warning("ingest: 通知介面花了 %.1f 秒（應該遠小於 1 秒）", took)
+
+    def _progress_ticker(self) -> None:
+        """每秒把「模型又多輸出了一些」通知介面一次。和讀取模型輸出的迴圈分開，介面再慢也不會拖慢入庫。"""
+        while not self._ticker_stop.wait(PROGRESS_NOTIFY_SECONDS):
+            for job_id in list(self._dirty):
+                self._dirty.discard(job_id)
+                job = self._get(job_id)
+                if job is not None and job.state == STATE_WORKING:
+                    self._tell(job)
 
 
 @dataclass
