@@ -304,6 +304,6 @@ def test_subagents_are_offered_only_when_turned_on(rig_factory):
         return [tool["function"]["name"] for tool in body.get("tools", [])], body["messages"][0]["content"]
 
     names, prompt = tools_and_prompt(rig_factory(lambda body, index: {"text": "好"}))
-    assert "delegate" not in names and "什麼時候交辦給 subagent" not in prompt
+    assert "delegate" not in names and "用 subagent 探索" not in prompt
     names, prompt = tools_and_prompt(rig_factory(lambda body, index: {"text": "好"}, use_subagents=True))
-    assert "delegate" in names and "要讀超過 5 頁" in prompt
+    assert "delegate" in names and "用 subagent 探索" in prompt and "type 填 explore" in prompt

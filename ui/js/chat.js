@@ -249,7 +249,34 @@
     }, DRAFT_RENDER_INTERVAL_MS);
   }
 
+  // 標題列的用量環：這段對話目前佔了模型上下文的多少。用的是模型回報的實際 token 數，不是估計。
+  const USAGE_WARN = 0.8;
+  const USAGE_BAD = 0.95;
+  const RING_LENGTH = 2 * Math.PI * 9;
+
+  function showUsage(event) {
+    const used = event && event.usage && typeof event.usage.inputTokens === 'number'
+      ? event.usage.inputTokens + (event.usage.outputTokens || 0) : null;
+    const limit = event && event.contextLimit;
+    const box = el('usage');
+    if (used === null || !limit) { if (!event) box.hidden = true; return; }
+    const share = Math.min(1, used / limit);
+    const percent = Math.round(share * 100);
+    const fill = el('usage-fill');
+    fill.style.strokeDasharray = String(RING_LENGTH);
+    fill.style.strokeDashoffset = String(RING_LENGTH * (1 - share));
+    box.dataset.level = share >= USAGE_BAD ? 'bad' : share >= USAGE_WARN ? 'warn' : '';
+    el('usage-text').textContent = `${percent}%`;
+    const left = Math.max(0, limit - used);
+    const text = `這段對話已用 ${used.toLocaleString()} / ${limit.toLocaleString()} token，還剩 ${left.toLocaleString()}。`
+      + '用滿時較早的內容會自動整理成摘要；想要完整的上下文可以開新對話。';
+    box.setAttribute('data-tip', text);
+    box.setAttribute('aria-label', text);
+    box.hidden = false;
+  }
+
   function showAssistant(event) {
+    showUsage(event);
     endDraft();
     const parts = splitThink(event.text || '');
     endThinking(event.reasoning || parts.think);
@@ -324,6 +351,7 @@
     state.pendingLabel = '';
     state.think = null;
     thread.textContent = '';
+    showUsage(null);
     state.steps.clear();
     state.sessionId = sessionId;
     state.lastSeq = 0;

@@ -41,6 +41,9 @@ export type ContextLimits = {
   // 不再每一步都重送。最近的 keepRecentToolInputs 次呼叫保留原樣，方便模型接著修改。
   elideToolInputs?: Record<string, string[]>;
   keepRecentToolInputs: number;
+  // 主對話在同一輪裡用 tool 讀的數量（countField 是陣列時算它的長度，否則一次呼叫算 1）累積到 threshold，
+  // 而且還沒用過 delegateTool 時，在工具結果後面附上 text（{count} 會換成目前的數量）。只提醒，不擋。
+  delegateNudge?: { tool: string; countField: string; threshold: number; delegateTool: string; text: string };
 };
 
 export type SubagentType = {

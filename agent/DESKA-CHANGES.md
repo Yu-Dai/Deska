@@ -39,3 +39,8 @@
 - 兩份設定的 `limits.modelRetries` 都設為 0：模型沒回應或回應中斷時只由殼層接續重試（最多 2 次，畫面上看得到第幾次與原因）。兩層都重試時，等待時間會相乘。
 - 入庫服務不再載入技能章節：任務文字與事先附上的資料由殼層的 `shell/deska/briefs.py` 產生，系統提示只留工具說明與共通規則。
 - 問答服務可用 `DESKA_SUBAGENTS=1` 打開 subagent（設定頁的「分頭查詢再彙整」），並附上什麼情況才交辦的規則。預設關閉。
+
+## 交辦提醒與上下文上限
+
+- `context.delegateNudge`：主對話同一輪用指定工具讀的數量累積到門檻、而且還沒交辦過時，在工具結果後面附一句提醒。只提醒不擋；subagent 自己不會收到。
+- `assistant.message` 事件多帶 `contextLimit`（`context.maxContextTokens`），介面用它和 `usage` 畫出這段對話佔了多少上下文。

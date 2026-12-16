@@ -48,7 +48,7 @@
     { seq: 4, type: 'assistant.message', text: '', reasoning: '使用者問的是 UART 的鮑率設定，還附了波形與紀錄檔。\n先搜尋知識庫裡和 baud rate 有關的頁面，再讀內容。', toolCalls: [{ id: 'c1', name: 'wiki__SearchWiki', input: { terms: 'baud rate 鮑率' } }, { id: 'c2', name: 'wiki__ReadWiki', input: { kb: 'sample-uart', pages: ['uart/baud-rate'] } }] },
     { seq: 5, type: 'tool.result', callId: 'c1', name: 'wiki__SearchWiki', ok: true, output: '…' },
     { seq: 6, type: 'tool.result', callId: 'c2', name: 'wiki__ReadWiki', ok: true, output: '…' },
-    { seq: 7, type: 'assistant.message', text: ANSWER, toolCalls: [] },
+    { seq: 7, type: 'assistant.message', text: ANSWER, toolCalls: [], usage: { inputTokens: 37200, outputTokens: 640 }, contextLimit: 45000 },
     { seq: 8, type: 'turn.finished', reason: 'done' },
   ];
   const knowledgeBases = [

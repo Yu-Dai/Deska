@@ -333,3 +333,31 @@ test('HTTP：可以讀取子 session 的事件；不存在時回 404', async () 
     await h.cleanup();
   }
 });
+
+test('自己讀了很多之後提醒改用交辦；交辦過或是 subagent 自己就不提醒', async () => {
+  const nudge = { tool: 'list_dir', countField: 'paths', threshold: 2, delegateTool: 'delegate', text: '[提醒] 已經讀了 {count} 次，請交辦' };
+  const read = (id: string) => ({ id, name: 'list_dir', arguments: {} });
+  const h = await createHarness(responder(
+    (role) => (role.toolResults < 3 ? { toolCalls: [read(`m${role.toolResults}`)] }
+      : role.toolResults === 3 ? { toolCalls: [delegateCall('d1', '讀其餘的')] }
+        : role.toolResults === 4 ? { toolCalls: [read('m9')] } : { text: '完成' }),
+    (role) => (role.toolResults < 3 ? { toolCalls: [read(`s${role.toolResults}`)] } : { text: '摘要' }),
+  ), { context: { delegateNudge: nudge } });
+  try {
+    const runner = h.agent.createSession('x');
+    runner.sendMessage('看整個架構');
+    await runner.whenSettled();
+    const outputs = runner.store.events
+      .filter((e): e is EventOf<'tool.result'> => e.type === 'tool.result' && e.name === 'list_dir')
+      .map((e) => e.output.includes('[提醒]'));
+    assert.deepEqual(outputs, [false, true, true, false], '第 2 次起提醒，交辦之後不再提醒');
+    const second = runner.store.events.filter((e): e is EventOf<'tool.result'> => e.type === 'tool.result')[1];
+    assert.ok(second.output.endsWith('[提醒] 已經讀了 2 次，請交辦'));
+    const sub = h.fake.requests.map((r: any) => r.body).filter((b: any) => roleOf(b).isSubagent).at(-1);
+    assert.ok(!JSON.stringify(sub.messages).includes('[提醒]'), 'subagent 不能再交辦，不提醒它');
+    const step = runner.store.events.find((e): e is EventOf<'assistant.message'> => e.type === 'assistant.message');
+    assert.ok(step && typeof step.contextLimit === 'number' && step.contextLimit > 0, '每一步帶上下文上限，給介面畫用量');
+  } finally {
+    await h.cleanup();
+  }
+});

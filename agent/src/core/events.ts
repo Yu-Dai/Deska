@@ -18,7 +18,7 @@ export type EventBody =
   | { type: 'user.message'; text: string; images?: ImageRef[] }
   | { type: 'turn.started' }
   // reasoning：模型在回答前的思考內容（端點有提供時才有）。只給人看，不會再送回給模型。
-  | { type: 'assistant.message'; text: string; reasoning?: string; toolCalls: ToolCallRecord[]; usage: Usage; finishReason: string }
+  | { type: 'assistant.message'; text: string; reasoning?: string; toolCalls: ToolCallRecord[]; usage: Usage; finishReason: string; contextLimit?: number }
   | { type: 'tool.approval_requested'; callId: string; name: string; input: unknown; subagentId?: string }
   | { type: 'tool.approval_resolved'; callId: string; decision: ApprovalDecision; subagentId?: string }
   | { type: 'tool.started'; callId: string; name: string }

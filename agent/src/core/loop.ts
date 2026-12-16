@@ -80,6 +80,21 @@ function storeOutput(deps: LoopDeps, callKey: string, output: string): { output:
   return { output: head + note, outputPath };
 }
 
+// 主對話自己讀了很多之後，在工具結果後面附一句提醒：接下來改用交辦，上下文才不會被原文塞滿。
+// 只提醒、不擋；這一輪已經交辦過，或自己就是 subagent（不能再交辦）時不提醒。
+function delegateNudge(deps: LoopDeps, call: ToolCallRecord): string {
+  const nudge = deps.config.context.delegateNudge;
+  if (!nudge || !deps.runSubagent || call.name !== nudge.tool) return '';
+  const calls = eventsOfCurrentTurn(deps.store.events)
+    .flatMap((e) => (e.type === 'assistant.message' ? e.toolCalls : []));
+  if (calls.some((c) => c.name === nudge.delegateTool)) return '';
+  const total = calls.filter((c) => c.name === nudge.tool).reduce((sum, c) => {
+    const value = (c.input as Record<string, unknown> | null)?.[nudge.countField];
+    return sum + (Array.isArray(value) ? value.length : 1);
+  }, 0);
+  return total >= nudge.threshold ? `\n\n${nudge.text.replace('{count}', String(total))}` : '';
+}
+
 function emitResult(deps: LoopDeps, pending: PendingCall, ok: boolean, output: string, startedAt: number, extra: { unknownOutcome?: true; images?: ImageInput[] } = {}): void {
   const { call } = pending;
   const stored = storeOutput(deps, pending.callKey, output);
@@ -146,7 +161,7 @@ async function settleToolCall(deps: LoopDeps, pending: PendingCall): Promise<voi
       },
     });
     if (isImageOutput(output)) emitResult(deps, pending, true, output.text, startedAt, { images: output.images });
-    else emitResult(deps, pending, true, stringifyOutput(output), startedAt);
+    else emitResult(deps, pending, true, stringifyOutput(output) + delegateNudge(deps, call), startedAt);
   } catch (err) {
     // 可接續的工具被中斷時不記結果，保持「已開始、未完成」，續跑時才能接著做。
     if (definition.resumable && deps.signal.aborted) return;
@@ -260,7 +275,7 @@ async function callModel(deps: LoopDeps): Promise<void> {
     }
   }
   if (deps.signal.aborted) return;
-  deps.emit({ type: 'assistant.message', text, ...(reasoning ? { reasoning } : {}), toolCalls, usage, finishReason });
+  deps.emit({ type: 'assistant.message', text, ...(reasoning ? { reasoning } : {}), toolCalls, usage, finishReason, contextLimit: deps.config.context.maxContextTokens });
 }
 
 // 迴圈本身不記狀態：每一圈都從事件紀錄判斷「現在該做什麼」，所以中斷後重新進來會自然接續。

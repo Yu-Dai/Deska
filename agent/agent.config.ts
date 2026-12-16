@@ -74,14 +74,34 @@ const SUBAGENT_PROMPT = [
   '用 wiki__ReadWiki 讀頁面（kb 填知識庫代號，pages 填頁面代號），找不到再用 wiki__SearchWiki；頁面內容不足時用 wiki__FetchRaw 看原始來源。',
   '回報裡每一項事實後面都標出來源頁面（知識庫代號與頁面代號）。知識庫裡沒有的要明說沒有，不要自己補。',
 ].join('\n');
-// 什麼時候該交辦寫得很具體：模型自己判斷時容易派太多，或一兩頁的小問題也派出去。
-const DELEGATE_RULES = [
-  '## 什麼時候交辦給 subagent',
-  '- 要讀超過 5 頁，或要看好幾段原始來源（wiki__FetchRaw）才能回答：把「讀哪些頁面、要找什麼」交辦出去，只收回摘要。',
-  '- 要比對兩個以上的知識庫：每個知識庫交辦一個，同時進行。',
-  '- 一兩頁就能回答的問題自己查，不要交辦。',
-  '交辦時 goal 寫清楚要回答的問題，context 寫上知識庫代號與要讀的頁面代號，expectedOutput 要求每一項事實都標出來源頁面。',
+// 探索用的 subagent：把一塊讀完，交回固定格式的摘要。格式固定，主對話才好把幾份摘要組成答案，也不會收到整段原文。
+const EXPLORE_PROMPT = [
+  '你負責替主對話把知識庫裡的一塊內容讀完，交回摘要。只讀交辦的這一塊。',
+  '用 wiki__ReadWiki 讀頁面（kb 填知識庫代號，pages 填頁面代號，一次可以填好幾頁），順著頁面裡的連結把這一塊讀完；找不到再用 wiki__SearchWiki；頁面內容不足時用 wiki__FetchRaw 看原始來源。',
+  '回報照這幾項寫，每一項都標出來源頁面（知識庫代號與頁面代號），不要貼整段原文：',
+  '1. 用途：這一塊在做什麼。',
+  '2. 對外提供：重要的函式、介面、暫存器或設定。',
+  '3. 依賴：它用到哪些其他模組或頁面。',
+  '4. 流程：主要的執行順序（有的話）。',
+  '5. 沒找到的：交辦要找、但知識庫裡沒有的內容。不要自己補。',
 ].join('\n');
+// 判斷依據是「知不知道答案在哪裡」，不是要讀幾頁：開始查之前本來就不知道會讀幾頁。
+// 探索型的問題先交辦再回答，主對話只留結論，不留原文。
+const DELEGATE_RULES = [
+  '## 用 subagent 探索，保持對話的上下文乾淨',
+  '你讀進來的每一頁都會留在這段對話裡，之後每一步都要重送。讀得越多，後面越慢，也越容易忘記前面的內容。所以先分辨問題是哪一種：',
+  '',
+  '**查特定東西**（某個函式、暫存器、設定，或某一頁說了什麼）：已經知道要看哪裡，自己查。',
+  '',
+  '**探索型**（整體架構、有哪些模組、某個流程從頭到尾、這包東西在做什麼、比較幾個模組或幾個知識庫）：答案散在很多頁，照這三步做：',
+  '1. 自己只讀概觀頁或目錄，弄清楚有哪幾塊。',
+  '2. 每一塊用 delegate 交辦一個 subagent（type 填 explore），同一步裡一起送出，它們會同時進行。',
+  '3. 用收回來的摘要回答。不要再回頭自己讀那些頁面；摘要不夠的地方，再交辦一次或只讀那一頁。',
+  '',
+  '交辦時 goal 寫這一塊要弄清楚什麼，context 寫上知識庫代號、從哪幾頁開始讀、使用者原本的問題。',
+].join('\n');
+// 模型沒有照上面做、自己一直讀的時候，程式在讀到這麼多頁之後提醒一次。
+const NUDGE_AFTER_PAGES = 6;
 
 // wiki MCP 由 Deska 內附的 llm-wiki 提供。沒設定路徑時不掛，服務仍可啟動（純聊天）。
 const wikiServer = env.DESKA_WIKI_MCP
@@ -114,7 +134,10 @@ export default defineConfig({
   mcpServers: wikiServer,
   // 預設關閉。設定頁打開後，模型可以把「要讀很多頁」的查詢交給 subagent，只收回摘要，主對話的上下文不會被塞滿。
   subagents: subagentsEnabled
-    ? { enabled: true, maxParallel: 3, maxPerTurn: 6, types: { general: { description: '查知識庫並交回摘要。可以使用所有 wiki 工具。', systemPrompt: SUBAGENT_PROMPT } } }
+    ? { enabled: true, maxParallel: 3, maxPerTurn: 6, types: {
+      explore: { description: '探索用：把知識庫裡的一塊內容讀完，交回固定格式的摘要（用途、對外提供、依賴、流程）。問整體架構、模組、流程時用這個。', systemPrompt: EXPLORE_PROMPT },
+      general: { description: '其他查詢：查知識庫並交回摘要。', systemPrompt: SUBAGENT_PROMPT },
+    } }
     : { enabled: false },
 
   // wiki MCP 是唯讀的，不需要每次詢問。
@@ -123,7 +146,13 @@ export default defineConfig({
   // 用量上限跟著步數走，避免步數還沒到就先被用量擋下。
   // modelRetries 設 0：模型沒回應時由殼層接續重試（看得到第幾次），兩層都重試會讓等待時間相乘。
   limits: { maxOutputTokens, maxSteps, maxTurnMs: maxTurnMinutes * MS_PER_MINUTE, maxTurnTokens: maxSteps * TOKENS_PER_STEP_BUDGET, modelRetries: 0 },
-  context: { maxContextTokens, maxInlineToolOutputChars, sendImages: env.DESKA_SEND_IMAGES !== '0' },
+  context: {
+    maxContextTokens, maxInlineToolOutputChars, sendImages: env.DESKA_SEND_IMAGES !== '0',
+    ...(subagentsEnabled ? { delegateNudge: {
+      tool: 'wiki__ReadWiki', countField: 'pages', threshold: NUDGE_AFTER_PAGES, delegateTool: 'delegate',
+      text: '[提醒] 這一輪你已經自己讀了 {count} 頁，這些內容會一直留在對話裡。還有要讀的，請用 delegate（type 填 explore）交辦出去，只收回摘要。',
+    } } : {}),
+  },
 
   server: { corsOrigins: env.DESKA_CORS_ORIGINS ? env.DESKA_CORS_ORIGINS.split(',') : [] },
 });

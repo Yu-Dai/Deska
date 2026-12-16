@@ -15,6 +15,14 @@ body{display:flex;flex-direction:column;overflow:hidden}
 .masthead-title{flex:1;min-width:0}
 .masthead-title b{display:block;font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .masthead-title span{display:block;font-size:12px;color:var(--on-navy-2)}
+.usage{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--on-navy-2);font-variant-numeric:tabular-nums;cursor:default}
+.usage svg{width:20px;height:20px;transform:rotate(-90deg);flex:none}
+.usage circle{fill:none;stroke-width:3}
+.usage .track{stroke:var(--navy-2)}
+.usage .fill{stroke:var(--on-navy);stroke-linecap:round;transition:stroke-dashoffset .3s}
+.usage b{font-weight:600;padding:1px 6px;border-radius:999px}
+.usage[data-level="warn"] b{background:var(--warn-tint);color:var(--warn)}
+.usage[data-level="bad"] b{background:var(--bad-tint);color:var(--bad)}
 .masthead .btn-ghost{color:var(--on-navy-2)}
 .masthead .btn-ghost:hover{background:var(--navy-2);color:var(--on-navy)}
 .body{flex:1;min-height:0;display:flex;position:relative}
@@ -69,6 +77,7 @@ body{display:flex;flex-direction:column;overflow:hidden}
 <header class="masthead"><div class="masthead-in">
   <div class="logo-chip"><div class="logo-slot"><img src="assets/logo.png" alt=""></div></div>
   <div class="masthead-title"><b id="session-title">Deska</b><span id="session-sub">知識庫助理</span></div>
+  <div class="usage" id="usage" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle class="track" cx="12" cy="12" r="9"/><circle class="fill" id="usage-fill" cx="12" cy="12" r="9"/></svg><b id="usage-text"></b></div>
   <button type="button" class="btn btn-ghost btn-icon" id="btn-history" aria-label="對話紀錄" data-tip="對話紀錄"><svg class="icon"><use href="#i-inbox"/></svg></button>
   <button type="button" class="btn btn-ghost btn-icon" id="btn-new" aria-label="開始新對話" data-tip="開始新對話"><svg class="icon"><use href="#i-plus"/></svg></button>
   <button type="button" class="btn btn-ghost btn-icon" id="btn-settings" aria-label="設定" data-tip="設定"><svg class="icon"><use href="#i-gear"/></svg></button>
