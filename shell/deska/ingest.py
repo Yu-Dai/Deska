@@ -78,6 +78,7 @@ _DELTA_STATES = {"reasoning.delta": MODEL_THINKING, "text.delta": MODEL_WRITING,
 THINKING_TAIL_CHARS = 160
 PROGRESS_NOTIFY_SECONDS = 1.0
 SLOW_NOTIFY_SECONDS = 0.5
+SESSION_KEEP_DAYS = 7
 TROUBLE_CHARS = 700
 _INGEST_STATE_FILE = ".kb/ingest-state.json"
 _CREATE_NO_WINDOW = 0x08000000
@@ -498,6 +499,23 @@ class IngestManager:
         for folder in work.iterdir() if work.is_dir() else []:
             if folder.name not in kept_work:
                 shutil.rmtree(folder, ignore_errors=True)
+        self._clean_old_sessions()
+
+    def _clean_old_sessions(self) -> None:
+        """入庫服務每寫一份、每檢查一頁都會留一份對話紀錄（含送給模型的全文）。它們只用來查問題，
+        做完就不會再讀；不清的話每入庫一次就多幾十份，永遠只增不減。留最近幾天的，其餘刪掉。"""
+        sessions = paths.ingest_dir() / "sessions"
+        limit = time.time() - SESSION_KEEP_DAYS * 86400
+        removed = 0
+        for folder in sessions.iterdir() if sessions.is_dir() else []:
+            try:
+                if folder.is_dir() and folder.stat().st_mtime < limit:
+                    shutil.rmtree(folder, ignore_errors=True)
+                    removed += 1
+            except OSError:
+                continue
+        if removed:
+            log.info("ingest: 清掉 %d 份超過 %d 天的入庫對話紀錄", removed, SESSION_KEEP_DAYS)
 
     def _fail(self, job: Job, message: str) -> None:
         """做不下去。轉檔結果留著，重試時不用重轉。"""

@@ -15,6 +15,7 @@ from .client import ApiError
 from .modeltest import test_model
 from .service import AgentService, ServiceError
 from .settings import AFTER_SEND_ORB, AFTER_SEND_STAY, Settings
+from .outbox import Outbox
 from .tasks import STATUS_FAILED, Coordinator, Task
 
 log = logging.getLogger("deska")
@@ -45,6 +46,7 @@ class Ui(Protocol):
 class ShellCore:
     def __init__(self, ui: Ui) -> None:
         self.ui = ui
+        self.outbox = Outbox(ui.emit)
         self.settings: Settings = settings_module.load(paths.settings_file())
         self.service = AgentService(on_log=lambda line: log.info("agent: %s", line))
         self.coordinator = Coordinator(self.service, lambda: self.settings)
@@ -102,6 +104,7 @@ class ShellCore:
 
     def shutdown(self) -> None:
         self._stop.set()
+        self.outbox.stop()
         self.ingest.stop_all()
         self.coordinator.stop()
 
@@ -215,7 +218,8 @@ class ShellCore:
 
     def _on_session_event(self, session_id: str, event: dict[str, Any]) -> None:
         if session_id == self._chat_session:
-            self.ui.emit(WINDOW_CHAT, "session-event", {"sessionId": session_id, "event": event})
+            # 這裡是讀取模型輸出的執行緒：只排進佇列，不等畫面。
+            self.outbox.post(WINDOW_CHAT, "session-event", {"sessionId": session_id, "event": event})
 
     def _on_finished(self, task: Task, message: str) -> None:
         # 使用者正看著這段對話時不算未讀。
@@ -383,7 +387,8 @@ class ShellCore:
         if job.state == previous:
             # 進行中的進度更新，一份文件會來幾百次：只送工作清單。完整的畫面狀態要重新掃描檔案、
             # 執行 kb 與 git 檢查每個知識庫，一次要好幾秒，只有狀態真的變了才需要。
-            self.ui.emit(WINDOW_ADD, "add-jobs", self.ingest.jobs())
+            # 只送有變動的那一筆，而且不等畫面：來不及送的會被較新的取代。
+            self.outbox.post(WINDOW_ADD, "add-job", job.as_dict(), replace=job.id)
             step = (job.id, job.step)
             if step != self._ingest_step:
                 self._ingest_step = step

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import shutil
 import threading
+import time
 
 import pytest
 
@@ -151,6 +152,7 @@ def test_orb_mode_collapses_on_ask_and_on_follow_up(shell):
     assert WINDOW_CHAT not in ui.visible and WINDOW_ORB in ui.visible
     wait_until(lambda: api.get_activity()["running"] == 0)
     assert api.get_activity()["unread"] == 1
+    assert core.outbox.flush()
     forwarded = [payload["event"]["type"] for payload in ui.events(WINDOW_CHAT, "session-event")[before:]]
     assert "text.delta" in forwarded and forwarded[-1] == "turn.finished"
     assert "知識庫目錄" not in fake.requests[0]["body"]["messages"][0]["content"], "沒有掛載知識庫時不該有目錄"
@@ -376,10 +378,46 @@ def test_progress_updates_only_send_the_job_list(shell):
     class Job:
         id, state, step = "j1", "working", "寫入中"
 
+        def as_dict(self):
+            return {"id": self.id, "state": self.state}
+
     core._on_ingest_change(Job())
     full = len(ui.events("addkb", "add-state"))
     assert full >= 1, "狀態改變時送完整的畫面狀態"
     for _ in range(5):
         core._on_ingest_change(Job())
     assert len(ui.events("addkb", "add-state")) == full, "狀態沒變就不再送完整的畫面狀態"
-    assert len(ui.events("addkb", "add-jobs")) == 5
+    assert core.outbox.flush()
+    updates = ui.events("addkb", "add-job")
+    assert 1 <= len(updates) <= 5 and updates[-1]["id"] == "j1", "只送有變動的那一筆；來不及送的合併成較新的一筆"
+
+
+def test_outbox_merges_text_and_keeps_only_the_latest_replaceable_update():
+    from deska.outbox import compact
+
+    def delta(kind, text, session="s1"):
+        return ("chat", "session-event", {"sessionId": session, "event": {"type": kind, "text": text}}, "")
+
+    done = ("chat", "session-event", {"sessionId": "s1", "event": {"type": "turn.finished", "seq": 9}}, "")
+    batch = [delta("reasoning.delta", "先"), delta("reasoning.delta", "想"), delta("text.delta", "答"), delta("text.delta", "案"),
+             ("addkb", "add-job", {"id": "j1", "n": 1}, "j1"), delta("text.delta", "。"), delta("text.delta", "x", "s2"),
+             ("addkb", "add-job", {"id": "j1", "n": 2}, "j1"), done]
+    sent = compact(batch)
+    assert [(item[1], item[2].get("event", {}).get("text"), item[2].get("n")) for item in sent] == [
+        ("session-event", "先想", None), ("session-event", "答案。", None),
+        ("session-event", "x", None), ("add-job", None, 2), ("session-event", None, None)], sent
+
+
+def test_slow_window_does_not_block_whoever_posts_updates():
+    from deska.outbox import Outbox
+
+    got = []
+    box = Outbox(lambda window, event, payload: (time.sleep(0.3), got.append(payload)))
+    started = time.time()
+    for index in range(200):
+        box.post("chat", "session-event", {"sessionId": "s", "event": {"type": "text.delta", "text": str(index % 10)}})
+    assert time.time() - started < 0.2, "排進佇列不能等畫面"
+    assert box.flush(10)
+    assert "".join(item["event"]["text"] for item in got) == "".join(str(i % 10) for i in range(200)), "內容不能少也不能亂序"
+    assert len(got) < 20, "來不及送的要合併"
+    box.stop()

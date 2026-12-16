@@ -1133,3 +1133,19 @@ def test_bundle_stops_when_a_group_summary_fails_and_keeps_finished_ones(lab, tm
     assert job["state"] == STATE_READY, (job["error"], job["sources"])
     tasks = [first_user_text(request["body"]) for request in fake.requests]
     assert sum(1 for task in tasks if is_summary(task)) == asked + 1, "重試只重讀沒交出摘要的那一組"
+
+
+def test_old_ingest_session_records_are_removed_at_startup(lab):
+    """入庫服務的對話紀錄只增不減：啟動時刪掉放了很久的，最近的留著查問題。"""
+    from deska import paths
+
+    _, _, make = lab
+    sessions = paths.ingest_dir() / "sessions"
+    old, recent = sessions / "old-one", sessions / "recent-one"
+    for folder in (old, recent):
+        folder.mkdir(parents=True)
+        (folder / "events.jsonl").write_text("{}\n", encoding="utf-8")
+    long_ago = time.time() - 30 * 86400
+    os.utime(old, (long_ago, long_ago))
+    make(good_model)
+    assert not old.exists() and recent.exists()

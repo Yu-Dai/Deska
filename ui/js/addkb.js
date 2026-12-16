@@ -137,10 +137,25 @@
 
   // ---- 入庫工作 ----
 
+  // 進度每秒更新一次。沒有變的工作沿用畫好的那一塊，排版過的回報也沿用：
+  // 否則做完的份數越多，每秒要重新排版的回報就越多，畫面會越用越慢。
+  const panelCache = new Map();   // 工作代號 → { key, panel }
+  const reportCache = new Map();  // 工作代號 + 標題 + 內容 → 排版好的節點
+
   function renderJobs(state) {
     const box = el('jobs');
     box.textContent = '';
+    const usedReports = new Set();
+    for (const id of panelCache.keys()) if (!state.jobs.some((job) => job.id === id)) panelCache.delete(id);
     for (const job of state.jobs.slice().reverse()) {
+      const jobKey = JSON.stringify(job);
+      const cached = panelCache.get(job.id);
+      if (cached && cached.key === jobKey) {
+        for (const key of cached.reports) usedReports.add(key);
+        box.appendChild(cached.panel);
+        continue;
+      }
+      const jobReports = [];
       const panel = node('div', 'panel');
       const head = node('div', 'panel-head');
       const [tone, label] = JOB_STATUS[job.state] || JOB_STATUS.queued;
@@ -224,8 +239,15 @@
         for (const [title, text] of reports) {
           const box = node('div', 'report');
           box.appendChild(node('div', 'report-title', title));
-          const content = node('div', 'md');
-          DeskaRender.markdown(content, text, { final: true });
+          const reportKey = `${job.id}\n${title}\n${text}`;
+          let content = reportCache.get(reportKey);
+          if (!content) {
+            content = node('div', 'md');
+            DeskaRender.markdown(content, text, { final: true });
+            reportCache.set(reportKey, content);
+          }
+          jobReports.push(reportKey);
+          usedReports.add(reportKey);
           box.appendChild(content);
           log.appendChild(box);
         }
@@ -265,7 +287,9 @@
       if (actions.childNodes.length > 0) body.appendChild(actions);
       panel.append(head, body);
       box.appendChild(panel);
+      panelCache.set(job.id, { key: jobKey, panel, reports: jobReports });
     }
+    for (const key of reportCache.keys()) if (!usedReports.has(key)) reportCache.delete(key);
   }
 
   function span(seconds) {
@@ -349,7 +373,13 @@
   });
 
   Deska.on('add-state', render);
-  // 進行中的進度更新只帶工作清單：只重畫工作的部分，表單與知識庫清單不動。
-  Deska.on('add-jobs', (jobs) => { if (!lastState) return; lastState.jobs = jobs; renderJobs(lastState); tick(); });
+  // 進行中的進度更新只帶有變動的那一筆工作：只重畫工作的部分，表單與知識庫清單不動。
+  Deska.on('add-job', (job) => {
+    if (!lastState) return;
+    const index = lastState.jobs.findIndex((item) => item.id === job.id);
+    if (index < 0) lastState.jobs.push(job); else lastState.jobs[index] = job;
+    renderJobs(lastState);
+    tick();
+  });
   Deska.ready.then(() => Deska.call('add_state')).then(render).catch((err) => fail(`讀取狀態失敗：${err.message}`));
 })();
