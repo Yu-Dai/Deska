@@ -98,3 +98,14 @@ body.floating{background:transparent;overflow:hidden}
 .caret::after{content:"";display:inline-block;width:7px;height:1em;margin-left:2px;vertical-align:text-bottom;background:var(--blue);animation:deska-blink 1s steps(2) infinite}
 @keyframes deska-blink{50%{opacity:0}}
 @media (prefers-reduced-motion:reduce){.caret::after{animation:none}}
+
+/* 複製按鈕：每則回答底下一個，每個程式碼區塊右上角一個 */
+.copy-btn{display:inline-grid;place-items:center;width:26px;height:26px;padding:0;border:1px solid transparent;border-radius:var(--r-control);background:transparent;color:var(--ink-2);cursor:pointer}
+.copy-btn:hover{border-color:var(--line);background:var(--sunken);color:var(--ink)}
+.copy-btn:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.copy-btn .icon{width:15px;height:15px}
+.msg-actions{display:flex;gap:4px;margin-top:-2px}
+.code-block{position:relative}
+.code-block .copy-btn{position:absolute;top:6px;right:6px;background:var(--surface);border-color:var(--line);opacity:0;transition:opacity .12s}
+.code-block:hover .copy-btn,.code-block .copy-btn:focus-visible{opacity:1}
+.link-choices .row{flex-wrap:wrap;margin-top:8px}

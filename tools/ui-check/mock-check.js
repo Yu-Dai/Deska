@@ -90,6 +90,56 @@ const server = http.createServer((req, res) => {
     if (!box || box.y < 0 || box.x < 0 || box.x + box.width > 560 || box.y + box.height > 820) problems.push(`${id} 的提示超出視窗：${JSON.stringify(box)}`);
   }
   await page.screenshot({ path: path.join(out, 'chat-tip.png') });
+  // 複製按鈕：每則回答一個、每個程式碼區塊一個；按了要真的複製到 Markdown 原文
+  if (await page.locator('.msg-actions .copy-btn').count() < 1) problems.push('回答底下沒有複製按鈕');
+  await page.evaluate(() => { window.__copied = null; navigator.clipboard.writeText = async (text) => { window.__copied = text; }; });
+  await page.locator('.msg-actions .copy-btn').first().click();
+  await page.waitForTimeout(150);
+  const copied = await page.evaluate(() => window.__copied);
+  if (!copied || !copied.includes('```mermaid')) problems.push('複製的內容不是 Markdown 原文：' + String(copied).slice(0, 60));
+  // 回答還在輸出時：寫完的圖馬上畫，不等整則結束；還在寫的圖先畫已經寫好的部分
+  const live = await page.evaluate(async () => {
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const closed = '前言\n\n```mermaid\nflowchart LR\n  A[開始] --> B[結束]\n```\n\n後面還在寫';
+    await DeskaRender.markdown(box, closed, { final: false });
+    const closedDrawn = box.querySelectorAll('.diagram svg').length;
+    const open = '```mermaid\nflowchart LR\n  A[開始] --> B[中間]\n  B --> C[結';
+    await DeskaRender.markdown(box, open, { final: false });
+    const openDrawn = box.querySelectorAll('.diagram svg').length;
+    const openText = box.textContent;
+    await DeskaRender.markdown(box, '```js\nlet a = 1;\n```', { final: true });
+    const codeCopy = box.querySelectorAll('.code-block .copy-btn').length;
+    box.remove();
+    return { closedDrawn, openDrawn, openText, codeCopy };
+  });
+  if (live.closedDrawn !== 1) problems.push('輸出途中，已經寫完的圖沒有馬上畫出來');
+  if (live.openDrawn !== 1 || !live.openText.includes('中間')) problems.push('還在寫的圖沒有先畫出已經寫好的部分：' + JSON.stringify(live));
+  if (live.codeCopy !== 1) problems.push('程式碼區塊沒有複製按鈕');
+  // 點相對路徑的連結：交給殼層找檔案，不是直接當網址開
+  const asked = await page.evaluate(async () => {
+    const calls = [];
+    const original = Deska.call;
+    Deska.call = (name, ...args) => { if (name === 'open_link') { calls.push(args[0]); return Promise.resolve({ ok: true }); } return original(name, ...args); };
+    const link = document.createElement('a');
+    link.href = 'uart/baud-rate.md'; link.textContent = '來源';
+    document.querySelector('.msg.md').appendChild(link);
+    link.click();
+    await new Promise((r) => setTimeout(r, 50));
+    Deska.call = original; link.remove();
+    return calls;
+  });
+  if (asked.length !== 1 || asked[0].href !== 'uart/baud-rate.md') problems.push('點連結沒有交給殼層處理：' + JSON.stringify(asked));
+  // 知識庫頁面在檢視視窗排版顯示
+  const pageView = await browser.newPage({ viewport: { width: 900, height: 700 } });
+  await pageView.goto(base + '/viewer.html?mock');
+  await pageView.evaluate(() => localStorage.setItem('deska-view', JSON.stringify({ kind: 'page', title: '範例／wiki/uart/baud-rate.md', kb: 'sample', path: 'wiki/uart/baud-rate.md', content: '---\ntitle: 鮑率\n---\n\n# 鮑率設定\n\n見 [奇偶校驗](parity.md)。' })));
+  await pageView.reload(); await pageView.waitForTimeout(600);
+  if (await pageView.locator('article.page h1').innerText().catch(() => '') !== '鮑率設定') problems.push('檢視視窗沒有排版顯示頁面');
+  if (await pageView.locator('#zoom-in').isVisible()) problems.push('顯示頁面時不該出現縮放按鈕');
+  await pageView.screenshot({ path: path.join(out, 'viewer-page.png') });
+  await pageView.evaluate(() => localStorage.removeItem('deska-view'));
+  await pageView.close();
   // 點流程圖：在放大檢視的分頁開啟，可以縮放
   const [viewer] = await Promise.all([page.context().waitForEvent('page'), page.locator('.diagram.is-zoomable').first().click()]);
   await viewer.waitForTimeout(800);

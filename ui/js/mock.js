@@ -140,7 +140,7 @@
     }),
     chat_ready: async () => ({ sessionId: new URLSearchParams(location.search).get('session') }),
     interrupt: async () => true,
-    open_chat: async () => {}, open_settings: async () => {}, hide_window: async () => {}, resize_input: async () => {},
+    open_chat: async () => {}, open_link: async (request) => ({ ok: false, message: `示範模式不能開啟檔案：${request.href}` }), open_settings: async () => {}, hide_window: async () => {}, resize_input: async () => {},
     orb_click: async () => {}, open_viewer: async () => {},
     get_view: async () => { try { return JSON.parse(localStorage.getItem('deska-view')); } catch (err) { return null; } },
     kb_create_defaults: async () => ({ home: 'C:\\Users\\sam\\Deska\\知識庫', owner: 'sam', identity: { name: '', email: '' }, levels: ['public', 'internal', 'confidential'] }),

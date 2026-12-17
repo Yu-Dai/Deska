@@ -9,7 +9,7 @@ import os
 import threading
 from typing import Any, Protocol
 
-from . import __version__, catalog, contextmenu, converter, ingest, kbmanager, packmap, paths
+from . import __version__, catalog, contextmenu, converter, ingest, kbmanager, links, packmap, paths
 from . import settings as settings_module
 from .client import ApiError
 from .modeltest import test_model
@@ -138,6 +138,45 @@ class ShellCore:
         self._view = payload
         self.ui.show(WINDOW_VIEWER)
         self.ui.emit(WINDOW_VIEWER, "view", payload)
+
+    def open_link(self, request: dict[str, Any]) -> dict[str, Any]:
+        """開啟回答或頁面裡的連結。網址交給系統的瀏覽器；知識庫裡的檔案由這裡找出來：
+        文字檔在檢視視窗排版顯示，圖片在檢視視窗放大，其他檔案用系統預設的程式開。"""
+        href = str(request.get("href") or "")
+        if links.is_external(href):
+            import webbrowser
+
+            return {"ok": bool(webbrowser.open(href)), "message": ""}
+        source = request.get("from") if isinstance(request.get("from"), dict) else {}
+        base = "/".join(str(source.get("path") or "").split("/")[:-1])
+        matches, tried, error = links.resolve(href, str(request.get("kb") or source.get("kb") or ""), base)
+        if error:
+            return {"ok": False, "message": error}
+        if not matches and source:
+            # 頁面裡的連結先在同一個知識庫找；找不到再找其他知識庫。
+            matches, tried, _ = links.resolve(href, str(request.get("kb") or ""), base)
+        if not matches:
+            return {"ok": False, "message": "知識庫裡找不到這個檔案。找過的位置：" + "、".join(tried[:6])}
+        if len(matches) > 1:
+            return {"ok": False, "choices": [match.as_dict() for match in matches],
+                    "message": "有好幾個知識庫都有這個檔案，請選一個："}
+        match = matches[0]
+        title = f"{match.title}／{match.path}"
+        suffix = os.path.splitext(match.path)[1].lower()
+        local = links.local_file(match)
+        if suffix in links.IMAGE_SUFFIXES and local is not None:
+            self.open_viewer({"kind": "image", "title": title, "content": local.as_uri()})
+            return {"ok": True, "message": ""}
+        if suffix in links.TEXT_SUFFIXES or local is None:
+            text = links.read_text(match)
+            if text is None:
+                return {"ok": False, "message": f"讀不到這個檔案，或檔案太大：{match.path}"}
+            self.open_viewer({"kind": "page", "title": title, "content": text, "kb": match.kb, "path": match.path})
+            return {"ok": True, "message": ""}
+        if not hasattr(os, "startfile"):
+            return {"ok": False, "message": f"這個檔案要用其他程式開啟：{local}"}
+        os.startfile(str(local))  # noqa: S606 - 路徑是在使用者自己掛載的知識庫底下找到的檔案
+        return {"ok": True, "message": ""}
 
     def current_view(self) -> dict[str, Any] | None:
         return self._view

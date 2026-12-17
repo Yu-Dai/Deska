@@ -80,6 +80,15 @@ class Api:
         if isinstance(payload, dict):
             self._core.open_viewer(payload)
 
+    def open_link(self, request: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(request, dict):
+            return {"ok": False, "message": "連結格式不正確"}
+        try:
+            return self._core.open_link(request)
+        except Exception as err:  # noqa: BLE001 - 開連結失敗要讓使用者看到原因，不能沒有反應
+            log.exception("開啟連結失敗")
+            return {"ok": False, "message": f"開啟連結時發生錯誤：{err}"}
+
     def get_view(self) -> dict[str, Any] | None:
         return self._core.current_view()
 

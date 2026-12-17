@@ -421,3 +421,44 @@ def test_slow_window_does_not_block_whoever_posts_updates():
     assert "".join(item["event"]["text"] for item in got) == "".join(str(i % 10) for i in range(200)), "內容不能少也不能亂序"
     assert len(got) < 20, "來不及送的要合併"
     box.stop()
+
+
+def test_relative_links_are_found_in_mounted_knowledge_bases(shell, tmp_path):
+    """回答裡的來源是知識庫內的相對路徑：由程式到已掛載的知識庫裡找，文字檔在檢視視窗排版顯示。"""
+    import shutil
+
+    from deska import kbmanager, links
+    from deska.shellcore import WINDOW_VIEWER
+
+    core, ui, api, _ = shell
+    sample = tmp_path / "sample-kb"
+    shutil.copytree(llm_wiki_dir() / "examples" / "sample-kb", sample)
+    assert kbmanager.add(str(sample)).ok
+    page = next(item.stem for item in (sample / "wiki" / "uart").glob("*.md"))
+
+    for href in (f"uart/{page}", f"wiki/uart/{page}.md", f"./uart/{page}.md#某一節", f"../uart/{page}"):
+        result = api.open_link({"href": href})
+        assert result["ok"], (href, result)
+        view = ui.events(WINDOW_VIEWER, "view")[-1]
+        assert view["kind"] == "page" and view["path"] == f"wiki/uart/{page}.md" and view["content"].startswith("---")
+    assert WINDOW_VIEWER in ui.visible
+
+    # 頁面裡的連結：相對於那一頁所在的資料夾
+    result = api.open_link({"href": "pin-mux.md", "from": {"kb": view["kb"], "path": "wiki/gpio/other.md"}})
+    assert result["ok"] and ui.events(WINDOW_VIEWER, "view")[-1]["path"] == "wiki/gpio/pin-mux.md"
+
+    missing = api.open_link({"href": "uart/no-such-page"})
+    assert missing["ok"] is False and "找不到" in missing["message"] and "wiki/uart/no-such-page.md" in missing["message"]
+    assert api.open_link({"href": "C:/Windows/system32/cmd.exe"})["ok"] is False
+    assert links.clean("../../etc/passwd") == "etc/passwd", "不能用 .. 跑到知識庫外面"
+
+    # 兩個知識庫都有同名的檔案：列出來讓使用者選，選了之後只開那一個
+    second = tmp_path / "second-kb"
+    shutil.copytree(sample, second)
+    config = second / "kb.json"
+    config.write_text(config.read_text(encoding="utf-8").replace(view["kb"], "second-kb", 1), encoding="utf-8")
+    assert kbmanager.add(str(second)).ok
+    both = api.open_link({"href": f"uart/{page}"})
+    assert both["ok"] is False and sorted(choice["kb"] for choice in both["choices"]) == sorted([view["kb"], "second-kb"])
+    picked = api.open_link({"href": both["choices"][0]["path"], "kb": "second-kb"})
+    assert picked["ok"] and ui.events(WINDOW_VIEWER, "view")[-1]["kb"] == "second-kb"

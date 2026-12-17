@@ -98,6 +98,34 @@ def _show_without_focus(window: Any) -> bool:
         return False
 
 
+def _restore_transparency(window: Any) -> None:
+    """透明視窗調整大小之後，背景會變成不透明。把透明的設定重新套用一次，並要求整個視窗重畫。"""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        from System import Action  # pythonnet，pywebview 在 Windows 上本來就會載入
+        from System.Drawing import Color
+
+        form = window.native
+
+        def apply() -> None:
+            # pywebview 的透明作法：表單用一個特定的顏色當「透明色」，裡面的瀏覽器元件背景設成透明。兩個都重設。
+            key = form.TransparencyKey
+            form.BackColor = key
+            form.TransparencyKey = key
+            browser = getattr(getattr(form, "browser", None), "webview", None) or getattr(getattr(form, "browser", None), "web_view", None)
+            if browser is not None:
+                browser.DefaultBackgroundColor = Color.Transparent
+            rdw_invalidate, rdw_erase, rdw_allchildren, rdw_frame = 0x0001, 0x0004, 0x0080, 0x0400
+            ctypes.windll.user32.RedrawWindow(int(form.Handle.ToInt64()), None, None, rdw_invalidate | rdw_erase | rdw_allchildren | rdw_frame)
+
+        form.Invoke(Action(apply))
+    except Exception:  # noqa: BLE001 - 這只影響外觀，失敗時記下來就好
+        log.warning("無法重新套用輸入框的透明背景", exc_info=True)
+
+
 def _hide_from_taskbar(window: Any, no_activate: bool = False) -> None:
     """浮動小視窗不該在工作列出現按鈕。pywebview 沒有這個選項，所以兩種做法都做：
     先請 WinForms 把視窗的 ShowInTaskbar 關掉（正規做法），再把視窗樣式改成工具視窗（Alt+Tab 也不會出現）。"""
@@ -175,7 +203,7 @@ class WinUi:
              y=y + SCREEN_MARGIN, min_size=(400, 480), text_select=True)
         make(WINDOW_SETTINGS, "settings.html", width=920, height=min(760, height - 2 * SCREEN_MARGIN), min_size=(560, 480), text_select=True)
         make(WINDOW_ADD, "addkb.html", width=680, height=min(780, height - 2 * SCREEN_MARGIN), min_size=(520, 480), text_select=True)
-        make(WINDOW_VIEWER, "viewer.html", width=min(1200, width - 2 * SCREEN_MARGIN), height=min(860, height - 2 * SCREEN_MARGIN), min_size=(480, 360))
+        make(WINDOW_VIEWER, "viewer.html", width=min(1200, width - 2 * SCREEN_MARGIN), height=min(860, height - 2 * SCREEN_MARGIN), min_size=(480, 360), text_select=True)
 
     def _on_loaded(self, name: str) -> None:
         self._loaded[name].set()
@@ -251,8 +279,12 @@ class WinUi:
 
     def set_input_height(self, height: int) -> None:
         # 先記下使用者可能剛拖過的位置，再依新的高度重新擺放，否則會被拉回舊位置。
-        self._remember_input()
         self._input_height = max(INPUT_MIN_HEIGHT, min(INPUT_MAX_HEIGHT, height))
+        if not self._visible.get(WINDOW_INPUT):
+            # 輸入框已經收起來了（送出後頁面清空文字，會再回報一次高度）：只記下高度，下次顯示時再套用。
+            # 這時去調整視窗大小會讓它重新出現在畫面上。
+            return
+        self._remember_input()
         self._place_input()
 
     def _input_anchor(self) -> tuple[int, int]:
@@ -271,6 +303,7 @@ class WinUi:
         window.resize(INPUT_WIDTH, self._input_height)
         window.move(left, bottom - self._input_height)
         self._input_placed = (left, bottom - self._input_height)
+        _restore_transparency(window)
 
     def _remember_input(self) -> None:
         """收起輸入框之前看它是不是被拖到別的地方了；是的話記下來，下次在同一個位置出現（包含第二個螢幕）。"""

@@ -94,8 +94,37 @@
       if (svg) openViewer({ kind: 'svg', title: '圖表', content: svg.outerHTML });
       return;
     }
-    if (target.tagName === 'IMG' && target.closest('.msg')) openViewer({ kind: 'image', title: target.alt || '圖片', content: target.src });
+    if (target.tagName === 'IMG' && target.closest('.msg')) { openViewer({ kind: 'image', title: target.alt || '圖片', content: target.src }); return; }
+    const link = target.closest('a[href]');
+    if (link) {
+      event.preventDefault();
+      openLink({ href: link.getAttribute('href') });
+    }
   });
+
+  // 回答裡的連結：網址用瀏覽器開；知識庫裡的檔案由殼層找出來，在檢視視窗顯示。
+  async function openLink(request) {
+    let result;
+    try {
+      result = await Deska.call('open_link', request);
+    } catch (err) {
+      result = { ok: false, message: `開啟連結失敗：${err.message}` };
+    }
+    if (result.ok) return;
+    if (!result.choices) { SAM.toast(result.message || '打不開這個連結', 9000); return; }
+    // 好幾個知識庫都有同名的檔案：列出來讓使用者選。
+    const box = append(node('div', 'alert alert-info link-choices'));
+    box.appendChild(node('div', '', result.message));
+    const row = node('div', 'row');
+    for (const choice of result.choices) {
+      const pick = node('button', 'btn btn-secondary btn-sm', `${choice.title}：${choice.path}`);
+      pick.type = 'button';
+      pick.addEventListener('click', () => { box.remove(); openLink({ href: choice.path, kb: choice.kb }); });
+      row.appendChild(pick);
+    }
+    box.appendChild(row);
+    scroll.scrollTop = scroll.scrollHeight;
+  }
 
   function showUser(event) {
     const names = [];
@@ -283,6 +312,10 @@
     if (parts.rest) {
       const block = append(node('div', 'msg md'));
       DeskaRender.markdown(block, parts.rest, { final: true }).then(() => { if (nearBottom()) scroll.scrollTop = scroll.scrollHeight; });
+      // 每則回答底下一個複製按鈕：複製的是 Markdown 原文，貼到別處格式還在。
+      const actions = node('div', 'msg-actions');
+      actions.appendChild(DeskaRender.copyButton(() => parts.rest, '複製這則回答（Markdown 原文）'));
+      block.appendChild(actions);
     }
     for (const call of event.toolCalls || []) {
       const describe = TOOL_LABELS[call.name];
