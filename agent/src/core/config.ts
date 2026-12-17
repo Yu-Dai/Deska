@@ -59,6 +59,12 @@ export type SubagentsConfig = {
   maxParallel: number;
   maxPerTurn: number;
   maxSteps: number;
+  // true 時 subagent 的時間與 token 用量自己算，不佔主 session 這一輪的上限：
+  // 主 session 的時間只算它自己在做事的時間，等 subagent 的那段不算。
+  separateBudget: boolean;
+  // subagent 的模型請求失敗時重試幾次。沒設定就和主 session 一樣（limits.modelRetries）。
+  // 主 session 的重試交給外層（例如殼層）做的時候要另外設：外層看不到 subagent，不會替它重試。
+  modelRetries?: number;
   types: Record<string, SubagentType>;
 };
 
@@ -134,6 +140,7 @@ export const DEFAULT_SUBAGENTS: Omit<SubagentsConfig, 'types'> = {
   maxParallel: 3,
   maxPerTurn: 10,
   maxSteps: 20,
+  separateBudget: false,
 };
 
 export function defineConfig(config: AgentConfig): AgentConfig {

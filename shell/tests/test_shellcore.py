@@ -462,3 +462,31 @@ def test_relative_links_are_found_in_mounted_knowledge_bases(shell, tmp_path):
     assert both["ok"] is False and sorted(choice["kb"] for choice in both["choices"]) == sorted([view["kb"], "second-kb"])
     picked = api.open_link({"href": both["choices"][0]["path"], "kb": "second-kb"})
     assert picked["ok"] and ui.events(WINDOW_VIEWER, "view")[-1]["kb"] == "second-kb"
+
+
+def test_subagent_progress_is_slimmed_and_never_blocks_the_reader(shell):
+    """分頭查詢的過程只把「在做什麼」送到畫面：逐字輸出不送，內容不送；畫面再慢，送的人也不用等。"""
+    core, ui, _, _ = shell
+    core._chat_session = "s1"
+    slow = {"calls": 0}
+    original = ui.emit
+
+    def slow_emit(name, event, payload):
+        slow["calls"] += 1
+        time.sleep(0.2)
+        original(name, event, payload)
+
+    ui.emit = slow_emit
+    core.outbox._send = slow_emit
+    started = time.time()
+    for index in range(300):
+        core._on_session_event("s1", {"type": "subagent.event", "subagentId": "sub-1", "event": {"type": "text.delta", "text": "字"}})
+    core._on_session_event("s1", {"type": "subagent.event", "subagentId": "sub-1", "event": {
+        "type": "assistant.message", "text": "很長的內容" * 500, "reasoning": "想了很多" * 500,
+        "toolCalls": [{"id": "c1", "name": "wiki__ReadWiki", "input": {"kb": "a", "pages": ["uart/init"]}}]}})
+    core._on_session_event("s1", {"type": "subagent.event", "subagentId": "sub-1", "event": {"type": "tool.started", "callId": "c1"}})
+    assert time.time() - started < 0.2, "讀取模型輸出的那一邊不能等畫面"
+    assert core.outbox.flush()
+    sent = ui.events(WINDOW_CHAT, "session-event")
+    assert [item["event"]["event"] for item in sent] == [
+        {"type": "assistant.message", "toolCalls": [{"name": "wiki__ReadWiki", "input": {"kb": "a", "pages": ["uart/init"]}}]}]

@@ -361,3 +361,29 @@ test('自己讀了很多之後提醒改用交辦；交辦過或是 subagent 自�
     await h.cleanup();
   }
 });
+
+test('separateBudget：subagent 的時間與 token 不佔主 session 的上限，模型失敗時自己重試', async () => {
+  let subCalls = 0;
+  const h = await createHarness(responder(
+    (role) => (role.toolResults === 0 ? { toolCalls: [delegateCall('d1', 'x')] } : { text: '整理好了' }),
+    () => {
+      subCalls += 1;
+      return subCalls === 1 ? { status: 500, delayMs: 400 } : { text: '摘要', delayMs: 400 };
+    },
+  ), {
+    // 主 session 的額度只夠它自己用：subagent 的 30 token 算進來就會超過；時間上限也比 subagent 花的時間短。
+    limits: { maxTurnTokens: 55, maxTurnMs: 600, modelRetries: 0 },
+    subagents: { separateBudget: true, modelRetries: 2 },
+  });
+  try {
+    const runner = h.agent.createSession('x');
+    runner.sendMessage('x');
+    await runner.whenSettled();
+    assert.equal((runner.store.events.at(-1) as EventOf<'turn.finished'>).reason, 'done');
+    assert.ok(subCalls >= 2, 'subagent 的模型請求失敗後自己重試');
+    const finished = runner.store.events.find((e) => e.type === 'subagent.finished') as EventOf<'subagent.finished'>;
+    assert.equal(finished.reason, 'done');
+  } finally {
+    await h.cleanup();
+  }
+});

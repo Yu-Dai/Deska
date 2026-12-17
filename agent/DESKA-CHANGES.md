@@ -44,3 +44,8 @@
 
 - `context.delegateNudge`：主對話同一輪用指定工具讀的數量累積到門檻、而且還沒交辦過時，在工具結果後面附一句提醒。只提醒不擋；subagent 自己不會收到。
 - `assistant.message` 事件多帶 `contextLimit`（`context.maxContextTokens`），介面用它和 `usage` 畫出這段對話佔了多少上下文。
+
+## subagent 的時間、用量與重試分開算
+
+- `subagents.separateBudget`（預設 false，維持原本行為）：true 時主 session 的時間上限不計入等 subagent 的時間（同時進行的只算一次），subagent 的 token 也不計入主 session 這一輪的額度。
+- `subagents.modelRetries`：subagent 的模型請求失敗時重試幾次。沒設定就沿用 `limits.modelRetries`。主 session 的重試交給外層做時要另外設，因為外層看不到 subagent。

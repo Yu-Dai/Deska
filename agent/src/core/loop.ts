@@ -46,20 +46,44 @@ function eventsOfCurrentTurn(events: readonly AgentEvent[]): AgentEvent[] {
   return startedAt === -1 ? [] : events.slice(startedAt);
 }
 
+// 這一輪花在等 subagent 的時間。幾個 subagent 同時進行時，重疊的時間只算一次。
+function waitedForSubagents(turn: readonly AgentEvent[]): number {
+  const open = new Map<string, number>();
+  const spans: Array<[number, number]> = [];
+  for (const e of turn) {
+    if (e.type === 'subagent.started') open.set(e.subagentId, Date.parse(e.ts));
+    else if (e.type === 'subagent.finished' && open.has(e.subagentId)) {
+      spans.push([open.get(e.subagentId)!, Date.parse(e.ts)]);
+      open.delete(e.subagentId);
+    }
+  }
+  for (const from of open.values()) spans.push([from, Date.now()]);
+  spans.sort((a, b) => a[0] - b[0]);
+  let total = 0;
+  let end = -Infinity;
+  for (const [from, to] of spans) {
+    if (to <= end) continue;
+    total += to - Math.max(from, end);
+    end = to;
+  }
+  return total;
+}
+
 function checkLimits(deps: LoopDeps): TurnEndReason | null {
   const { limits } = deps.config;
   const turn = eventsOfCurrentTurn(deps.store.events);
   const steps = turn.filter((e): e is EventOf<'assistant.message'> => e.type === 'assistant.message');
   if (steps.length >= limits.maxSteps) return 'max_steps';
 
+  const separate = deps.config.subagents.separateBudget;
   const started = turn[0];
-  if (started && Date.now() - Date.parse(started.ts) >= limits.maxTurnMs) return 'timeout';
+  if (started && Date.now() - Date.parse(started.ts) - (separate ? waitedForSubagents(turn) : 0) >= limits.maxTurnMs) return 'timeout';
 
   const spent = steps.reduce((sum, step) => {
     const output = step.usage.outputTokens ?? Math.ceil(JSON.stringify(step).length / CHARS_PER_TOKEN_FALLBACK);
     return sum + (step.usage.inputTokens ?? 0) + output;
   }, 0);
-  const delegated = turn.reduce((sum, e) => sum + (e.type === 'subagent.finished' ? e.tokens : 0), 0);
+  const delegated = separate ? 0 : turn.reduce((sum, e) => sum + (e.type === 'subagent.finished' ? e.tokens : 0), 0);
   if (spent + delegated >= limits.maxTurnTokens) return 'token_budget';
   return null;
 }

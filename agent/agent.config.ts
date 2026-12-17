@@ -134,7 +134,9 @@ export default defineConfig({
   mcpServers: wikiServer,
   // 預設關閉。設定頁打開後，模型可以把「要讀很多頁」的查詢交給 subagent，只收回摘要，主對話的上下文不會被塞滿。
   subagents: subagentsEnabled
-    ? { enabled: true, maxParallel: 3, maxPerTurn: 6, types: {
+    ? { enabled: true, maxParallel: 3, maxPerTurn: 6,
+      // subagent 的時間與用量自己算，不佔主對話的上限。主對話的模型重試由殼層做，但殼層看不到 subagent，所以它自己重試。
+      separateBudget: true, modelRetries: 2, types: {
       explore: { description: '探索用：把知識庫裡的一塊內容讀完，交回固定格式的摘要（用途、對外提供、依賴、流程）。問整體架構、模組、流程時用這個。', systemPrompt: EXPLORE_PROMPT },
       general: { description: '其他查詢：查知識庫並交回摘要。', systemPrompt: SUBAGENT_PROMPT },
     } }

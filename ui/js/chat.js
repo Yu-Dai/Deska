@@ -27,7 +27,7 @@
   const thread = el('thread');
   const scroll = el('scroll');
   const state = { sessionId: null, lastSeq: 0, running: false, loading: false, queue: [], imageBase: '', imageToken: '',
-    draft: null, draftText: '', draftTimer: null, steps: new Map(),
+    draft: null, draftText: '', draftTimer: null, steps: new Map(), subs: new Map(),
     pending: null, pendingLabel: '', pendingSince: 0, think: null };
   const SLOW_SECONDS = 45;
   const THINK_OPEN = /<think>/i;
@@ -318,14 +318,71 @@
       block.appendChild(actions);
     }
     for (const call of event.toolCalls || []) {
-      const describe = TOOL_LABELS[call.name];
-      const input = call.input && typeof call.input === 'object' ? call.input : {};
       const row = node('div', 'step');
-      row.append(icon('i-search'), node('span', 'step-text', describe ? describe(input) : `使用工具：${call.name}`));
+      row.append(icon('i-search'), node('span', 'step-text', describeCall(call)));
       state.steps.set(call.id, append(row));
     }
     setPending((event.toolCalls || []).length > 0 ? '正在查詢知識庫' : null);
   }
+
+  // ---- 分頭查詢（subagent）：每一個顯示它目前在做什麼 ----
+  // 只收「開始、每一步用了什麼工具、結束」，不收逐字輸出；經過的時間由畫面自己每秒算。
+
+  const SUB_END_TEXT = { max_steps: '步數用完，沒有做完', timeout: '超過時間上限', token_budget: '用量達到上限', error: '模型端發生錯誤', interrupted: '已停止' };
+
+  function describeCall(call) {
+    const describe = TOOL_LABELS[call.name];
+    const input = call.input && typeof call.input === 'object' ? call.input : {};
+    return describe ? describe(input) : `使用工具：${call.name}`;
+  }
+
+  function span(ms) {
+    const seconds = Math.max(0, Math.floor(ms / 1000));
+    return seconds >= 60 ? `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒` : `${seconds} 秒`;
+  }
+
+  function subStarted(event) {
+    const row = state.steps.get(event.callId);
+    if (!row) return;
+    const line = node('div', 'step-sub');
+    row.after(line);
+    state.subs.set(event.subagentId, { line, steps: 0, action: '準備中', since: Date.parse(event.ts) || Date.now(), done: false });
+    tickSubs();
+  }
+
+  function subEvent(event) {
+    const sub = state.subs.get(event.subagentId);
+    if (!sub || sub.done) return;
+    const inner = event.event || {};
+    if (inner.type === 'assistant.message') {
+      sub.steps += 1;
+      const calls = inner.toolCalls || [];
+      sub.action = calls.length > 0 ? describeCall(calls[0]) + (calls.length > 1 ? ` 等 ${calls.length} 項` : '') : '整理摘要';
+    } else if (inner.type === 'tool.result' || inner.type === 'turn.started') {
+      sub.action = '思考中';
+    } else if (inner.type === 'error') {
+      sub.action = '模型回應中斷，重試中';
+    }
+    tickSubs();
+  }
+
+  function subFinished(event) {
+    const sub = state.subs.get(event.subagentId);
+    if (!sub) return;
+    sub.done = true;
+    const took = span((Date.parse(event.ts) || Date.now()) - sub.since);
+    const steps = sub.steps > 0 ? `${sub.steps} 步，` : '';
+    sub.line.textContent = event.reason === 'done' ? `已交回摘要（${steps}${took}）` : `沒有完成：${SUB_END_TEXT[event.reason] || event.reason}（${steps}${took}）`;
+    sub.line.classList.toggle('is-failed', event.reason !== 'done');
+  }
+
+  function tickSubs() {
+    for (const sub of state.subs.values()) {
+      if (sub.done) continue;
+      sub.line.textContent = `${sub.action}（${sub.steps > 0 ? `第 ${sub.steps} 步，` : ''}已 ${span(Date.now() - sub.since)}）`;
+    }
+  }
+  setInterval(tickSubs, 1000);
 
   function showToolResult(event) {
     const row = state.steps.get(event.callId);
@@ -365,9 +422,14 @@
       case 'text.delta': showDraft(event.text); break;
       case 'assistant.message': showAssistant(event); break;
       case 'tool.result': showToolResult(event); break;
+      case 'subagent.started': subStarted(event); break;
+      case 'subagent.event': subEvent(event); break;
+      case 'subagent.finished': subFinished(event); break;
       case 'context.compacted': showAlert('info', '對話較長，較早的內容已整理成摘要。'); break;
       case 'error': showAlert('bad', `發生錯誤：${event.message}。請確認設定頁的模型 URL、金鑰與網路後再試一次。`); break;
       case 'turn.finished':
+        // 這一輪結束時還沒交回的分頭查詢不會再有消息（被停止或上層先結束），不要讓它一直計時。
+        for (const [id, sub] of state.subs) if (!sub.done) subFinished({ subagentId: id, reason: 'interrupted', ts: event.ts });
         endDraft();
         endThinking('');
         setPending(null);
@@ -386,6 +448,7 @@
     thread.textContent = '';
     showUsage(null);
     state.steps.clear();
+    state.subs.clear();
     state.sessionId = sessionId;
     state.lastSeq = 0;
     state.queue = [];

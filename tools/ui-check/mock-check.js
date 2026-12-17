@@ -90,6 +90,29 @@ const server = http.createServer((req, res) => {
     if (!box || box.y < 0 || box.x < 0 || box.x + box.width > 560 || box.y + box.height > 820) problems.push(`${id} 的提示超出視窗：${JSON.stringify(box)}`);
   }
   await page.screenshot({ path: path.join(out, 'chat-tip.png') });
+  // 分頭查詢：每個 subagent 底下一行顯示目前的動作，做完收成一行
+  const subs = await page.evaluate(async () => {
+    const sid = new URLSearchParams(location.search).get('session');
+    let seq = 9000;
+    const send = (event) => Deska.emit('session-event', { sessionId: sid, event });
+    send({ seq: ++seq, type: 'turn.started', ts: new Date().toISOString() });
+    send({ seq: ++seq, type: 'assistant.message', text: '', toolCalls: [{ id: 'd1', name: 'delegate', input: { goal: 'UART 驅動的初始化流程' } }, { id: 'd2', name: 'delegate', input: { goal: '中斷處理' } }] });
+    send({ seq: ++seq, type: 'subagent.started', callId: 'd1', subagentId: 'sub-1', goal: 'x', ts: new Date(Date.now() - 72000).toISOString() });
+    send({ seq: ++seq, type: 'subagent.started', callId: 'd2', subagentId: 'sub-2', goal: 'y', ts: new Date(Date.now() - 48000).toISOString() });
+    send({ type: 'subagent.event', subagentId: 'sub-1', event: { type: 'assistant.message', toolCalls: [{ name: 'wiki__ReadWiki', input: { pages: ['uart/init', 'uart/clock'] } }] } });
+    send({ type: 'subagent.event', subagentId: 'sub-2', event: { type: 'assistant.message', toolCalls: [{ name: 'wiki__SearchWiki', input: { terms: 'ISR handler' } }] } });
+    const running = [...document.querySelectorAll('.step-sub')].map((el) => el.textContent);
+    send({ seq: ++seq, type: 'subagent.finished', callId: 'd2', subagentId: 'sub-2', reason: 'done', tokens: 1, ts: new Date().toISOString() });
+    const afterOne = [...document.querySelectorAll('.step-sub')].map((el) => el.textContent);
+    return { running, afterOne };
+  });
+  if (subs.running.length !== 2 || !subs.running[0].includes('閱讀頁面：uart/init、uart/clock') || !subs.running[0].includes('第 1 步') || !subs.running[0].includes('1 分 1')) problems.push('分頭查詢沒有顯示目前的動作：' + JSON.stringify(subs.running));
+  if (!subs.afterOne[1].startsWith('已交回摘要（1 步，4')) problems.push('分頭查詢做完沒有收成一行：' + subs.afterOne[1]);
+  await page.locator('.step-sub').first().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(out, 'chat-subagents.png') });
+  await page.evaluate(() => { const sid = new URLSearchParams(location.search).get('session'); Deska.emit('session-event', { sessionId: sid, event: { seq: 9999, type: 'turn.finished', reason: 'interrupted', ts: new Date().toISOString() } }); });
+  const subStopped = await page.locator('.step-sub').first().innerText();
+  if (!subStopped.startsWith('沒有完成：已停止')) problems.push('這一輪結束後分頭查詢還在計時：' + subStopped);
   // 複製按鈕：每則回答一個、每個程式碼區塊一個；按了要真的複製到 Markdown 原文
   if (await page.locator('.msg-actions .copy-btn').count() < 1) problems.push('回答底下沒有複製按鈕');
   await page.evaluate(() => { window.__copied = null; navigator.clipboard.writeText = async (text) => { window.__copied = text; }; });

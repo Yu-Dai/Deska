@@ -43,6 +43,23 @@ class Ui(Protocol):
     def reset_positions(self) -> None: ...
 
 
+_SUBAGENT_KEPT = ("turn.started", "assistant.message", "tool.result", "error")
+
+
+def _subagent_progress(event: dict[str, Any]) -> dict[str, Any] | None:
+    """把分頭查詢轉發上來的事件縮成畫面要的樣子；不需要顯示的回傳 None。"""
+    inner = event.get("event")
+    if not isinstance(inner, dict) or inner.get("type") not in _SUBAGENT_KEPT:
+        return None
+    kind = inner["type"]
+    slim: dict[str, Any] = {"type": kind}
+    if kind == "assistant.message":
+        slim["toolCalls"] = [{"name": call.get("name"), "input": call.get("input")} for call in inner.get("toolCalls") or [] if isinstance(call, dict)]
+    elif kind == "error":
+        slim["message"] = str(inner.get("message", ""))[:200]
+    return {"type": "subagent.event", "subagentId": event.get("subagentId"), "event": slim}
+
+
 class ShellCore:
     def __init__(self, ui: Ui) -> None:
         self.ui = ui
@@ -256,6 +273,11 @@ class ShellCore:
     # ---- 事件 ----
 
     def _on_session_event(self, session_id: str, event: dict[str, Any]) -> None:
+        if event.get("type") == "subagent.event":
+            # 分頭查詢的過程：畫面只需要知道它「現在在做什麼」。逐字輸出不送，其餘只留動作，一次查詢只有十幾筆。
+            event = _subagent_progress(event)
+            if event is None:
+                return
         if session_id == self._chat_session:
             # 這裡是讀取模型輸出的執行緒：只排進佇列，不等畫面。
             self.outbox.post(WINDOW_CHAT, "session-event", {"sessionId": session_id, "event": event})

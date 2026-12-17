@@ -163,7 +163,13 @@ export async function runSubagent(parent: LoopDeps, host: SubagentHost, request:
   let reason: TurnEndReason;
   try {
     reason = await runTurn({
-      config: { ...parent.config, limits: { ...parent.config.limits, maxSteps: type.maxSteps } },
+      config: {
+        ...parent.config,
+        limits: {
+          ...parent.config.limits, maxSteps: type.maxSteps,
+          modelRetries: host.config.modelRetries ?? parent.config.limits.modelRetries,
+        },
+      },
       model: type.model,
       registry: type.registry,
       systemPrompt: type.promptFor(child),
