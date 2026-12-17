@@ -5,11 +5,13 @@
   const KIND_TEXT = { text: ['', '文字檔'], convert: ['info', '需要轉檔'], asset: ['', '圖片'], skip: ['warn', '不會加入'] };
   const JOB_STATUS = {
     queued: ['', '排隊中'], converting: ['info', '轉檔中'], working: ['info', '進行中'], stopped: ['warn', '已停止'], ready: ['ok', '等你確認'],
-    merged: ['ok', '已合併'], discarded: ['', '已放棄'], failed: ['bad', '沒有完成'],
+    merged: ['ok', '已合併'], discarded: ['', '已放棄'], failed: ['bad', '沒有完成'], unchanged: ['', '沒有變更'],
   };
   let selectedTarget = null;
   // 轉檔方式預設快速；需要模型描述圖片時再改選精準。
   const DEFAULT_MODE = 'fast';
+  // 沒有變、或已經不存在的來源，展開時最多列出幾份。
+  const LISTED_NAMES = 30;
   let selectedMode = DEFAULT_MODE;
   // 整包一起看：null 表示使用者還沒選，照程式的建議。
   let selectedBundle = null;
@@ -211,13 +213,24 @@
         if (waiting > 0) body.appendChild(node('p', 'muted', `還有 ${waiting} 份在等。`));
       }
 
+      if (job.compare_note) body.appendChild(node('p', 'muted', job.compare_note));
+      for (const [names, label] of [[job.skipped, '沒有變、這次跳過的'], [job.missing, '知識庫裡有、但資料夾裡已經不存在的（這次不會動它們的頁面，需要移除請另外處理）']]) {
+        if (!names || names.length === 0) continue;
+        const fold = node('details', 'name-list');
+        fold.appendChild(node('summary', '', `${label}：${names.length} 份`));
+        fold.appendChild(node('p', 'item-note mono', names.slice(0, LISTED_NAMES).join('、') + (names.length > LISTED_NAMES ? ` …還有 ${names.length - LISTED_NAMES} 份` : '')));
+        body.appendChild(fold);
+      }
+
       if (job.sources.length > 0) {
         const sources = node('ul', 'job-sources');
         for (const source of job.sources) {
           const row = node('li');
           const line = node('div', 'row');
           const title = source.kind === 'map' ? '整包規劃（概觀頁與分工）' : source.name;
-          line.append(node('span', source.kind === 'source' ? 'mono' : '', title), node('span', 'status ' + (source.ok ? 'ok' : (source.error ? 'bad' : 'info')), source.ok ? '已完成' : (source.error ? '沒有成功' : '處理中')));
+          line.append(node('span', source.kind === 'source' ? 'mono' : '', title));
+          if (source.change === 'updated') line.appendChild(node('span', 'status info', '更新'));
+          line.append(node('span', 'status ' + (source.ok ? 'ok' : (source.error ? 'bad' : 'info')), source.ok ? '已完成' : (source.error ? '沒有成功' : '處理中')));
           row.appendChild(line);
           const pages = [].concat(source.pages_added.map((page) => `新增 ${page}`), source.pages_modified.map((page) => `修改 ${page}`));
           if (pages.length > 0) row.appendChild(node('span', 'item-note mono', pages.join('、')));
@@ -281,7 +294,7 @@
         actions.appendChild(button('btn btn-danger', '放棄這次入庫', act('discard')));
       } else if (job.state === 'failed') {
         actions.append(button('btn btn-secondary', '重試', act('retry')), button('btn btn-danger', '放棄這次入庫', act('discard')));
-      } else if (['merged', 'discarded'].includes(job.state)) {
+      } else if (['merged', 'discarded', 'unchanged'].includes(job.state)) {
         actions.appendChild(button('btn btn-ghost btn-sm', '從清單移除', act('dismiss')));
       }
       if (actions.childNodes.length > 0) body.appendChild(actions);
@@ -360,11 +373,12 @@
     if (button.getAttribute('aria-disabled') === 'true') return;
     button.setAttribute('aria-disabled', 'true');
     try {
-      const result = await Deska.call('add_submit', selectedTarget, selectedMode, lastState ? bundleChoice(lastState) : false);
+      const result = await Deska.call('add_submit', selectedTarget, selectedMode, lastState ? bundleChoice(lastState) : false, el('redo').checked);
       if (!result.ok) { fail(result.error); return; }
       fail('');
       selectedMode = DEFAULT_MODE;
       selectedBundle = null;
+      el('redo').checked = false;
       render(result.state);
       SAM.toast('已開始在背景加入，可以關閉這個視窗。完成後會再開啟請你確認。', 7000);
     } finally {

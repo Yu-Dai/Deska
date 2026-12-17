@@ -406,13 +406,13 @@ class ShellCore:
         self._add_paths = []
         return self.add_state()
 
-    def add_submit(self, target: str, mode: str, bundle: bool = False) -> dict[str, Any]:
+    def add_submit(self, target: str, mode: str, bundle: bool = False, redo: bool = False) -> dict[str, Any]:
         if not self._add_paths:
             return {"ok": False, "error": "還沒有選擇要加入的檔案或資料夾"}
         if mode not in (converter.MODE_FAST, converter.MODE_PRECISE):
             return {"ok": False, "error": "請選擇轉檔方式：快速或精準"}
         try:
-            self.ingest.submit(self._add_paths, str(target), mode, bundle)
+            self.ingest.submit(self._add_paths, str(target), mode, bundle, redo)
         except ingest.IngestError as err:
             return {"ok": False, "error": str(err)}
         self._add_paths = []

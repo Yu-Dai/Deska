@@ -1200,3 +1200,157 @@ def test_failed_commit_is_handed_back_to_the_same_conversation_once(lab):
     assert "修正了引用的章節" in job["sources"][0]["author_report"]
     follow_ups = {tuple(_user_texts(r["body"])) for r in fake.requests if len(_user_texts(r["body"])) > 1}
     assert len(follow_ups) == 1, "只交回一次"
+
+
+# ---- 再加入同一個資料夾：只處理有變的 ----
+
+PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082")
+
+
+def docs_folder(tmp_path) -> Path:
+    folder = tmp_path / "docs"
+    (folder / "img").mkdir(parents=True)
+    for name in ("a", "b", "d"):
+        (folder / f"{name}.md").write_text(f"# {name}\n\n## 1. 鮑率\n\n{name} 的鮑率由 BAUD 暫存器設定。\n", encoding="utf-8")
+    # 有圖片的來源：kb 處理時會改寫裡面的圖片路徑，所以它「有沒有變」不能直接比檔案內容。
+    (folder / "e.md").write_text("# e\n\n## 1. 鮑率\n\ne 的鮑率由 BAUD 暫存器設定。\n\n![接線圖](img/wiring.png)\n", encoding="utf-8")
+    (folder / "img" / "wiring.png").write_bytes(PNG)
+    return folder
+
+
+def is_update(task: str) -> bool:
+    return task.startswith("來源 `raw/")
+
+
+def folder_model(body, index):
+    """第一次：每份來源寫一頁。更新：b 看過後聲明不用改（kb ingest keep），其他的改寫頁面。"""
+    task, done = first_user_text(body), tool_results(body)
+    if task.startswith("這一批來源已經整理完"):
+        return {"text": "總檢查：沒有重複的頁面，也沒有需要補的連結。"}
+    if is_checker(task):
+        return {"text": f"檢查了 {checked_page(task)}，沒有需要修正的地方。"}
+    rel = task.split("`raw/")[1].split(".md`")[0]
+    stem = rel.split("/")[-1]
+    page = PAGE.format(stem=rel)
+    if is_update(task) or "內容沒有變" in task:
+        page = page.replace("位址 0x0C。", "位址 0x0C。這一句是更新時加的。")
+    write = {"tool_calls": [{"name": "write_page", "arguments": {"path": f"wiki/uart/{stem}.md", "content": page}}]}
+    if is_update(task) and stem == "b":
+        write = {"tool_calls": [{"name": "kb", "arguments": {"args": "kb ingest keep uart/b"}}]}
+    script = [write, {"tool_calls": [{"name": "kb", "arguments": {"args": "kb ingest commit"}}]}, {"text": f"uart/{stem} 處理完成。"}]
+    return script[min(done, len(script) - 1)]
+
+
+def first_ingest(manager, kb_root, folder):
+    job = wait_for(manager, manager.submit([str(folder)], str(kb_root), "fast").id)
+    assert job["state"] == STATE_READY and all(item["ok"] for item in job["sources"]), job
+    ok, message = manager.merge(job["id"])
+    assert ok, message
+    return job
+
+
+def tasks_of(fake, since=0) -> list[str]:
+    return [first_user_text(request["body"]) for request in fake.requests[since:]]
+
+
+def test_reingest_skips_unchanged_updates_changed_and_adds_new(lab, tmp_path):
+    kb_root, _, make = lab
+    folder = docs_folder(tmp_path)
+    manager, fake, _ = make(folder_model, parallel_per_kb=3)
+    first = first_ingest(manager, kb_root, folder)
+    assert first["compare_note"] == "" and first["skipped"] == [] and first["updated"] == [], "第一次加入沒有東西可以比對"
+    asked = len(fake.requests)
+
+    for name in ("b", "d"):
+        (folder / f"{name}.md").write_text(f"# {name}\n\n## 1. 鮑率\n\n{name} 的鮑率改由 BRR 暫存器設定。\n", encoding="utf-8")
+    (folder / "c.md").write_text("# c\n\n## 1. 鮑率\n\nc 的鮑率由 BAUD 暫存器設定。\n", encoding="utf-8")
+    (folder / "a.md").unlink()
+
+    job = wait_for(manager, manager.submit([str(folder)], str(kb_root), "fast").id)
+    assert job["state"] == STATE_READY, job
+    assert job["skipped"] == ["docs/e.md"], "有圖片的來源內容沒變：kb 改寫過圖片路徑，仍然要認得出來"
+    assert sorted(job["updated"]) == ["docs/b.md", "docs/d.md"]
+    assert job["missing"] == ["docs/a.md"], "資料夾裡已經不存在的來源只提醒"
+    assert job["compare_note"] == "和上次加入的內容比對：1 份沒有變，跳過；2 份有更新，只改受影響的頁面；1 份是新的。"
+    results = {item["name"]: item for item in sources_of(job)}
+    assert sorted(results) == ["docs/b.md", "docs/c.md", "docs/d.md"] and all(item["ok"] for item in results.values()), job
+    assert results["docs/b.md"]["change"] == "updated" and results["docs/d.md"]["change"] == "updated" and results["docs/c.md"]["change"] == ""
+    assert results["docs/d.md"]["pages_modified"] == ["uart/d"] and results["docs/c.md"]["pages_added"] == ["uart/c"]
+    assert results["docs/b.md"]["pages_added"] == [] and results["docs/b.md"]["pages_modified"] == [], "看過後聲明不用改的頁面：只記下來源已經處理到新版"
+
+    tasks = tasks_of(fake, asked)
+    assert not any("raw/docs/e.md`" in task or "raw/docs/a.md`" in task for task in tasks if not is_checker(task)), "沒有變的來源不叫模型"
+    update = next(task for task in tasks if is_update(task) and "raw/docs/d.md" in task)
+    assert "不是重新寫一遍" in update and "開始更新來源：raw/docs/d.md" in update and "需要檢查的頁面" in update and "BRR" in update
+    assert next(task for task in tasks if "raw/docs/c.md`" in task and not is_checker(task)).startswith("請把來源 `raw/docs/c.md`")
+
+    ok, message = manager.merge(job["id"])
+    assert ok, message
+    assert "BRR" in (kb_root / "raw" / "docs" / "b.md").read_text(encoding="utf-8") and "BRR" in (kb_root / "raw" / "docs" / "d.md").read_text(encoding="utf-8")
+    assert "更新時加的" in (kb_root / "wiki" / "uart" / "d.md").read_text(encoding="utf-8")
+    assert (kb_root / "wiki" / "uart" / "a.md").exists(), "不見的來源不會自動刪頁面"
+    assert git_out(kb_root, "status", "--porcelain") == ""
+
+    # 再加入一次：這次全部都沒變，直接結束，不叫模型、不留下工作區，也不進入等待合併。
+    asked, before = len(fake.requests), head(kb_root)
+    job = wait_for(manager, manager.submit([str(folder)], str(kb_root), "fast").id, states=(ingest.STATE_UNCHANGED, STATE_READY, STATE_FAILED))
+    assert job["state"] == ingest.STATE_UNCHANGED, job
+    assert "內容沒有變" in job["step"] and len(job["skipped"]) == 4 and job["worktree"] == ""
+    assert len(fake.requests) == asked and head(kb_root) == before and manager.ready_count() == 0
+    assert git_out(kb_root, "branch", "--list", "deska/*") == ""
+
+
+def test_reingest_with_redo_processes_unchanged_sources_again(lab, tmp_path):
+    kb_root, _, make = lab
+    folder = docs_folder(tmp_path)
+    manager, fake, _ = make(folder_model, parallel_per_kb=3)
+    first_ingest(manager, kb_root, folder)
+    asked = len(fake.requests)
+
+    job = wait_for(manager, manager.submit([str(folder)], str(kb_root), "fast", redo=True).id)
+    assert job["state"] == STATE_READY, job
+    assert job["skipped"] == [] and job["compare_note"] == "和上次加入的內容比對：4 份沒有變，照你的選擇重新整理。"
+    assert sorted(item["name"] for item in sources_of(job)) == ["docs/a.md", "docs/b.md", "docs/d.md", "docs/e.md"] and all(item["ok"] for item in job["sources"]), job
+    authored = {task.split("`")[1] for task in tasks_of(fake, asked) if is_author(task)}
+    assert authored == {"raw/docs/a.md", "raw/docs/b.md", "raw/docs/d.md", "raw/docs/e.md"}, "勾了全部重做：沒有變的也交給模型重新整理"
+
+
+def test_bundle_reingest_reuses_the_overview_and_does_not_plan_again(lab, tmp_path):
+    kb_root, _, make = lab
+    base = bundle_model([GOOD_PLAN])
+
+    def model(body, index):
+        task, done = first_user_text(body), tool_results(body)
+        if not is_update(task):
+            return base(body, index)
+        page = CODE_PAGE.format(title="irq-c 說明", kind="concept", keyword="irq-c", source="raw/pack/drv/irq.c:L1-L2", body="irq-c 的內容，回傳值多加 1。")
+        script = [
+            {"tool_calls": [{"name": "write_page", "arguments": {"path": "wiki/driver/irq-c.md", "content": page}}]},
+            # 流程頁引用了有變動的那幾行：看過後聲明不用改。
+            {"tool_calls": [{"name": "kb", "arguments": {"args": "ingest keep driver/irq-flow"}}]},
+            {"tool_calls": [{"name": "kb", "arguments": {"args": "ingest commit"}}]},
+            {"text": "修改 driver/irq-c，成功。"},
+        ]
+        return script[min(done, len(script) - 1)]
+
+    manager, fake, _ = make(model, parallel_per_kb=3)
+    pack = code_bundle(tmp_path)
+    first = wait_for(manager, manager.submit([str(pack)], str(kb_root), "fast", bundle=True).id)
+    assert first["state"] == STATE_READY and all(item["ok"] for item in first["sources"]), first
+    assert manager.merge(first["id"])[0]
+    asked = len(fake.requests)
+
+    (pack / "drv" / "irq.c").write_text('#include "i2c.h"\nint irq_handler(struct dev *d)\n{\n    return i2c_read(d) + 1;\n}\n', encoding="utf-8")
+    job = wait_for(manager, manager.submit([str(pack)], str(kb_root), "fast", bundle=True).id)
+    assert job["state"] == STATE_READY and all(item["ok"] for item in job["sources"]), job
+    assert job["updated"] == ["pack/drv/irq.c"] and sorted(job["skipped"]) == ["pack/drv/i2c.c", "pack/drv/i2c.h"]
+    assert job["plan"]["overview"] == "driver/overview" and job["plan"]["reused"] and "map" not in job["plan"]
+    assert [item["kind"] for item in job["sources"]] == ["source"], "不重新規劃、不重走流程；只有一份有變，也不需要總檢查"
+    assert any("沿用概觀頁 driver/overview" in message for message in job["messages"])
+    tasks = tasks_of(fake, asked)
+    assert not any(task.startswith("這次要整理的是一整包") or is_summary(task) for task in tasks)
+    update = next(task for task in tasks if is_update(task))
+    assert "這一包之前整理過" in update and "== 概觀頁 wiki/driver/overview.md ==" in update and "這包驅動分成 I2C 傳輸與中斷兩部分。" in update
+    assert manager.merge(job["id"])[0]
+    assert "回傳值多加 1" in (kb_root / "wiki" / "driver" / "irq-c.md").read_text(encoding="utf-8")
+    assert len(list((kb_root / "raw").glob("package-map-*.md"))) == 1, "沿用上次的套件地圖，不會多一份"

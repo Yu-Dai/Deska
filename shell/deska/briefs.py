@@ -32,6 +32,17 @@ AUTHOR_TASK = (
     "做到 kb ingest commit 顯示「ingest 完成」為止。連續 3 次沒通過時，執行 kb ingest abort，回報失敗與最後一次的錯誤訊息。\n"
     "完成後只回報這幾項：新增的頁面代號、修改的頁面代號、成功或失敗、沒解決的問題。"
 )
+UPDATE_TASK = (
+    "來源 `{source}` 之前整理過，現在內容有更新。這次是更新既有的頁面，不是重新寫一遍。只處理這一份。\n"
+    "kb ingest start 已經執行過，不要再執行。它的輸出附在最後：裡面列出來源改了什麼、哪些頁面需要檢查，照「你要做的事」做。\n"
+    "只改受變更影響的地方：沒有受影響的頁面與句子不要改寫；看過之後確定不用改的頁面，執行 kb ingest keep <頁面代號>。\n"
+    "做到 kb ingest commit 顯示「ingest 完成」為止。連續 3 次沒通過時，執行 kb ingest abort，回報失敗與最後一次的錯誤訊息。\n"
+    "完成後只回報這幾項：修改的頁面代號、新增的頁面代號、確認不用改的頁面代號、成功或失敗、沒解決的問題。"
+)
+REUSED_NOTE = (
+    "\n這一包之前整理過，這次只處理有更新與新增的檔案。概觀頁已經存在：只有這份來源帶來概觀頁沒提到的模組，"
+    "或改變了模組之間的關係時，才修改概觀頁；其他情況不要動它。\n"
+)
 UNFINISHED_TASK = (
     "這份來源還沒有完成：kb ingest commit 沒有通過，訊息附在最後。\n"
     "照訊息修正頁面，再執行 kb ingest commit，直到顯示「ingest 完成」。只修正訊息指出的問題，不要重寫其他內容。\n"
@@ -154,9 +165,11 @@ class Started:
     lines: int = 0
     parts: int = 1
     attached: int = 1    # 附上了前幾段
+    update: bool = False  # kb 走的是更新流程（來源之前處理過、能比對出差異）
 
 
 _START_HEAD = re.compile(r"^開始處理來源：.+?（共 (\d+) 行，分 (\d+) 段）")
+_UPDATE_HEAD = "開始更新來源"
 _NEXT_STEP = re.compile(r"\n*下一步：[^\n]*\s*$")
 
 
@@ -170,7 +183,7 @@ def start_source(kb: Kb, root: str, source: str, budget: int) -> Started:
         raise BriefError(f"kb ingest start {source} 沒有成功：\n{output.strip()[-700:]}")
     head = _START_HEAD.match(output)
     if not head:
-        return Started(text=output.strip())
+        return Started(text=output.strip(), update=output.startswith(_UPDATE_HEAD))
     lines, parts = int(head[1]), int(head[2])
     if lines > MAX_SOURCE_LINES:
         kb(root, "ingest", "abort")
@@ -209,7 +222,7 @@ def schema_text(root: str) -> str:
 
 
 def author_task(source: str, started: Started, schema: str, note: str = "") -> str:
-    sections = [AUTHOR_TASK.format(source=source) + note]
+    sections = [(UPDATE_TASK if started.update else AUTHOR_TASK).format(source=source) + note]
     sections.append(f"== kb ingest start {source} 的輸出 ==\n{started.text}")
     if schema:
         sections.append(f"== SCHEMA.md（這個知識庫的分類方式與用語）==\n{schema}")

@@ -28,6 +28,9 @@ body{overflow-y:auto}
 .choice-text small{font-size:12px;color:var(--ink-3);overflow-wrap:anywhere}
 .choice.is-disabled{color:var(--ink-3);cursor:not-allowed}
 .job{display:flex;flex-direction:column;gap:10px}
+.name-list{font-size:13px;color:var(--ink-2)}
+.name-list summary{cursor:pointer}
+.name-list .item-note{margin:4px 0 0}
 .job-sources{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none;font-size:13px}
 .job-sources li{display:flex;flex-direction:column;gap:2px}
 .log{margin:0;padding:10px 12px;max-height:180px;overflow:auto;border-radius:var(--r-control);background:var(--sunken);font-family:var(--font-mono);font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -109,6 +112,8 @@ body{overflow-y:auto}
         <div class="alert bad" id="converter-alert" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="converter-alert-text"></div></div>
       </div>
     </div>
+
+    <label class="check"><input type="checkbox" id="redo"><span class="box"></span>之前加入過、內容沒有變的檔案也重新整理一次（不勾：沒有變的跳過，有更新的只改受影響的頁面）</label>
 
     <div class="alert bad" id="submit-alert" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="submit-alert-text"></div></div>
     <div class="row"><button type="button" class="btn btn-primary" id="submit">開始加入</button><button type="button" class="btn btn-ghost" id="clear">清空清單</button></div>

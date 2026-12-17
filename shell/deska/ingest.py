@@ -25,6 +25,7 @@ import logging
 import os
 import queue
 import secrets
+import hashlib
 import shutil
 import subprocess
 import threading
@@ -49,8 +50,9 @@ STATE_READY = "ready"        # 入庫完成，等使用者決定要不要合併
 STATE_FAILED = "failed"      # 沒有任何一份來源成功。可以重試或放棄
 STATE_MERGED = "merged"
 STATE_DISCARDED = "discarded"
+STATE_UNCHANGED = "unchanged"  # 再加入同一批檔案，但內容都和上次一樣：沒有東西要整理，直接結束
 ACTIVE_STATES = (STATE_QUEUED, STATE_CONVERTING, STATE_WORKING)
-FINAL_STATES = (STATE_MERGED, STATE_DISCARDED)
+FINAL_STATES = (STATE_MERGED, STATE_DISCARDED, STATE_UNCHANGED)
 MAX_PARALLEL_LIMIT = 5
 # 一筆工作裡同時進行幾份來源（設定可調 1 到 5），以及所有工作加起來同時最多幾份。
 PER_KB_DEFAULT = 3
@@ -81,6 +83,11 @@ SLOW_NOTIFY_SECONDS = 0.5
 SESSION_KEEP_DAYS = 7
 TROUBLE_CHARS = 700
 _INGEST_STATE_FILE = ".kb/ingest-state.json"
+_PROVENANCE_FILE = ".kb/provenance.json"
+# 來源之前處理過時，和上次比對的結果。
+CHANGE_UPDATED = "updated"
+# kb ingest start 說「內容沒有變」時輸出裡會有這句（llm-wiki 的 src/core/ingest.js）。
+_KB_SAME_MARK = "內容沒有變"
 _CREATE_NO_WINDOW = 0x08000000
 
 FINISH_REASONS = {
@@ -104,6 +111,8 @@ class SourceResult:
     kind: str = KIND_SOURCE
     # 併入時和別的來源寫到同一頁、由模型合成一頁的頁面。
     merged: list[str] = field(default_factory=list)
+    # 這份來源之前處理過、這次內容有更新時是 CHANGE_UPDATED：只改受影響的頁面，不是重新寫一遍。
+    change: str = ""
 
 
 @dataclass
@@ -139,6 +148,14 @@ class Job:
     # 給介面顯示：目前在哪個階段（放在進度前面），以及還沒開始的那些在等什麼。
     stage_note: str = ""
     wait_note: str = ""
+    failed_inputs: list[str] = field(default_factory=list)   # 這次轉檔沒成功的檔名
+    # 再加入之前加入過的檔案：和知識庫裡上次處理的版本比對的結果。
+    redo: bool = False           # 使用者勾了「沒有變的也重新整理」
+    compared: bool = False       # 比對做過了
+    updated: list[str] = field(default_factory=list)   # 之前處理過、這次內容有更新
+    skipped: list[str] = field(default_factory=list)   # 之前處理過、內容沒有變，這次跳過
+    missing: list[str] = field(default_factory=list)   # 知識庫裡有、但這次的資料夾裡已經不存在
+    compare_note: str = ""       # 給畫面顯示的一句話
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -259,7 +276,7 @@ class IngestManager:
 
     # ---- 使用者的動作 ----
 
-    def submit(self, inputs: list[str], kb_target: str, mode: str, bundle: bool = False) -> Job:
+    def submit(self, inputs: list[str], kb_target: str, mode: str, bundle: bool = False, redo: bool = False) -> Job:
         choice = next((item for item in targets() if item["target"] == kb_target), None)
         if choice is None:
             raise IngestError("找不到這個知識庫，請重新選擇")
@@ -272,7 +289,7 @@ class IngestManager:
             if not ready:
                 raise IngestError(f"精準方式目前不能用：{reason}")
         job = Job(id=time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2), kb_name=choice["name"], kb_title=choice["title"],
-                  kb_root=kb_target, inputs=[str(item) for item in inputs], mode=mode, bundle=bool(bundle))
+                  kb_root=kb_target, inputs=[str(item) for item in inputs], mode=mode, bundle=bool(bundle), redo=bool(redo))
         with self._lock:
             self._jobs[job.id] = job
         self._changed(job)
@@ -562,7 +579,10 @@ class IngestManager:
     def _restore(self, root: str) -> None:
         """把一個工作區還原到最後一筆 commit：放棄做到一半的那一份，已經 commit 的不受影響。"""
         kb(root, "ingest", "abort")
-        git(root, "checkout", "--", "wiki")
+        # raw 與 assets 也還原：更新來源做到一半時，raw/ 裡是它的新版、assets/ 裡可能有換過的圖。
+        for folder in ("wiki", "raw", "assets"):
+            if (Path(root) / folder).exists():
+                git(root, "checkout", "--", folder)
         git(root, "clean", "-fdq", "wiki", "assets")
         (Path(root) / _INGEST_STATE_FILE).unlink(missing_ok=True)
 
@@ -591,17 +611,11 @@ class IngestManager:
             job.messages = prepared.messages
             finished = {item.name for item in job.sources if item.ok}
             job.pending = [name for name in prepared.sources if name not in finished]
-            job.prepared = True
+            job.prepared, job.compared = True, False
+            job.failed_inputs = list(prepared.failed)
             if not job.pending and not finished:
                 job.prepared = False
                 raise IngestError("沒有可以加入的檔案。" + ("原因見下方訊息。" if prepared.messages else ""))
-            if job.bundle and len(job.pending) < 2:
-                job.bundle = False
-                job.messages.append("[提醒] 只有一份來源，不需要當成整包，照一般方式整理。")
-            if job.bundle:
-                # 套件地圖存成一份來源：概觀頁引用它，來源追溯才不會斷。檔名帶工作代號，同一個知識庫加入第二包時不會撞名。
-                map_name = job.plan.setdefault("map", f"package-map-{job.id}.md")
-                (work_dir / "raw" / map_name).write_text(packmap.build_map(work_dir / "raw", prepared.sources), encoding="utf-8", newline="\n")
         self._check_stop(job)
 
         self._progress(job, "準備獨立的工作區", STATE_WORKING)
@@ -609,6 +623,16 @@ class IngestManager:
         if problem:
             raise IngestError(problem)
         self._prepare_worktree(job)
+        if not job.compared:
+            self._compare(job)
+            self._settle_bundle(job, work_dir)
+            job.compared = True
+            self._changed(job)
+        if not job.pending and not any(item.ok for item in job.sources):
+            # 每一份都和上次一樣：沒有東西要整理，也就沒有東西要合併。工作區與轉檔結果一起清掉。
+            self._remove_files(job)
+            self._progress(job, "這些檔案之前都加入過，內容沒有變，知識庫不需要更新", STATE_UNCHANGED)
+            return
         self._fill_raw(job, job.worktree)
 
         self._locks[job.id] = threading.RLock()
@@ -634,6 +658,122 @@ class IngestManager:
         summary = f"完成 {len(succeeded)} 份" + (f"，{failed} 份沒有成功" if failed else "")
         self._progress(job, f"{summary}，等你確認是否合併", STATE_READY)
 
+    # ---- 再加入：和上次處理的版本比對 ----
+
+    def _compare(self, job: Job) -> None:
+        """待處理的來源裡，哪些之前處理過、這次有沒有變。沒有變的跳過（不叫模型）；有變的記下來，之後走 kb 的更新流程。
+
+        比對靠「同一個檔名、同一個位置」：知識庫的來源紀錄（.kb/provenance.json）記著每份來源上次處理時的內容。
+        kb 在處理時會把圖片搬到 assets/ 並改寫來源裡的圖片路徑，所以有圖片的來源不能直接比內容，
+        要讓 kb ingest start 做完同樣的改寫再由它判斷；判斷完就放棄，工作區還原成比對前的樣子。
+        """
+        root, work_raw = job.worktree, paths.ingest_dir() / "work" / job.id / "raw"
+        try:
+            known = json.loads((Path(root) / _PROVENANCE_FILE).read_text(encoding="utf-8")).get("sources", {})
+        except (OSError, ValueError):
+            known = {}
+        with self._lock:
+            names = list(job.pending)
+        seen = [name for name in names if f"raw/{name}" in known]
+        updated, same = [], []
+        if seen:
+            self._progress(job, f"和上次加入的內容比對（{len(seen)} 份之前加入過）")
+            shutil.copytree(work_raw, Path(root) / "raw", dirs_exist_ok=True)
+            try:
+                for number, name in enumerate(seen, start=1):
+                    self._check_stop(job)
+                    job.activity = f"第 {number}/{len(seen)} 份"
+                    if "sha256:" + hashlib.sha256((work_raw / name).read_bytes()).hexdigest() == known[f"raw/{name}"].get("hash"):
+                        same.append(name)
+                        continue
+                    code, output = kb(root, "ingest", "start", f"raw/{name}")
+                    kb(root, "ingest", "abort")
+                    # 開始不了的（例如引用的圖片太大）當成有更新：照一般流程處理，原因會列在那一份底下。
+                    (same if code == 0 and _KB_SAME_MARK in output else updated).append(name)
+            finally:
+                self._reset_worktree(job)
+        fresh = len(names) - len(seen)
+        job.updated = updated
+        job.skipped = [] if job.redo else same
+        with self._lock:
+            job.pending = [name for name in job.pending if name not in job.skipped]
+        job.missing = self._missing(job, known, work_raw)
+        parts = []
+        if same:
+            parts.append(f"{len(same)} 份沒有變，{'照你的選擇重新整理' if job.redo else '跳過'}")
+        if updated:
+            parts.append(f"{len(updated)} 份有更新，只改受影響的頁面")
+        if fresh and (same or updated):
+            parts.append(f"{fresh} 份是新的")
+        job.compare_note = "和上次加入的內容比對：" + "；".join(parts) + "。" if parts else ""
+        if parts:
+            log.info("ingest: [%s] %s", job.id, job.compare_note)
+
+    def _missing(self, job: Job, known: dict[str, Any], work_raw: Path) -> list[str]:
+        """這次加入的資料夾裡，上次有、這次已經不在的來源。只提醒，不動知識庫裡的頁面。"""
+        present = {path.relative_to(work_raw).as_posix() for path in work_raw.rglob("*") if path.is_file()}
+        # 這次轉檔失敗的檔案不算「不見了」。
+        failed = {Path(name).stem for name in job.failed_inputs}
+        gone = []
+        for folder in (Path(item) for item in job.inputs):
+            if not folder.is_dir():
+                continue
+            prefix = f"raw/{folder.name}/"
+            gone += [key[len("raw/"):] for key in known
+                     if key.startswith(prefix) and key[len("raw/"):] not in present and Path(key).stem not in failed]
+        return sorted(set(gone))
+
+    def _settle_bundle(self, job: Job, work_dir: Path) -> None:
+        """比對完才知道這次真正要整理幾份：決定要不要照整包的方式做，以及概觀頁是新寫還是沿用。"""
+        if not job.bundle or job.plan.get("groups"):
+            return
+        with self._lock:
+            pending = list(job.pending)
+        if not pending:
+            return
+        overview = self._earlier_overview(job) if job.skipped or job.updated else ""
+        if overview:
+            # 這一包之前整理過：概觀頁沿用，不重新規劃，也不重走流程。有變的與新的檔案照固定規則分組，各組拿概觀頁當背景。
+            groups = [{"name": f"第 {number} 組", "files": files, "focus": ""}
+                      for number, files in enumerate(packmap.pre_group(work_dir / "raw", pending), start=1)]
+            job.plan.update(overview=overview, groups=groups, shared=[], flows=[], reused=True)
+            job.messages.append(f"[提醒] 這一包之前整理過：沿用概觀頁 {overview}，這次只整理有更新與新增的檔案，不重新規劃。")
+            return
+        if len(pending) < 2:
+            job.bundle = False
+            job.messages.append("[提醒] 只有一份來源，不需要當成整包，照一般方式整理。")
+            return
+        # 套件地圖存成一份來源：概觀頁引用它，來源追溯才不會斷。檔名帶工作代號，同一個知識庫加入第二包時不會撞名。
+        map_name = job.plan.setdefault("map", f"package-map-{job.id}.md")
+        (work_dir / "raw" / map_name).write_text(packmap.build_map(work_dir / "raw", pending), encoding="utf-8", newline="\n")
+
+    def _earlier_overview(self, job: Job) -> str:
+        """這一包上次整理時寫的概觀頁。從知識庫裡的套件地圖找：列出最多這次檔案的那一份，它的頁面就是概觀頁。"""
+        root = Path(job.worktree)
+        names = set(job.skipped) | set(job.updated)
+        best, best_hits = None, 0
+        for path in sorted((root / "raw").glob("package-map-*.md")):
+            text = _read(path) or ""
+            hits = sum(1 for name in names if name in text)
+            if hits > best_hits:
+                best, best_hits = path, hits
+        if best is None:
+            return ""
+        try:
+            entry = json.loads((root / _PROVENANCE_FILE).read_text(encoding="utf-8"))["sources"].get(f"raw/{best.name}", {})
+        except (OSError, ValueError, KeyError):
+            return ""
+        created = [page for record in entry.get("ingests", []) for page in record.get("created", [])]
+        return next((page for page in created + entry.get("pages", []) if (root / "wiki" / f"{page}.md").exists()), "")
+
+    def _place_update(self, job: Job, root: str, name: str) -> None:
+        """有更新的來源：開始處理它之前，才把新版放進這個工作區。
+
+        其他時候 raw/ 裡留的是上次 commit 的版本：kb 不允許「不是正在處理的那一份」來源被修改，新版提早放進去會擋住別份來源的 commit。
+        """
+        if name in job.updated:
+            shutil.copyfile(paths.ingest_dir() / "work" / job.id / "raw" / name, Path(root) / "raw" / name)
+
     def _fill_raw(self, job: Job, root: str) -> None:
         """把準備好的來源檔放進一個工作區的 raw/。"""
         raw_dir = Path(root) / "raw"
@@ -642,6 +782,7 @@ class IngestManager:
         shutil.copytree(paths.ingest_dir() / "work" / job.id / "raw", raw_dir, dirs_exist_ok=True)
         # 已經整理完的來源檔要維持 commit 時的樣子：kb 在整理時會改寫裡面的圖片路徑，
         # 被上一行用原始版本蓋掉的話，kb 會認為「已處理的來源被修改」而拒絕之後的 commit，重試就永遠不會成功。
+        # 內容有更新的來源也先維持舊版，輪到它時才換成新版（見 _place_update）。
         git(root, "checkout", "--", "raw")
 
     def _prepare_worktree(self, job: Job) -> None:
@@ -747,6 +888,7 @@ class IngestManager:
             return [_Unit(index, name, [name]) for index, name in enumerate(pending)]
         plan = job.plan
         owners = {item["group"] for item in plan.get("shared", [])}
+        reused = briefs.REUSED_NOTE if plan.get("reused") else ""
         units = []
         for number, group in enumerate(plan["groups"], start=1):
             files = [name for name in group["files"] if name in pending]
@@ -754,7 +896,7 @@ class IngestManager:
                 continue
             lines = [f"- {item['topic']}｜頁面 {item['page']}｜{'由你這一組寫' if item['group'] == number else '由別組寫'}" for item in plan.get("shared", [])]
             note = briefs.BUNDLE_NOTE.format(overview=plan.get("overview", ""), group=group["name"], focus=group["focus"] or "（沒有特別指定）",
-                                             shared=briefs.SHARED_NOTE.format(lines="\n".join(lines)) if lines else "") + self._bundle_context(job, files)
+                                             shared=briefs.SHARED_NOTE.format(lines="\n".join(lines)) if lines else "") + reused + self._bundle_context(job, files)
             # 負責共用主題的組先做：其他組開始時那些頁面已經在了，可以直接連過去。
             wave = 0 if number in owners or not owners else 1
             units.append(_Unit(number, group["name"], files, note, wave))
@@ -889,7 +1031,10 @@ class IngestManager:
         source = f"raw/{result.name}"
         before = self._head(seat.root)
 
-        self._phase(job, seat.worker, "寫入中", result.name)
+        if result.name in job.updated:
+            result.change = CHANGE_UPDATED
+        self._phase(job, seat.worker, "更新中" if result.change else "寫入中", result.name)
+        self._place_update(job, seat.root, result.name)
         try:
             # 開始處理來源、讀完每一段、讀 SCHEMA.md 都不需要模型判斷：程式先做好，模型第一步就能開始寫。
             started = briefs.start_source(kb, seat.root, source, self._budget())
@@ -994,6 +1139,7 @@ class IngestManager:
                     overlaps.append((path, post))
 
             start = self._head(job.worktree)
+            self._place_update(job, job.worktree, result.name)
             code, output = kb(job.worktree, "ingest", "start", source)
             if code != 0:
                 self._restore(job.worktree)
@@ -1006,6 +1152,16 @@ class IngestManager:
                 else:
                     target.parent.mkdir(parents=True, exist_ok=True)
                     target.write_text(post, encoding="utf-8", newline="\n")
+            # 更新來源時，kb 要求「需要檢查的頁面」每一頁不是修改就是聲明不用改。草稿裡已經逐頁處理過：
+            # 這裡沒有跟著變動的頁面，就是草稿看過後決定不改的，照樣聲明。
+            try:
+                review = list(json.loads((main / _INGEST_STATE_FILE).read_text(encoding="utf-8")).get("update", {}).get("review", {}))
+            except (OSError, ValueError):
+                review = []
+            touched = {path for path, _ in clean} | {path for path, _ in overlaps}
+            keep = [page for page in review if f"wiki/{page}.md" not in touched]
+            if keep:
+                kb(job.worktree, "ingest", "keep", *keep)
 
             task = ""
             if overlaps:
