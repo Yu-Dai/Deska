@@ -105,14 +105,21 @@ class Coordinator:
 
     def submit(self, text: str, images: list[dict] | None = None, files: list[dict] | None = None, session_id: str | None = None) -> str:
         client = self.client()
+        resume_from = 0
         if session_id:
+            with self._lock:
+                known = session_id in self._tasks
+            if not known:
+                # 從歷史紀錄打開的舊對話（Deska 重啟後就不在記憶裡了）：先記下它目前到第幾筆事件，之後只跟新的。
+                # 不這樣做的話會從頭重播，一讀到上一輪的「結束」就以為這一輪結束而停止追蹤，畫面永遠停在等待。
+                resume_from = max((event.get("seq", 0) for event in client.history(session_id)["events"]), default=0)
             described = client.send_message(session_id, text, images, files)
         else:
             described = client.create_session(text, images, files)
         with self._lock:
             task = self._tasks.get(described["id"])
             if task is None:
-                task = Task(session_id=described["id"], title=described.get("title") or text[:60])
+                task = Task(session_id=described["id"], title=described.get("title") or text[:60], last_seq=resume_from)
                 self._tasks[task.session_id] = task
             else:
                 task.stop_feed.set()

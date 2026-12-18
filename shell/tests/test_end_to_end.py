@@ -307,3 +307,20 @@ def test_subagents_are_offered_only_when_turned_on(rig_factory):
     assert "delegate" not in names and "用 subagent 探索" not in prompt
     names, prompt = tools_and_prompt(rig_factory(lambda body, index: {"text": "好"}, use_subagents=True))
     assert "delegate" in names and "用 subagent 探索" in prompt and "type 填 explore" in prompt
+
+
+def test_follow_up_on_a_conversation_opened_from_history_is_followed_to_the_end(rig_factory):
+    """Deska 重啟後從歷史紀錄打開舊對話再追問：只跟新的這一輪，不能被上一輪的「結束」騙到而停止追蹤。"""
+    rig = rig_factory(lambda body, index: {"text": f"第 {index + 1} 次回答"})
+    session_id = rig.coordinator.submit("第一個問題")
+    rig.wait()
+    # 模擬重啟：殼層不再記得這段對話，問答服務裡的紀錄還在。
+    rig.coordinator._tasks.clear()
+    rig.events.clear()
+    rig.finished.clear()
+
+    assert rig.coordinator.submit("再追問", session_id=session_id) == session_id
+    rig.wait()
+    assert rig.finished == [(session_id, STATUS_DONE, "第 2 次回答")]
+    assert [event["text"] for event in rig.events if event["type"] == "user.message"] == ["再追問"], "不重播上一輪的事件"
+    assert [event["text"] for event in rig.events if event["type"] == "assistant.message"] == ["第 2 次回答"]
