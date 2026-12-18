@@ -121,6 +121,7 @@
     kb_list: async () => ({ ok: true, knowledgeBases }),
     kb_sources: async (target) => (target === 'D:\\kb\\my-notes' ? { ok: true, kb: 'my-notes', title: '我的筆記', target, count: 0, pages: 0, last: '', sources: [] } : {
       ok: true, kb: 'sample-uart', title: 'DB1 UART 範例知識庫', target, count: 4, pages: 9, last: '2026-12-17',
+      removable: true, removing: [],
       sources: [
         { path: 'notes/bringup.md', date: '2026-12-17', times: 2, pages: ['guide/bringup', 'uart/baud-rate'], origin: 'D:\\doc\\notes\\bringup.md' },
         { path: 'notes/wiring.md', date: '2026-12-10', times: 1, pages: ['guide/wiring'], origin: '' },
@@ -161,6 +162,9 @@
     },
     kb_clone: async (remote, folder) => { const kb = knowledgeBases.find((item) => item.target === remote); Object.assign(kb, { kind: 'local', target: folder, enabled: true, cloneFolder: '' }); return { ok: true, message: `已取回可編輯的複本：${folder}` }; },
     open_path: async () => true,
+    source_remove_info: async (target, name) => ({ ok: true, name, confirm: name.split('/').pop(), title: 'DB1 UART 範例知識庫', sole: ['gpio/pin-mux', 'gpio/summary'], shared: ['guide/bringup'] }),
+    source_remove: async (target, name, typed) => (typed.trim() === name.split('/').pop()
+      ? { ok: true, message: '已開始移除，進度在「整理進度」視窗。' } : { ok: false, message: `輸入的檔名不對。要移除請輸入：${name.split('/').pop()}` }),
     kb_delete_info: async (target) => { const kb = knowledgeBases.find((item) => item.target === target); return { ok: true, name: kb.name, title: kb.title, path: kb.target, pages: 12, sources: 5, unpushed: kb.unpushed || null, recycle: true, blocked: '' }; },
     kb_delete: async (target, typed) => { const index = knowledgeBases.findIndex((item) => item.target === target); if (typed !== knowledgeBases[index].name) return { ok: false, message: '輸入的代號不對' }; const [gone] = knowledgeBases.splice(index, 1); return { ok: true, message: `已刪除「${gone.title}」，資料夾在資源回收筒，需要時可以還原` }; },
     context_menu: async (enable) => { if (typeof enable === 'boolean') state.menu = enable; return { supported: true, installed: !!state.menu, error: '' }; },

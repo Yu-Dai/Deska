@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import __version__, catalog, contextmenu, converter, ingest, kbmanager, links, packmap, paths, sourcelist
+from . import __version__, catalog, contextmenu, converter, ingest, kbmanager, links, packmap, paths, removal, sourcelist
 from . import settings as settings_module
 from .client import ApiError
 from .modeltest import test_model
@@ -490,7 +490,9 @@ class ShellCore:
         self._publish_activity()
         # 入庫完成或失敗時把視窗叫出來：完成要問使用者要不要合併，失敗要讓使用者知道原因。
         # 這是程式自己跳出來的，不是使用者叫出來的，所以不取得鍵盤焦點：使用者可能正在別的視窗打字。
-        if job.state != previous and job.state in (ingest.STATE_READY, ingest.STATE_FAILED) and previous is not None:
+        if job.state == ingest.STATE_READY and job.auto_merge and previous is not None:
+            threading.Thread(target=self._auto_merge, args=(job.id,), name="deska-auto-merge", daemon=True).start()
+        elif job.state != previous and job.state in (ingest.STATE_READY, ingest.STATE_FAILED) and previous is not None:
             self.ui.show(WINDOW_ADD, focus=False)
 
     def ingest_summary(self) -> dict[str, Any]:
@@ -580,8 +582,50 @@ class ShellCore:
         return {"ok": True, "knowledgeBases": listed}
 
     def kb_sources(self, target: str) -> dict[str, Any]:
-        """這個知識庫裡入庫過哪些來源（已經合併的）。"""
-        return sourcelist.of_target(str(target))
+        """這個知識庫裡入庫過哪些來源（已經合併的）。removable 表示可以從這裡移除來源（自己能寫入的本機知識庫）。"""
+        info = sourcelist.of_target(str(target))
+        if info.get("ok"):
+            choice = next((item for item in ingest.targets() if item["target"] == str(target)), None)
+            info["removable"] = bool(choice and choice["writable"])
+            info["removing"] = [job["remove"] for job in self.ingest.jobs()
+                                if job["remove"] and job["kb_root"] == str(target) and job["state"] not in ingest.FINAL_STATES]
+        return info
+
+    def source_remove_info(self, target: str, name: str) -> dict[str, Any]:
+        """移除一份來源之前給使用者看的影響範圍：會刪除哪些頁面、會修改哪些頁面。confirm 是要使用者輸入的確認文字。"""
+        target, name = str(target), str(name).replace("\\", "/").strip()
+        choice = next((item for item in ingest.targets() if item["target"] == target), None)
+        if choice is None:
+            return {"ok": False, "message": "找不到這個知識庫"}
+        if not choice["writable"]:
+            return {"ok": False, "message": f"不能修改「{choice['title']}」：{choice['reason']}"}
+        if not removal.known(target, f"raw/{name}"):
+            return {"ok": False, "message": f"知識庫裡沒有這份來源：{name}"}
+        sole, shared = removal.citing(target, f"raw/{name}")
+        return {"ok": True, "name": name, "confirm": name.rsplit("/", 1)[-1], "title": choice["title"], "sole": sole, "shared": shared}
+
+    def source_remove(self, target: str, name: str, typed: str) -> dict[str, Any]:
+        info = self.source_remove_info(target, name)
+        if not info.get("ok"):
+            return info
+        if str(typed).strip() != info["confirm"]:
+            return {"ok": False, "message": f"輸入的檔名不對。要移除請輸入：{info['confirm']}"}
+        try:
+            self.ingest.submit_removal(str(target), info["name"])
+        except ingest.IngestError as err:
+            return {"ok": False, "message": str(err)}
+        self.ui.show(WINDOW_ADD)
+        self.ui.emit(WINDOW_ADD, "add-state", self.add_state())
+        return {"ok": True, "message": "已開始移除，進度在「整理進度」視窗。"}
+
+    def _auto_merge(self, job_id: str) -> None:
+        """移除只動到程式能確定的部分時，完成後直接合併。合併不了就留著等使用者處理，並把原因講出來。"""
+        result = self.ingest_action("merge", job_id)
+        if not result["ok"]:
+            state = self.add_state()
+            state["notice"] = result["message"]
+            self.ui.emit(WINDOW_ADD, "add-state", state)
+            self.ui.show(WINDOW_ADD, focus=False)
 
     def kb_create_defaults(self) -> dict[str, Any]:
         import getpass

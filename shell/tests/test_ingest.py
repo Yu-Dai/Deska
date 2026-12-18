@@ -1,6 +1,7 @@
 """入庫流程的端到端測試：真的 kb 指令、真的 git worktree、真的入庫服務，模型用假端點照劇本呼叫工具。"""
 from __future__ import annotations
 
+import json
 import re
 import os
 import shutil
@@ -1587,3 +1588,166 @@ def test_model_that_stops_without_writing_is_told_to_use_the_tool(lab):
     manager, fake, _ = make(model)
     job = wait_for(manager, manager.submit([str(source)], str(kb_root), "fast").id)
     assert job["state"] == STATE_READY and job["sources"][0]["ok"], job
+
+
+# ---- 把一份來源從知識庫移除 ----
+
+BOTH_PAGE = """---
+title: 兩份來源的鮑率
+type: concept
+summary: 兩份來源對鮑率的說明
+keywords: [鮑率, 比較]
+aliases: []
+sources:
+  - raw/alpha.md#1. 鮑率
+  - raw/beta.md#1. 鮑率
+---
+
+## 內容
+
+alpha 說鮑率由 BAUD 暫存器設定。beta 說位址是 0x0C。
+
+## 相關頁面
+
+- [[uart/alpha]]
+- 另見 [[uart/alpha|alpha 的說明]] 與 [[uart/beta]]
+
+## 來源
+
+- raw/alpha.md#1. 鮑率
+- raw/beta.md#1. 鮑率
+"""
+
+
+def pair_model(body, index):
+    """和 good_model 一樣，但來源在子資料夾裡：頁面代號只用檔名。"""
+    task, done = first_user_text(body), tool_results(body)
+    if not is_author(task):
+        return good_model(body, index)
+    stem = task.split("`raw/")[1].split(".md`")[0]
+    script = [
+        {"tool_calls": [{"name": "write_page", "arguments": {"path": f"wiki/uart/{stem.split('/')[-1]}.md", "content": PAGE.format(stem=stem)}}]},
+        {"tool_calls": [{"name": "kb", "arguments": {"args": "kb ingest commit"}}]},
+        {"text": "成功。"},
+    ]
+    return script[min(done, len(script) - 1)]
+
+
+def seeded_two_sources(lab, tmp_path, responder=pair_model):
+    """知識庫裡有 alpha、beta 兩份來源各一頁，另有一頁 both 兩份都引用並連到它們。"""
+    kb_root, _, make = lab
+    folder = tmp_path / "pair"
+    folder.mkdir()
+    for name in ("alpha", "beta"):
+        (folder / f"{name}.md").write_text(f"# {name}\n\n## 1. 鮑率\n\n{name}：鮑率由 BAUD 暫存器設定，位址 0x0C。\n", encoding="utf-8")
+    manager, fake, _ = make(responder)
+    job = wait_for(manager, manager.submit([str(folder)], str(kb_root), "fast").id)
+    assert job["state"] == STATE_READY and all(item["ok"] for item in job["sources"]), job
+    assert manager.merge(job["id"])[0]
+    (kb_root / "wiki" / "uart" / "both.md").write_text(BOTH_PAGE.replace("raw/alpha.md", "raw/pair/alpha.md").replace("raw/beta.md", "raw/pair/beta.md"), encoding="utf-8")
+    done = subprocess.run([shutil.which("node"), str(WIKI / "src" / "cli" / "kb.js"), "--kb", str(kb_root), "commit", "加一頁比較"], capture_output=True, text=True, encoding="utf-8")
+    assert done.returncode == 0, done.stdout + done.stderr
+    return kb_root, manager, fake
+
+
+def test_removal_helpers_sort_pages_and_drop_links(lab, tmp_path):
+    from deska import removal
+
+    kb_root, _, _ = seeded_two_sources(lab, tmp_path)
+    assert removal.ref_path("raw/pair/alpha.md#1. 鮑率") == "raw/pair/alpha.md" and removal.ref_path("raw/drv.c:L2-L9") == "raw/drv.c"
+    assert removal.known(str(kb_root), "raw/pair/alpha.md") and not removal.known(str(kb_root), "raw/pair/nope.md")
+    assert removal.citing(str(kb_root), "raw/pair/alpha.md") == (["uart/alpha"], ["uart/both"])
+    gone = removal.delete_pages(str(kb_root), ["uart/alpha"])
+    assert list(gone) == ["uart/alpha"] and gone["uart/alpha"]
+    assert removal.unlink(str(kb_root), gone) == ["uart/both"]
+    text = (kb_root / "wiki" / "uart" / "both.md").read_text(encoding="utf-8")
+    assert "[[uart/alpha" not in text and "- 另見 alpha 的說明 與 [[uart/beta]]" in text and "\n- \n" not in text
+
+
+def test_removing_a_source_deletes_its_pages_and_has_the_model_trim_shared_ones(lab, tmp_path):
+    """移除一份來源：只引用它的頁面由程式刪；還引用其他來源的頁面交給模型拿掉它的內容；等使用者確認後合併。"""
+    asked: list[str] = []
+
+    def model(body, index):
+        task = first_user_text(body)
+        if not task.startswith("使用者要把來源 `raw/pair/alpha.md` 從知識庫移除"):
+            return pair_model(body, index)
+        if tool_results(body) == 0:
+            asked.append(task)
+            page = next(m for m in task.split("== 頁面 wiki/uart/both.md ==\n")[1:])
+            fixed = BOTH_PAGE.replace("  - raw/alpha.md#1. 鮑率\n", "").replace("- raw/alpha.md#1. 鮑率\n", "").replace("raw/beta.md", "raw/pair/beta.md") \
+                .replace("alpha 說鮑率由 BAUD 暫存器設定。", "")
+            assert "raw/pair/alpha.md" in page
+            return {"tool_calls": [{"name": "write_page", "arguments": {"path": "wiki/uart/both.md", "content": fixed}}]}
+        return {"text": "拿掉了 alpha 的那一句與引用。"}
+
+    kb_root, manager, fake = seeded_two_sources(lab, tmp_path, model)
+    both = kb_root / "wiki" / "uart" / "both.md"
+
+    job = wait_for(manager, manager.submit_removal(str(kb_root), "pair/alpha.md").id)
+    assert job["state"] == STATE_READY and not job["auto_merge"], (job["error"], job["sources"])
+    result = job["sources"][-1]
+    assert result["ok"] and result["kind"] == "remove" and result["pages_deleted"] == ["uart/alpha"] and result["pages_modified"] == ["uart/both"], result
+    assert len(asked) == 1 and "指到的原文（出自要移除的來源）" in asked[0]
+    assert (kb_root / "raw" / "pair" / "alpha.md").exists(), "合併前知識庫不動"
+
+    assert manager.merge(job["id"])[0]
+    assert not (kb_root / "raw" / "pair" / "alpha.md").exists() and (kb_root / "raw" / "pair" / "beta.md").exists()
+    assert not (kb_root / "wiki" / "uart" / "alpha.md").exists()
+    text = both.read_text(encoding="utf-8")
+    assert "raw/pair/alpha.md" not in text and "[[uart/alpha" not in text and "[[uart/beta]]" in text
+    provenance = json.loads((kb_root / ".kb" / "provenance.json").read_text(encoding="utf-8"))["sources"]
+    assert "raw/pair/alpha.md" not in provenance and "raw/pair/beta.md" in provenance
+    with pytest.raises(IngestError):
+        manager.submit_removal(str(kb_root), "pair/alpha.md")
+
+
+def test_removing_a_source_nobody_else_cites_needs_no_model_and_merges_itself(lab, tmp_path):
+    """只有程式刪頁、沒有交給模型改的移除：做完直接可以合併（auto_merge），過程中不找模型。"""
+    kb_root, manager, fake = seeded_two_sources(lab, tmp_path)
+    (kb_root / "wiki" / "uart" / "both.md").unlink()
+    assert subprocess.run([shutil.which("node"), str(WIKI / "src" / "cli" / "kb.js"), "--kb", str(kb_root), "commit", "拿掉比較頁"], capture_output=True).returncode == 0
+    before = len(fake.requests)
+    job = wait_for(manager, manager.submit_removal(str(kb_root), "raw/pair/beta.md").id)
+    assert job["state"] == STATE_READY and job["auto_merge"], (job["error"], job["sources"])
+    assert len(fake.requests) == before, "不需要模型"
+    assert job["sources"][-1]["pages_deleted"] == ["uart/beta"]
+    assert manager.merge(job["id"])[0]
+    assert not (kb_root / "raw" / "pair" / "beta.md").exists() and (kb_root / "wiki" / "uart" / "alpha.md").exists()
+
+
+def test_removing_a_source_through_the_shell_asks_for_the_file_name_and_merges_by_itself(lab):
+    """從殼層走一遍：加入一份 → 看影響範圍 → 檔名輸入不對被擋下 → 輸入正確 → 不需要模型，做完自己合併。"""
+    from test_shellcore import FakeUi, wait_until
+    from deska.bridge import Api
+    from deska.shellcore import ShellCore
+
+    kb_root, source, _ = lab
+    fake = FakeOpenAI(good_model)
+    core = ShellCore(FakeUi())
+    api = Api(core)
+    try:
+        assert api.save_settings({"model": {"base_url": fake.base_url, "model": "fake", "api_key": "k", "api_key_header": "api-key"}})["ok"]
+        core.open_add([str(source)])
+        core._add_arrived_at = 0.0
+        assert api.add_submit(str(kb_root), "fast")["ok"]
+        wait_until(lambda: core.ingest.ready_count() == 1, seconds=60)
+        first = api.add_state()["jobs"][0]
+        assert api.ingest_action("merge", first["id"])["ok"] and api.ingest_action("dismiss", first["id"])["ok"]
+
+        listed = api.kb_sources(str(kb_root))
+        assert listed["removable"] and listed["removing"] == [] and [item["path"] for item in listed["sources"]] == ["baud.md"]
+        info = api.source_remove_info(str(kb_root), "baud.md")
+        assert info == {"ok": True, "name": "baud.md", "confirm": "baud.md", "title": "實驗知識庫", "sole": ["uart/baud"], "shared": []}
+        refused = api.source_remove(str(kb_root), "baud.md", "baud")
+        assert not refused["ok"] and "輸入的檔名不對" in refused["message"] and api.add_state()["jobs"] == []
+        asked = len(fake.requests)
+        assert api.source_remove(str(kb_root), "baud.md", " baud.md ")["ok"]
+        wait_until(lambda: [job["state"] for job in api.add_state()["jobs"]] == ["merged"], seconds=60)
+        assert len(fake.requests) == asked, "只有程式刪頁，不找模型"
+        assert not (kb_root / "raw" / "baud.md").exists() and not (kb_root / "wiki" / "uart" / "baud.md").exists()
+        assert api.kb_sources(str(kb_root))["sources"] == []
+        assert not api.source_remove_info(str(kb_root), "baud.md")["ok"]
+    finally:
+        core.shutdown()
+        fake.close()

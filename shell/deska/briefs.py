@@ -90,6 +90,25 @@ NO_PAGE_TASK = (
     "現在請直接呼叫 write_page 寫頁面（照任務裡的頁面範本），不要只用文字回覆。\n"
     + COMMIT_RULE
 )
+REMOVE_TASK = (
+    "使用者要把來源 `{source}` 從知識庫移除。頁面 `wiki/{page}.md` 同時引用了這份來源與其他來源：請只拿掉出自 `{source}` 的內容，其他來源的內容原樣保留。\n"
+    "頁面內容，以及它引用 `{source}` 的每一段原文，都附在最後，不用再讀一次。做法：\n"
+    "- 對照附上的原文，找出頁面裡出自這份來源的句子、表格列、清單項目，拿掉它們。只有其他來源也有依據的內容才留下。\n"
+    "- 從開頭的 sources 清單與「來源」段落，拿掉所有 `{source}` 的引用。其他來源的引用不要動。\n"
+    "- summary、keywords、aliases 只在它們講的內容已經被拿掉時才改。不要新增內容，不要改寫沒有受影響的句子，不要寫 updated 欄位。\n"
+    "- 用 write_page 把整頁寫回。\n"
+    "- 拿掉之後這一頁已經沒有實質內容時，改用 delete_page 刪掉這一頁，不要留下空殼。\n"
+    "不要執行 kb commit 或其他 kb 指令，程式會接手。完成後只回報：拿掉了哪些內容，或這一頁已刪除。"
+)
+REMOVE_FIX_TASK = (
+    "正在把來源 `{source}` 從知識庫移除。相關的頁面已經刪除或修改，但最後的檢查沒有通過，訊息附在下面。請只修正訊息指出的問題。\n"
+    "- 相關頁面的內容附在最後。用 write_page 把修好的整頁寫回；寫回時會立刻檢查那一頁。\n"
+    "- 連到已經不存在的頁面的 [[連結]]：拿掉連結，或改成還存在的相關頁面。\n"
+    "- 還在引用 `{source}` 的頁面：拿掉出自它的內容與引用。\n"
+    "- 檢索測試沒過，而那一題問的內容已經隨這份來源移除：執行 kb test remove <題號>。\n"
+    "- 只改訊息指出的地方，不要新增內容。不要執行 kb commit，程式會接手。\n"
+    "完成後只回報：改了哪些頁面、各改了什麼。"
+)
 CHECK_TASK = (
     "請對照原文檢查頁面 `wiki/{page}.md`（它是整理 {source} 時寫的）。頁面內容和它引用的原文都附在最後，不用再讀一次。\n"
     "找這三種問題：\n"
@@ -394,6 +413,44 @@ def fix_task(kb: Kb, root: str, source: str, output: str, budget: int, written: 
         sections.append("這些頁面太長沒有附上，用 read_page 讀：\n" + "\n".join(f"- {path}" for path in left_out))
     if written:
         sections.append(f"== 這份來源寫好的頁面（檔案在 wiki/<代號>.md，需要時用 read_page 讀）==\n{written}")
+    return "\n\n".join(sections)
+
+
+def remove_task(kb: Kb, root: str, page: str, source: str, references: list[str], budget: int) -> str | None:
+    """從一頁拿掉某份來源的內容：附上頁面與它引用這份來源的每一段原文。頁面不存在時回傳 None。"""
+    try:
+        text = (Path(root) / "wiki" / f"{page}.md").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    sections = [REMOVE_TASK.format(source=source, page=page), f"== 頁面 wiki/{page}.md ==\n{text.strip()}"]
+    used, skipped = len(text), []
+    for reference in references:
+        code, excerpt = kb(root, "resolve", reference)
+        excerpt = excerpt.rstrip()
+        if code != 0:
+            sections.append(f"== 引用 {reference}：kb resolve 找不到這個位置 ==\n{excerpt[-400:]}")
+        elif used + len(excerpt) > budget:
+            skipped.append(reference)
+        else:
+            used += len(excerpt)
+            sections.append(f"== 引用 {reference} 指到的原文（出自要移除的來源）==\n{excerpt}")
+    if skipped:
+        sections.append("這些引用的原文太長沒有附上，需要時用 kb resolve 讀：\n" + "\n".join(f"- {item}" for item in skipped))
+    return "\n\n".join(sections)
+
+
+def remove_fix_task(root: str, source: str, output: str, budget: int) -> str:
+    """移除來源的最後檢查沒通過時，交給一段全新對話的修正任務。"""
+    sections = [REMOVE_FIX_TASK.format(source=source), f"== kb source remove 的訊息 ==\n{output.strip()}"]
+    used = 0
+    for path in dict.fromkeys(_ISSUE_PAGE.findall(output)):
+        try:
+            text = (Path(root) / path).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if used + len(text) <= budget:
+            used += len(text)
+            sections.append(f"== 頁面 {path} ==\n{text.strip()}")
     return "\n\n".join(sections)
 
 

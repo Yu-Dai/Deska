@@ -36,7 +36,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from . import briefs, converter, kbmanager, packmap, paths, sourcelist
+from . import briefs, converter, kbmanager, packmap, paths, removal, sourcelist
 from .client import AgentClient, ApiError
 from .service import AgentService, ServiceError, build_ingest_env
 from .settings import Settings
@@ -65,6 +65,7 @@ KIND_SOURCE = "source"
 KIND_MAP = "map"        # 整包的套件地圖（規劃時處理，產出概觀頁）
 KIND_FLOW = "flow"      # 整包的流程走查
 KIND_REVIEW = "review"  # 總檢查
+KIND_REMOVE = "remove"  # 把一份來源從知識庫移除
 STOP_BY_USER = "你按了停止"
 STOP_BY_SHUTDOWN = "Deska 上次關閉時這筆工作還在進行"
 GIT_TIMEOUT_SECONDS = 120
@@ -121,6 +122,7 @@ class SourceResult:
     merged: list[str] = field(default_factory=list)
     # 這份來源之前處理過、這次內容有更新時是 CHANGE_UPDATED：只改受影響的頁面，不是重新寫一遍。
     change: str = ""
+    pages_deleted: list[str] = field(default_factory=list)   # 移除來源時刪掉的頁面
 
 
 @dataclass
@@ -165,6 +167,9 @@ class Job:
     skipped: list[str] = field(default_factory=list)   # 之前處理過、內容沒有變，這次跳過
     missing: list[str] = field(default_factory=list)   # 知識庫裡有、但這次的資料夾裡已經不存在
     compare_note: str = ""       # 給畫面顯示的一句話
+    # 這筆工作是把一份來源從知識庫移除（來源在 raw/ 裡的相對路徑），不是加入檔案。
+    remove: str = ""
+    auto_merge: bool = False     # 移除只動到程式能確定的部分（沒有交給模型改頁面）：完成後直接合併，不再問一次
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -311,6 +316,27 @@ class IngestManager:
         self._pump()
         return job
 
+    def submit_removal(self, kb_target: str, name: str) -> Job:
+        """把一份來源從知識庫移除。name 是來源在 raw/ 裡的相對路徑。"""
+        choice = next((item for item in targets() if item["target"] == kb_target), None)
+        if choice is None:
+            raise IngestError("找不到這個知識庫，請重新選擇")
+        if not choice["writable"]:
+            raise IngestError(f"不能修改「{choice['title']}」：{choice['reason']}")
+        name = str(name).replace("\\", "/").strip().removeprefix("raw/")
+        if not name or not removal.known(kb_target, f"raw/{name}"):
+            raise IngestError(f"知識庫裡沒有這份來源：{name}")
+        with self._lock:
+            if any(job.remove == name and job.kb_root == kb_target and job.state not in FINAL_STATES for job in self._jobs.values()):
+                raise IngestError(f"{name} 已經有一筆移除的工作，請到整理進度查看")
+        job = Job(id=time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2), kb_name=choice["name"], kb_title=choice["title"],
+                  kb_root=kb_target, inputs=[], mode="", remove=name)
+        with self._lock:
+            self._jobs[job.id] = job
+        self._changed(job)
+        self._pump()
+        return job
+
     def stop(self, job_id: str) -> tuple[bool, str]:
         """停止一筆排隊中或進行中的工作。正在處理的那一份放棄，已完成的保留。"""
         job = self._get(job_id)
@@ -397,10 +423,12 @@ class IngestManager:
         left = len(job.pending) + sum(1 for item in job.sources if not item.ok and item.kind == KIND_SOURCE)
         merged = {item.name for item in job.sources if item.ok and item.kind == KIND_SOURCE}
         sourcelist.remember_origins(root, {name: path for name, path in job.origins.items() if name in merged})
+        sourcelist.forget_origins(root, [item.name for item in job.sources if item.ok and item.kind == KIND_REMOVE])
         self._remove_files(job)
         job.state, job.step = STATE_MERGED, "已合併到知識庫"
         self._changed(job)
         self._pump()
+        job.auto_merge = False
         note = f"還有 {left} 份沒有整理完成，需要的話請重新加入。" if left else ""
         return True, f"已合併到「{job.kb_title}」。知識庫會自動重新載入，進行中的問答不受影響。{note}"
 
@@ -412,7 +440,7 @@ class IngestManager:
         job.state, job.step = STATE_DISCARDED, "已放棄，知識庫沒有變動"
         self._changed(job)
         self._pump()
-        return True, "已放棄這次入庫，知識庫沒有變動。"
+        return True, f"已放棄這次{'移除' if job.remove else '入庫'}，知識庫沒有變動。"
 
     def dismiss(self, job_id: str) -> None:
         """把已經結束的工作從清單拿掉。"""
@@ -647,6 +675,9 @@ class IngestManager:
     # ---- 一筆入庫工作 ----
 
     def _process(self, job: Job) -> None:
+        if job.remove:
+            self._process_removal(job)
+            return
         settings = self._get_settings()
         work_dir = paths.ingest_dir() / "work" / job.id
 
@@ -711,6 +742,110 @@ class IngestManager:
         failed = len(real) - len(succeeded)
         summary = f"完成 {len(succeeded)} 份" + (f"，{failed} 份沒有成功" if failed else "")
         self._progress(job, f"{summary}，等你確認是否合併", STATE_READY)
+
+    # ---- 把一份來源從知識庫移除 ----
+
+    def _process_removal(self, job: Job) -> None:
+        """只引用這份來源的頁面由程式刪除；還引用其他來源的頁面交給模型拿掉出自它的內容；
+        連到被刪頁面的連結由程式拿掉；最後由 kb source remove 檢查、刪來源檔、清紀錄並 commit（一筆）。"""
+        source = f"raw/{job.remove}"
+        self._progress(job, "準備獨立的工作區", STATE_WORKING)
+        problem = writable_check(job.kb_root)
+        if problem:
+            raise IngestError(problem)
+        with self._lock:
+            job.sources = [item for item in job.sources if not (item.kind == KIND_REMOVE and item.name == job.remove)]
+            # 這個知識庫已經有等待合併的內容：移除會接在它後面，合併時一起進去，所以不能自己直接合併。
+            chained = bool(job.sources) or any(other.id != job.id and other.state == STATE_READY and other.kb_root == job.kb_root
+                                               for other in self._jobs.values())
+        job.auto_merge = False
+        self._prepare_worktree(job)
+        root = job.worktree
+        if not removal.known(root, source):
+            raise IngestError(f"知識庫裡沒有這份來源：{job.remove}")
+        self._locks[job.id] = threading.RLock()
+        result = SourceResult(name=job.remove, kind=KIND_REMOVE)
+        before = self._head(root)
+        sole, shared = removal.citing(root, source)
+        if shared and not self._get_settings().model.is_configured:
+            raise IngestError(f"有 {len(shared)} 頁還引用了其他來源，要由模型拿掉出自這份來源的內容，但還沒設定模型。請先到設定頁填入模型 URL 與模型名稱")
+        self._progress(job, f"移除中：刪除 {len(sole)} 頁、修改 {len(shared)} 頁")
+        titles = {page: removal.page_title(root, page) for page in shared}
+        reports, problem, used_model = [], "", False
+
+        for number, page in enumerate(shared, start=1):
+            for _attempt in range(2):
+                self._check_stop(job)
+                task = briefs.remove_task(kb, root, page, source, removal.page_refs(root, page, source), self._budget())
+                if task is None:
+                    break
+                used_model = True
+                with self._main_work(job, label=f"修改頁面 {number}/{len(shared)}", phase="修改中") as seat:
+                    seat.worker["source"] = page
+                    reason, report = self._converse(job, seat, task)
+                    trouble = self._last_trouble.pop(seat.key, "")
+                self._check_stop(job)
+                if reason != "done":
+                    problem = f"修改 {page} 時沒有完成：{FINISH_REASONS.get(reason, reason)}" + (f"\n{trouble}" if trouble else "")
+                    break
+                if report.strip():
+                    reports.append(f"**{page}**\n\n{report.strip()}")
+                if not removal.page_refs(root, page, source):
+                    break
+            else:
+                problem = f"模型改了兩次，{page} 還在引用這份來源"
+            if problem:
+                break
+
+        output = ""
+        if not problem:
+            gone = removal.delete_pages(root, sole)
+            gone.update({page: titles[page] for page in shared if page not in removal.existing_pages(root)})
+            removal.unlink(root, gone)
+            code, output = kb(root, "source", "remove", source)
+            for attempt in range(1, FIX_ROUNDS + 1):
+                if code == 0:
+                    break
+                log.info("ingest: 移除 %s 的檢查沒通過，交給模型修正第 %d 次（最多 %d 次）", source, attempt, FIX_ROUNDS)
+                used_model = True
+                with self._main_work(job, label="修正", phase=f"修正中（第 {attempt}/{FIX_ROUNDS} 次）") as seat:
+                    reason, report = self._converse(job, seat, briefs.remove_fix_task(root, source, output[-8000:], self._budget()))
+                    self._last_trouble.pop(seat.key, None)
+                self._check_stop(job)
+                if report.strip():
+                    reports.append(f"**修正第 {attempt} 次**\n\n{report.strip()}")
+                if reason != "done":
+                    problem = f"修正時沒有完成：{FINISH_REASONS.get(reason, reason)}"
+                    break
+                code, output = kb(root, "source", "remove", source)
+            if code != 0 and not problem:
+                problem = f"最後的檢查沒有通過（已經交給模型修正 {FIX_ROUNDS} 次）"
+            if problem and output:
+                problem += f"\n{output[-TROUBLE_CHARS * 2:]}"
+
+        result.author_report = "\n\n".join(reports)
+        if problem:
+            # 沒有完成：把工作區還原成移除前的樣子，知識庫不受影響。
+            self._restore(root)
+            git(root, "checkout", "--", ".kb")
+            result.error = problem
+            with self._lock:
+                job.sources.append(result)
+            if any(item.ok for item in job.sources):
+                self._progress(job, f"沒有移除 {job.remove}（原因見下方）。之前整理好的內容還在，等你確認是否合併", STATE_READY)
+                return
+            raise IngestError(f"沒有移除 {job.remove}。原因列在下面，可以按「重試」。")
+
+        after = self._head(root)
+        _, result.pages_modified = self._changed_pages(root, before, after)
+        _, deleted = git(root, "diff", "--name-only", "--no-renames", "--diff-filter=D", before, after, "--", "wiki")
+        result.pages_deleted = [line[len("wiki/"):-len(".md")] for line in deleted.splitlines() if line.endswith(".md")]
+        result.ok = True
+        with self._lock:
+            job.sources.append(result)
+        job.auto_merge = not chained and not used_model
+        summary = f"刪除 {len(result.pages_deleted)} 頁、修改 {len(result.pages_modified)} 頁"
+        self._progress(job, f"已整理好移除 {job.remove}（{summary}），" + ("正在合併" if job.auto_merge else "等你確認是否合併"), STATE_READY)
 
     # ---- 再加入：和知識庫裡現有的版本比對 ----
 

@@ -46,6 +46,23 @@ def remember_origins(kb_root: str, origins: dict[str, str]) -> None:
             log.exception("無法記下來源的原始檔位置")
 
 
+def forget_origins(kb_root: str, names: list[str]) -> None:
+    """來源從知識庫移除後，原始檔位置的紀錄也拿掉。"""
+    if not names:
+        return
+    with _lock:
+        data = _load_origins()
+        known = data.get(str(kb_root), {})
+        if not any(name in known for name in names):
+            return
+        for name in names:
+            known.pop(name, None)
+        try:
+            _origins_file().write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
+            log.exception("無法更新來源的原始檔位置紀錄")
+
+
 def _provenance(kb: kbmanager.KnowledgeBase) -> dict[str, Any] | None:
     if kb.kind == "local":
         try:

@@ -199,7 +199,22 @@ const server = http.createServer((req, res) => {
   await s.click('.kb-item .kb-sources button'); await s.waitForTimeout(300);
   if (await s.locator('.sources-dialog.is-open .sources-row').count() !== 4) problems.push('設定頁的來源面板沒有打開');
   await s.screenshot({ path: path.join(out, 'settings-sources.png') });
-  await s.click('.sources-dialog [aria-label="關閉"]'); await s.waitForTimeout(100);
+  // 移除來源：垃圾桶不會把那一列展開；要輸入檔名才能按移除
+  if (await s.locator('.sources-dialog .sources-trash').count() !== 4) problems.push('每份來源右邊都要有移除按鈕');
+  await s.locator('.sources-dialog .sources-trash').first().click(); await s.waitForTimeout(300);
+  const removeText = await s.locator('.sources-dialog .dialog-body').innerText();
+  if (!removeText.includes('會刪除 2 頁') || !removeText.includes('修改 1 頁') || !removeText.includes('原始檔不會動')) problems.push('移除確認畫面沒有列出影響範圍：' + removeText.slice(0, 200));
+  const expected = (await s.locator('.sources-dialog .field .mono').first().innerText()).trim();
+  if (!(await s.locator('.sources-dialog .btn-danger').isDisabled())) problems.push('還沒輸入檔名時，移除按鈕要是停用的');
+  await s.fill('#remove-confirm', expected + 'x');
+  if (!(await s.locator('.sources-dialog .btn-danger').isDisabled())) problems.push('檔名輸入不對時，移除按鈕要是停用的');
+  await s.screenshot({ path: path.join(out, 'settings-remove-source.png') });
+  await s.click('.sources-dialog .sources-actions .btn-secondary'); await s.waitForTimeout(200);
+  if (await s.locator('.sources-dialog.is-open .sources-row').count() !== 4) problems.push('按「保留這份來源」要回到來源清單');
+  await s.locator('.sources-dialog .sources-trash').first().click(); await s.waitForTimeout(300);
+  await s.fill('#remove-confirm', expected);
+  await s.click('.sources-dialog .btn-danger'); await s.waitForTimeout(300);
+  if (await s.locator('.sources-dialog.is-open').count() !== 0) problems.push('確認移除後面板要關閉');
   await s.locator('#kb-switch-1').evaluate((n) => n.click()); await s.waitForTimeout(300);
   if (!(await s.locator('#kb-count').innerText()).includes('已啟用 3 個')) problems.push('切換開關後計數沒更新：' + await s.locator('#kb-count').innerText());
   if (!(await s.locator('#ingest-badge').innerText()).includes('整理中 1、等你確認合併 1')) problems.push('設定頁沒有顯示入庫概況：' + await s.locator('#ingest-badge').innerText());

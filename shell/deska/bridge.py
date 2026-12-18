@@ -114,6 +114,20 @@ class Api:
             log.exception("kb_sources 失敗")
             return {"ok": False, "error": f"讀取來源清單失敗：{err}"}
 
+    def source_remove_info(self, target: str, name: str) -> dict[str, Any]:
+        try:
+            return self._core.source_remove_info(str(target), str(name))
+        except Exception as err:  # noqa: BLE001
+            log.exception("source_remove_info 失敗")
+            return {"ok": False, "message": f"讀取這份來源的資料失敗：{err}"}
+
+    def source_remove(self, target: str, name: str, typed: str) -> dict[str, Any]:
+        try:
+            return self._core.source_remove(str(target), str(name), str(typed))
+        except Exception as err:  # noqa: BLE001
+            log.exception("source_remove 失敗")
+            return {"ok": False, "message": f"移除時發生未預期的錯誤：{err}"}
+
     def kb_list(self) -> dict[str, Any]:
         return self._core.kb_list()
 

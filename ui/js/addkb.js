@@ -198,14 +198,15 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
       const panel = node('div', 'panel');
       const head = node('div', 'panel-head');
       const [tone, label] = JOB_STATUS[job.state] || JOB_STATUS.queued;
-      head.append(node('h3', '', `加入「${job.kb_title}」`), node('span', 'status ' + tone, label));
+      head.append(node('h3', '', job.remove ? `從「${job.kb_title}」移除來源` : `加入「${job.kb_title}」`), node('span', 'status ' + tone, label));
       const body = node('div', 'panel-body job');
       const working = ['converting', 'working'].includes(job.state);
       const step = node('div', 'row');
       if (working) step.appendChild(node('span', 'spinner'));
       // 排隊中說明在等什麼；被停止的說明原因與還剩幾份。
       const done = job.sources.filter((source) => source.ok && source.kind === 'source').length;
-      const stoppedText = `${job.stop_reason || '已停止'}。已完成 ${done} 份，還有 ${job.pending.length} 份沒處理。`;
+      const stoppedText = job.remove ? `${job.stop_reason || '已停止'}。還沒有移除 ${job.remove}，知識庫沒有變動。`
+        : `${job.stop_reason || '已停止'}。已完成 ${done} 份，還有 ${job.pending.length} 份沒處理。`;
       const text = job.state === 'queued' ? (job.queue_note || '排隊中，馬上開始')
         : job.state === 'stopped' ? stoppedText : (job.error || job.step);
       step.appendChild(node('span', working ? '' : 'muted', text));
@@ -264,12 +265,12 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
         for (const source of job.sources) {
           const row = node('li');
           const line = node('div', 'row');
-          const title = source.kind === 'map' ? '整包規劃（概觀頁與分工）' : source.name;
-          line.append(node('span', source.kind === 'source' ? 'mono' : '', title));
+          const title = source.kind === 'map' ? '整包規劃（概觀頁與分工）' : source.kind === 'remove' ? `移除 ${source.name}` : source.name;
+          line.append(node('span', ['source', 'remove'].includes(source.kind) ? 'mono' : '', title));
           if (source.change === 'updated') line.appendChild(node('span', 'status info', '更新'));
           line.append(node('span', 'status ' + (source.ok ? 'ok' : (source.error ? 'bad' : 'info')), source.ok ? '已完成' : (source.error ? '沒有成功' : '處理中')));
           row.appendChild(line);
-          const pages = [].concat(source.pages_added.map((page) => `新增 ${page}`), source.pages_modified.map((page) => `修改 ${page}`));
+          const pages = [].concat(source.pages_added.map((page) => `新增 ${page}`), source.pages_modified.map((page) => `修改 ${page}`), (source.pages_deleted || []).map((page) => `刪除 ${page}`));
           if (pages.length > 0) row.appendChild(node('span', 'item-note mono', pages.join('、')));
           if (source.merged.length > 0) row.appendChild(node('span', 'item-note', `和其他來源寫到同一頁，已合成一頁：${source.merged.join('、')}`));
           if (source.error) row.appendChild(node('span', 'item-note', source.error));
@@ -290,7 +291,7 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
       }
 
       const reports = job.sources.flatMap((source) => [
-        source.author_report ? [source.kind === 'map' ? '整包規劃的回報' : `寫入 ${source.name} 的回報`, source.author_report] : null,
+        source.author_report ? [source.kind === 'map' ? '整包規劃的回報' : source.kind === 'remove' ? `移除 ${source.name} 時修改頁面的回報` : `寫入 ${source.name} 的回報`, source.author_report] : null,
         source.checker_report ? [source.kind === 'review' ? '總檢查的回報' : `檢查 ${source.name} 的回報`, source.checker_report] : null,
       ]).filter(Boolean);
       if (job.messages.length + reports.length > 0) {
@@ -329,19 +330,25 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
       const actions = node('div', 'row');
       const failedSources = job.sources.filter((source) => !source.ok).length;
       const mergeable = job.sources.some((source) => source.ok);
+      const discardLabel = job.remove ? '放棄這次移除' : '放棄這次入庫';
       if (['queued', 'converting', 'working'].includes(job.state)) {
         actions.appendChild(button('btn btn-secondary btn-sm', '停止', act('stop')));
+      } else if (job.state === 'ready' && job.auto_merge) {
+        // 只動到程式能確定的部分（沒有交給模型改頁面）：使用者已經輸入檔名確認過，直接合併，不再問一次。
+        body.appendChild(node('p', 'muted', '正在合併進知識庫…'));
       } else if (job.state === 'ready') {
-        body.appendChild(node('p', 'muted', '合併後這些頁面才會出現在問答裡。合併不會中斷進行中的問答。'));
+        body.appendChild(node('p', 'muted', job.remove
+          ? '合併後這份來源的內容才會從知識庫與問答裡消失。合併前可以放棄，知識庫不會變動。合併不會中斷進行中的問答。'
+          : '合併後這些頁面才會出現在問答裡。合併不會中斷進行中的問答。'));
         actions.appendChild(button('btn btn-secondary', failedSources ? '合併已完成的' : '合併到知識庫', act('merge')));
         if (failedSources) actions.appendChild(button('btn btn-secondary', `重試沒完成的 ${failedSources} 項`, act('retry')));
-        actions.appendChild(button('btn btn-danger', '放棄這次入庫', act('discard')));
+        actions.appendChild(button('btn btn-danger', discardLabel, act('discard')));
       } else if (job.state === 'stopped') {
         actions.appendChild(button('btn btn-secondary', '繼續', act('resume')));
         if (mergeable) actions.appendChild(button('btn btn-secondary', '合併已完成的', act('merge')));
-        actions.appendChild(button('btn btn-danger', '放棄這次入庫', act('discard')));
+        actions.appendChild(button('btn btn-danger', discardLabel, act('discard')));
       } else if (job.state === 'failed') {
-        actions.append(button('btn btn-secondary', '重試', act('retry')), button('btn btn-danger', '放棄這次入庫', act('discard')));
+        actions.append(button('btn btn-secondary', '重試', act('retry')), button('btn btn-danger', discardLabel, act('discard')));
       } else if (['merged', 'discarded', 'unchanged'].includes(job.state)) {
         actions.appendChild(button('btn btn-ghost btn-sm', '從清單移除', act('dismiss')));
       }
