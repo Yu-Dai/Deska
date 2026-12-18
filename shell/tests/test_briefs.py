@@ -49,9 +49,27 @@ def test_start_leaves_parts_that_do_not_fit_to_the_model_and_says_which(kb_root)
     assert started.text.endswith("下一步：kb ingest part 3 讀取下一段（共 3 段，前 2 段已經附在上面）。")
 
 
+def test_long_source_is_split_into_relay_tasks_that_each_read_their_own_parts(kb_root):
+    long_source(kb_root, 700)
+    whole = briefs.start_source(ingest.kb, str(kb_root), "raw/long.md", budget=1_000_000)
+    assert len(whole.chunks) == 1, "裝得下就一段對話做完，不接力"
+    ingest.kb(str(kb_root), "ingest", "abort")
+    # 上限只夠一段對話放一段原文
+    started = briefs.start_source(ingest.kb, str(kb_root), "raw/long.md", budget=len(whole.head) + 6500)
+    assert [(first, last) for first, last, _ in started.chunks] == [(1, 1), (2, 2), (3, 3)]
+    first, middle, final = (briefs.relay_task("raw/long.md", started, index, "## 分類方式", written="- uart/long｜長文件｜summary｜摘要") for index in (1, 2, 3))
+    assert first.startswith("請把來源 `raw/long.md`") and "你是第 1 段對話，負責來源的第 1 到 1 段" in first and "摘要頁（type: summary）由你寫" in first
+    assert "第 1/3 段" in first and "第 2/3 段" not in first and "== 來源的章節 ==" in first and "== 頁面範本 ==" in first
+    assert "4. 寫完就回報，不要執行 kb ingest commit。" in first and "它會檢查所有頁面" not in first
+    assert middle.startswith("請接著整理來源 `raw/long.md`") and "第 2/3 段" in middle and "第 1/3 段（" not in middle
+    assert "- uart/long｜長文件｜summary｜摘要" in middle and "不要執行 kb ingest commit：後面的對話會接著寫" in middle
+    assert "你是最後一段：寫完後執行 kb ingest commit" in final and "4. 寫完執行：kb ingest commit" in final and "第 3/3 段" in final
+    assert all("== SCHEMA.md" in task and "kb ingest part 2" not in task.split("== kb ingest start")[1] for task in (first, middle, final))
+
+
 def test_start_refuses_a_source_that_is_too_long_and_leaves_nothing_in_progress(kb_root):
     long_source(kb_root, briefs.MAX_SOURCE_LINES + 10)
-    with pytest.raises(briefs.BriefError, match="來源太長：共 .* 行，上限是 5000 行"):
+    with pytest.raises(briefs.BriefError, match="來源太長：共 .* 行，上限是 30000 行"):
         briefs.start_source(ingest.kb, str(kb_root), "raw/long.md", budget=1_000_000)
     assert not (kb_root / ".kb" / "ingest-state.json").exists()
 

@@ -1354,3 +1354,98 @@ def test_bundle_reingest_reuses_the_overview_and_does_not_plan_again(lab, tmp_pa
     assert manager.merge(job["id"])[0]
     assert "回傳值多加 1" in (kb_root / "wiki" / "driver" / "irq-c.md").read_text(encoding="utf-8")
     assert len(list((kb_root / "raw").glob("package-map-*.md"))) == 1, "沿用上次的套件地圖，不會多一份"
+
+
+# ---- 只重試一份 ----
+
+def flaky_model(broken, slow_stems=(), delay=0.0):
+    """broken 裡的來源只回一句話、不寫頁面（會失敗）；其他照 good_model。slow_stems 的每一步都慢一點。"""
+    def model(body, index):
+        task = first_user_text(body)
+        if is_author(task):
+            stem = task.split("`raw/")[1].split(".md`")[0]
+            if stem in broken:
+                return {"text": "我做完了。"}
+            if stem in slow_stems:
+                return {**good_model(body, index), "delay": delay}
+        return good_model(body, index)
+    return model
+
+
+def test_one_failed_source_can_be_retried_while_the_others_are_still_running(lab, tmp_path):
+    kb_root, source, make = lab
+    broken = {"beta"}
+    manager, fake, states = make(flaky_model(broken, slow_stems=("gamma",), delay=1.0), parallel_per_kb=2)
+    job_id = manager.submit([str(source), str(note(tmp_path, "beta")), str(note(tmp_path, "gamma"))], str(kb_root), "fast").id
+
+    pause = threading.Event()
+    for _ in range(WAIT_SECONDS * 10):
+        job = state_of(manager, job_id)
+        if any(item["name"] == "beta.md" and not item["ok"] for item in job["sources"]):
+            break
+        pause.wait(0.1)
+    assert job["state"] == STATE_WORKING, "beta 失敗時 gamma 還在進行"
+    broken.clear()
+    ok, message = manager.retry_source(job_id, "beta.md")
+    assert ok and "有空位時" in message, message
+    assert state_of(manager, job_id)["state"] == STATE_WORKING and "beta.md" in state_of(manager, job_id)["pending"]
+
+    job = wait_for(manager, job_id)
+    assert job["state"] == STATE_READY, job
+    assert sorted((item["name"], item["ok"]) for item in sources_of(job)) == [("baud.md", True), ("beta.md", True), ("gamma.md", True)]
+    kinds = [state.split(":")[0] for state in states]
+    assert "queued" not in kinds[kinds.index("working"):] and "stopped" not in kinds and "failed" not in kinds, "中途沒有先結束再重來"
+    assert manager.retry_source(job_id, "beta.md") == (False, "這一份目前不需要重試")
+
+
+def test_one_failed_source_can_be_retried_after_the_job_has_finished(lab, tmp_path):
+    kb_root, source, make = lab
+    broken = {"beta", "gamma"}
+    manager, fake, _ = make(flaky_model(broken), parallel_per_kb=3)
+    job = wait_for(manager, manager.submit([str(source), str(note(tmp_path, "beta")), str(note(tmp_path, "gamma"))], str(kb_root), "fast").id)
+    assert job["state"] == STATE_READY and sorted(item["name"] for item in sources_of(job) if not item["ok"]) == ["beta.md", "gamma.md"]
+
+    broken.clear()
+    asked = len(fake.requests)
+    ok, message = manager.retry_source(job["id"], "beta.md")
+    assert ok, message
+    wait_state(manager, job["id"], STATE_READY)
+    job = state_of(manager, job["id"])
+    assert sorted((item["name"], item["ok"]) for item in sources_of(job)) == [("baud.md", True), ("beta.md", True), ("gamma.md", False)], "只重試指定的那一份"
+    assert not any("`raw/gamma.md`" in task for task in tasks_of(fake, asked) if is_author(task))
+
+
+# ---- 很長的來源：分段接力 ----
+
+def test_long_source_is_written_by_a_relay_of_short_conversations_and_committed_once(lab, tmp_path):
+    kb_root, _, make = lab
+    long = tmp_path / "in" / "long.md"
+    long.write_text("# 長文件\n\n## 1. 鮑率\n\n鮑率由 BAUD 暫存器設定。\n\n" + "\n".join(f"第 {n} 行的內容，湊字數用的文字" for n in range(700)) + "\n", encoding="utf-8")
+
+    def model(body, index):
+        task, done = first_user_text(body), tool_results(body)
+        if is_checker(task):
+            return {"text": f"檢查了 {checked_page(task)}，沒有需要修正的地方。"}
+        if task.startswith("請把來源 `raw/long.md`"):
+            script = [{"tool_calls": [{"name": "write_page", "arguments": {"path": "wiki/uart/long.md", "content": PAGE.format(stem="long")}}]}, {"text": "新增 uart/long。"}]
+            return script[min(done, 1)]
+        part = int(re.search(r"你是第 (\d) 段對話", task).group(1))
+        page = PAGE.format(stem="long").replace("title: 鮑率設定", f"title: 第 {part} 段的重點").replace("keywords: [鮑率, baud, BAUD]", f"keywords: [第{part}段]").replace("aliases: [baud rate]", "aliases: []")
+        script = [{"tool_calls": [{"name": "write_page", "arguments": {"path": f"wiki/uart/long-{part}.md", "content": page}}]}]
+        if "你是最後一段" in task:
+            script.append({"tool_calls": [{"name": "kb", "arguments": {"args": "ingest commit"}}]})
+        script.append({"text": f"新增 uart/long-{part}。"})
+        return script[min(done, len(script) - 1)]
+
+    # 上下文很小：一段對話只放得下一段原文（300 行）
+    manager, fake, states = make(model, context_length=9000, max_output_tokens=500)
+    job = wait_for(manager, manager.submit([str(long)], str(kb_root), "fast").id)
+    assert job["state"] == STATE_READY, job
+    result = job["sources"][0]
+    assert result["ok"] and sorted(result["pages_added"]) == ["uart/long", "uart/long-2", "uart/long-3"], result
+    assert any("寫入中（接力第 2/3 段）" in state for state in states)
+    assert "**接力第 1/3 段**" in result["author_report"] and "**接力第 3/3 段**" in result["author_report"]
+    relay = [task for task in dict.fromkeys(tasks_of(fake)) if "段對話接力整理" in task]
+    assert len(relay) == 3 and "- uart/long｜鮑率設定｜concept｜鮑率由 BAUD 暫存器設定" in relay[1] and "uart/long-2｜第 2 段的重點" in relay[2]
+    ingests = [line for line in git_out(Path(job["worktree"]), "log", "--format=%s").splitlines() if line.startswith("ingest: raw/long.md")]
+    assert len(ingests) == 1, "一份來源只 commit 一次"

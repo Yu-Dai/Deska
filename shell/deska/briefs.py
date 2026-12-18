@@ -7,14 +7,14 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
 Kb = Callable[..., "tuple[int, str]"]
 
-# 來源超過這麼多行就不處理：一段對話裝不下，寫出來的頁面也顧不到全部內容。
-MAX_SOURCE_LINES = 5000
+# 一段對話裝不下的來源，分成幾段對話接力整理（見 relay_task）。超過這麼多行就不處理：接力的段數太多，請使用者先拆成幾份。
+MAX_SOURCE_LINES = 30000
 # 沒有設定上下文長度時，入庫服務用的上限（和 agent/ingest.config.ts 的 DEFAULT_MAX_CONTEXT_TOKENS、CONTEXT_SAFETY_RATIO 一致）。
 DEFAULT_CONTEXT_TOKENS = 60_000
 CONTEXT_SAFETY_RATIO = 0.75
@@ -32,6 +32,28 @@ AUTHOR_TASK = (
     "做到 kb ingest commit 顯示「ingest 完成」為止。連續 3 次沒通過時，執行 kb ingest abort，回報失敗與最後一次的錯誤訊息。\n"
     "完成後只回報這幾項：新增的頁面代號、修改的頁面代號、成功或失敗、沒解決的問題。"
 )
+RELAY_FIRST = (
+    "請把來源 `{source}` 整理成知識庫頁面。只處理這一份。\n"
+    "這份來源很長（共 {parts} 段），分成 {total} 段對話接力整理，每段對話只讀其中一部分。你是第 1 段對話，負責來源的第 {first} 到 {last} 段。\n"
+    "kb ingest start 已經執行過，不要再執行。它的輸出附在最後，照裡面「你要做的事」做，另外：\n"
+    "- 摘要頁（type: summary）由你寫：依「來源的章節」寫出整份來源在講什麼；細節只寫你讀到的這幾段。\n"
+    "- 不要用 kb ingest part 讀其他段，也不要執行 kb ingest commit：後面的對話會接著寫，全部寫完才 commit。\n"
+    "完成後只回報：新增與修改的頁面代號、沒解決的問題。"
+)
+RELAY_NEXT = (
+    "請接著整理來源 `{source}`。只處理這一份。\n"
+    "這份來源很長（共 {parts} 段），分成 {total} 段對話接力整理。你是第 {index} 段對話，負責來源的第 {first} 到 {last} 段。"
+    "前面的對話已經寫好的頁面列在下面。\n"
+    "kb ingest start 已經執行過，不要再執行。它的輸出附在最後，照裡面「你要做的事」做，另外：\n"
+    "- 這幾段的內容屬於已經寫好的頁面時，用 read_page 讀那一頁，把新內容補進去再用 write_page 寫回，不要另開重複的頁面；新的主題才新增頁面。\n"
+    "- 摘要頁已經有了，不要再寫一頁；這幾段有摘要頁沒提到的重點時，補進摘要頁。\n"
+    "- 不要用 kb ingest part 讀其他段。{finish}\n"
+    "完成後只回報：新增與修改的頁面代號、沒解決的問題。\n\n"
+    "== 前面已經寫好的頁面（檔案在 wiki/<代號>.md）==\n{written}"
+)
+RELAY_HOLD = "不要執行 kb ingest commit：後面的對話會接著寫，全部寫完才 commit。"
+RELAY_FINISH = ("你是最後一段：寫完後執行 kb ingest commit，做到顯示「ingest 完成」為止。"
+                "連續 3 次沒通過時，執行 kb ingest abort，回報失敗與最後一次的錯誤訊息。")
 UPDATE_TASK = (
     "來源 `{source}` 之前整理過，現在內容有更新。這次是更新既有的頁面，不是重新寫一遍。只處理這一份。\n"
     "kb ingest start 已經執行過，不要再執行。它的輸出附在最後：裡面列出來源改了什麼、哪些頁面需要檢查，照「你要做的事」做。\n"
@@ -166,10 +188,16 @@ class Started:
     parts: int = 1
     attached: int = 1    # 附上了前幾段
     update: bool = False  # kb 走的是更新流程（來源之前處理過、能比對出差異）
+    # 一段對話裝不下時的接力用：head 是來源內容以外的說明（你要做的事、範本、章節），
+    # chunks 是每段對話各自要讀的內容（從第幾段、到第幾段、文字）。裝得下時 chunks 只有一項。
+    head: str = ""
+    chunks: list = field(default_factory=list)
 
 
 _START_HEAD = re.compile(r"^開始處理來源：.+?（共 (\d+) 行，分 (\d+) 段）")
 _UPDATE_HEAD = "開始更新來源"
+# kb 輸出裡每一段來源內容的開頭（llm-wiki 的 src/core/ingest.js renderPart）。
+_PART_HEAD = "== 來源內容 "
 _NEXT_STEP = re.compile(r"\n*下一步：[^\n]*\s*$")
 
 
@@ -189,14 +217,25 @@ def start_source(kb: Kb, root: str, source: str, budget: int) -> Started:
         kb(root, "ingest", "abort")
         raise BriefError(f"來源太長：共 {lines} 行，上限是 {MAX_SOURCE_LINES} 行。請把它拆成幾份再加入")
     text = _NEXT_STEP.sub("", output)
-    attached = 1
+    cut = text.find(_PART_HEAD)
+    head, bodies = text[:cut].rstrip(), [text[cut:].strip()]
     for number in range(2, parts + 1):
         code, part = kb(root, "ingest", "part", str(number))
-        part = _NEXT_STEP.sub("", part).strip()
-        if code != 0 or len(text) + len(part) > budget:
-            break
-        text += "\n\n" + part
-        attached = number
+        if code != 0:
+            kb(root, "ingest", "abort")
+            raise BriefError(f"讀不到來源的第 {number}/{parts} 段：\n{part.strip()[-700:]}")
+        bodies.append(_NEXT_STEP.sub("", part).strip())
+    attached = 1
+    while attached < parts and len(text) + len(bodies[attached]) <= budget:
+        text += "\n\n" + bodies[attached]
+        attached += 1
+    # 接力用的分法：每段對話讀幾段，以裝得下為準，至少一段。
+    room, chunks = max(budget - len(head), 1), []
+    for number, body in enumerate(bodies, start=1):
+        if chunks and len(chunks[-1][2]) + len(body) <= room:
+            chunks[-1] = (chunks[-1][0], number, chunks[-1][2] + "\n\n" + body)
+        else:
+            chunks.append((number, number, body))
     if attached == parts:
         reading = f"2. 讀完下面的來源內容。全部 {parts} 段都附在下面，不用再執行 kb ingest part。" if parts > 1 else ""
         text += "\n\n下一步：在 wiki/ 寫好頁面後執行 kb ingest commit。"
@@ -211,7 +250,34 @@ def start_source(kb: Kb, root: str, source: str, budget: int) -> Started:
         elif line.startswith("2. 讀完下面的來源內容") and reading:
             line = reading
         rewritten.append(line)
-    return Started(text="\n".join(rewritten).strip(), lines=lines, parts=parts, attached=attached)
+    return Started(text="\n".join(rewritten).strip(), lines=lines, parts=parts, attached=attached, head=head, chunks=chunks)
+
+
+def relay_task(source: str, started: Started, index: int, schema: str, note: str = "", written: str = "") -> str:
+    """接力整理一份很長的來源時，第 index 段對話的任務。每段對話都是全新的，只拿到自己那幾段原文與前面已經寫好的頁面清單。"""
+    total = len(started.chunks)
+    first, last, body = started.chunks[index - 1]
+    final = index == total
+    if index == 1:
+        intro = RELAY_FIRST.format(source=source, parts=started.parts, total=total, first=first, last=last)
+    else:
+        intro = RELAY_NEXT.format(source=source, parts=started.parts, total=total, index=index, first=first, last=last,
+                                  finish=RELAY_FINISH if final else RELAY_HOLD, written=written or "（還沒有）")
+    lines = []
+    for line in started.head.split("\n"):
+        if line.startswith("1. 先讀 SCHEMA.md"):
+            line = "1. 這個知識庫的分類方式與用語（SCHEMA.md）附在最後，不用再讀。"
+        elif line.startswith("2. 讀完下面的來源內容"):
+            line = f"2. 讀下面附的來源內容（第 {first} 到 {last} 段，共 {started.parts} 段）。"
+        elif line.startswith("4. 寫完執行") and not final:
+            line = "4. 寫完就回報，不要執行 kb ingest commit。"
+        elif line.startswith("   它會檢查所有頁面") and not final:
+            continue
+        lines.append(line)
+    sections = [intro + note, f"== kb ingest start {source} 的輸出 ==\n" + "\n".join(lines).strip() + "\n\n" + body]
+    if schema:
+        sections.append(f"== SCHEMA.md（這個知識庫的分類方式與用語）==\n{schema}")
+    return "\n\n".join(sections)
 
 
 def schema_text(root: str) -> str:

@@ -26,6 +26,7 @@ import os
 import queue
 import secrets
 import hashlib
+import re
 import shutil
 import subprocess
 import threading
@@ -96,6 +97,7 @@ FINISH_REASONS = {
     "timeout": "超過時間上限",
     "token_budget": "用量達到上限",
     "error": "模型端發生錯誤",
+    "early_commit": "接力整理時，模型還沒讀完全部內容就執行了 kb ingest commit",
 }
 
 
@@ -236,6 +238,9 @@ class IngestManager:
         self._main: dict[str, _Seat] = {}
         self._slots = threading.BoundedSemaphore(TOTAL_WORKER_LIMIT)
         self._last_trouble: dict[str, str] = {}
+        # 工作還在進行時按了「重試」的來源：有空位的那一項做完手上的就接著做它，不用等整筆工作結束。
+        self._requeued: dict[str, collections.deque[str]] = {}
+        self._retry_counter = 0
         self._last_session: dict[str, tuple[str, int]] = {}
         self._dirty: set[str] = set()
         self._ticker_stop = threading.Event()
@@ -335,6 +340,33 @@ class IngestManager:
             job.reviewed = False
             job.state, job.error, job.stop_reason, job.step = STATE_QUEUED, "", "", "排隊中"
         self._changed(job)
+        self._pump()
+        return True, "已排入佇列。"
+
+    def retry_source(self, job_id: str, name: str) -> tuple[bool, str]:
+        """只重試一份沒成功的來源。工作還在進行時排回佇列，有空位就開始；已經結束的話只重跑這一份。"""
+        job = self._get(job_id)
+        if job is None or job.state not in (STATE_WORKING, STATE_READY, STATE_FAILED, STATE_STOPPED):
+            return False, "這筆工作目前不能重試"
+        with self._lock:
+            failed = next((item for item in job.sources if item.kind == KIND_SOURCE and not item.ok and item.name == name), None)
+            if failed is None:
+                return False, "這一份目前不需要重試"
+            running = job.id in self._threads
+            job.sources.remove(failed)
+            if name not in job.pending:
+                job.pending.append(name)
+            job.reviewed = False
+            if running:
+                self._requeued.setdefault(job.id, collections.deque()).append(name)
+            else:
+                if not job.prepared or not (paths.ingest_dir() / "work" / job.id / "raw").exists():
+                    # 轉檔結果已經不在：重新轉檔，沒完成的會一起重做。
+                    job.prepared, job.pending = False, []
+                job.state, job.error, job.stop_reason, job.step = STATE_QUEUED, "", "", "排隊中"
+        self._changed(job)
+        if running:
+            return True, f"已排入：{name} 會在有空位時重新整理。"
         self._pump()
         return True, "已排入佇列。"
 
@@ -438,6 +470,7 @@ class IngestManager:
             for service in self._services.pop(job.id, []):
                 service.stop()
             self._locks.pop(job.id, None)
+            self._requeued.pop(job.id, None)
             with self._lock:
                 job.workers, job.stage_note, job.wait_note = [], "", ""
                 self._threads.pop(job.id, None)
@@ -639,10 +672,18 @@ class IngestManager:
 
         if job.bundle and not job.plan.get("groups"):
             self._plan(job)
-        self._draft_all(job)
-        if job.bundle:
-            self._walk_flows(job)
-        self._final_review(job)
+        first = True
+        while True:
+            self._draft_all(job)
+            if job.bundle and first:
+                self._walk_flows(job)
+            self._final_review(job)
+            first = False
+            # 走查或總檢查期間又有來源被按了重試：再做一輪，總檢查也重做。
+            with self._lock:
+                if not job.pending:
+                    break
+            job.reviewed = False
 
         # 沒被任何文件引用的圖片、失敗來源留下的檔案，都不該留在工作區。
         git(job.worktree, "clean", "-fdq", "raw")
@@ -924,6 +965,9 @@ class IngestManager:
         return briefs.budget_chars(model.context_length, model.max_output_tokens)
 
     def _draft_all(self, job: Job) -> None:
+        with self._lock:
+            # 這一輪照待處理清單排工作，之前排進來的重試已經包含在裡面。
+            self._requeued[job.id] = collections.deque()
         units = self._units(job)
         if not units:
             return
@@ -957,7 +1001,9 @@ class IngestManager:
             try:
                 unit = todo.popleft()
             except IndexError:
-                return
+                unit = self._requeued_unit(job)
+                if unit is None:
+                    return
             try:
                 self._draft_unit(job, unit)
             except _Stopped:
@@ -972,6 +1018,18 @@ class IngestManager:
                         job.pending.remove(name)
                         job.sources.append(SourceResult(name=name, error=message))
                 self._overall(job)
+
+    def _requeued_unit(self, job: Job) -> "_Unit | None":
+        """進行中被按了重試的來源：排成一項單獨的工作。整包時照它原本那一組的說明做。"""
+        with self._lock:
+            queue = self._requeued.get(job.id)
+            name = queue.popleft() if queue else None
+            if name is None or name not in job.pending:
+                return None
+            self._retry_counter += 1
+            index = 1000 + self._retry_counter
+        note = next((unit.note for unit in self._units(job) if name in unit.sources), "") if job.bundle else ""
+        return _Unit(index, name, [name], note)
 
     def _draft_unit(self, job: Job, unit: "_Unit") -> None:
         # 所有工作加起來同時進行的數量有上限，避免把模型端塞滿。
@@ -1042,9 +1100,18 @@ class IngestManager:
             self._restore(seat.root)
             result.error = str(err)
             return before, before
-        reason, result.author_report = self._converse(job, seat, briefs.author_task(source, started, briefs.schema_text(seat.root), note))
+        if len(started.chunks) > 1:
+            reason, result.author_report = self._relay(job, seat, result, source, started, note)
+        else:
+            reason, result.author_report = self._converse(job, seat, briefs.author_task(source, started, briefs.schema_text(seat.root), note))
         trouble = self._last_trouble.pop(seat.key, "")
         self._check_stop(job)
+        if reason == "early_commit":
+            # 後面幾段還沒整理就被 commit 了：這份來源不完整，整份退回（草稿工作區只有這一項在用）。
+            self._restore(seat.root)
+            git(seat.root, "reset", "-q", "--hard", before)
+            result.error = FINISH_REASONS[reason] + "。可以按重試。"
+            return before, before
         if reason == "done" and self._in_progress(seat.root):
             # 模型說做完了，但這份來源還沒收尾。頁面多半已經寫好，只差 commit 或一兩處沒通過驗證：
             # 程式先執行一次 commit（驗證照常進行）；沒通過就把訊息交回同一段對話，讓模型當場修一次。
@@ -1071,6 +1138,40 @@ class IngestManager:
         if added or modified:
             result.checker_report = self._check_pages(job, seat, source, added + modified, result.name)
         return before, self._head(seat.root)
+
+    def _relay(self, job: Job, seat: "_Seat", result: SourceResult, source: str, started: "briefs.Started", note: str) -> tuple[str, str]:
+        """一段對話裝不下的來源：分成幾段對話接力。每段都是全新的對話，只讀自己那幾段原文，加上前面已經寫好的頁面清單。
+
+        仍然是一份來源、最後 commit 一次：摘要頁只有一頁，引用的行數對得上原檔，之後再加入時也照常比對。
+        中間任何一段沒做完，整份算失敗（存檔點是一份來源）。
+        """
+        total, reports, reason = len(started.chunks), [], "done"
+        schema = briefs.schema_text(seat.root)
+        for index in range(1, total + 1):
+            self._check_stop(job)
+            self._phase(job, seat.worker, f"寫入中（接力第 {index}/{total} 段）", result.name)
+            task = briefs.relay_task(source, started, index, schema, note, self._written_pages(seat.root))
+            reason, report = self._converse(job, seat, task)
+            reports.append(f"**接力第 {index}/{total} 段**\n\n{report.strip()}")
+            if reason != "done":
+                break
+            if index < total and not self._in_progress(seat.root):
+                reason = "early_commit"
+                break
+        return reason, "\n\n".join(reports)
+
+    def _written_pages(self, root: str) -> str:
+        """這份來源到目前為止新增或修改的頁面（還沒 commit 的）：代號、標題、一句摘要。"""
+        _, listing = git(root, "status", "--porcelain", "--untracked-files=all", "--", "wiki")
+        lines = []
+        for entry in listing.splitlines():
+            path = entry[3:].strip().strip('"')
+            text = _read(Path(root) / path) if path.endswith(".md") else None
+            if text is None:
+                continue
+            fields = {key: (re.search(rf"^{key}:\s*(.+)$", text, re.M) or [None, ""])[1].strip() for key in ("title", "type", "summary")}
+            lines.append(f"- {path[len('wiki/'):-len('.md')]}｜{fields['title']}｜{fields['type']}｜{fields['summary']}")
+        return "\n".join(sorted(lines))
 
     def _check_pages(self, job: Job, seat: "_Seat", source: str, pages: list[str], shown: str = "") -> str:
         """對照原文檢查剛寫好的頁面。一頁一段全新的對話，頁面與它引用的原文由程式先取好附上，每段對話都很短。回傳檢查的回報。"""

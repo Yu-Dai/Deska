@@ -236,6 +236,17 @@
           if (pages.length > 0) row.appendChild(node('span', 'item-note mono', pages.join('、')));
           if (source.merged.length > 0) row.appendChild(node('span', 'item-note', `和其他來源寫到同一頁，已合成一頁：${source.merged.join('、')}`));
           if (source.error) row.appendChild(node('span', 'item-note', source.error));
+          if (!source.ok && source.kind === 'source' && ['working', 'ready', 'failed'].includes(job.state)) {
+            // 只重試這一份：工作還在進行時排回佇列，有空位就開始，不用等其他的做完。
+            const retry = button('btn btn-secondary btn-sm', '重試這一份', async () => {
+              const result = await Deska.call('ingest_action', 'retry_source', job.id, source.name);
+              if (result.message) SAM.toast(result.message, result.ok ? 5000 : 12000);
+              render(result.state);
+            });
+            const holder = node('div', 'row');
+            holder.appendChild(retry);
+            row.appendChild(holder);
+          }
           sources.appendChild(row);
         }
         body.appendChild(sources);

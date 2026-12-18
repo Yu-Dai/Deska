@@ -181,9 +181,9 @@ class Api:
     def ingest_summary(self) -> dict[str, Any]:
         return self._core.ingest_summary()
 
-    def ingest_action(self, action: str, job_id: str) -> dict[str, Any]:
+    def ingest_action(self, action: str, job_id: str, name: str = "") -> dict[str, Any]:
         try:
-            return self._core.ingest_action(str(action), str(job_id))
+            return self._core.ingest_action(str(action), str(job_id), str(name or ""))
         except Exception as err:  # noqa: BLE001
             log.exception("ingest_action 失敗")
             return {"ok": False, "message": f"發生未預期的錯誤：{err}", "state": self._core.add_state()}

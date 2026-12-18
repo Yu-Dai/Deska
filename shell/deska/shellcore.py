@@ -418,8 +418,10 @@ class ShellCore:
         self._add_paths = []
         return {"ok": True, "state": self.add_state()}
 
-    def ingest_action(self, action: str, job_id: str) -> dict[str, Any]:
-        if action == "stop":
+    def ingest_action(self, action: str, job_id: str, name: str = "") -> dict[str, Any]:
+        if action == "retry_source":
+            ok, message = self.ingest.retry_source(job_id, name)
+        elif action == "stop":
             ok, message = self.ingest.stop(job_id)
         elif action in ("resume", "retry"):
             ok, message = self.ingest.resume(job_id)
