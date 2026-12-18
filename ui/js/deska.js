@@ -12,6 +12,16 @@
   const isMock = params.has('mock');
   const READY_TIMEOUT_MS = 10000;
 
+  // 對話框「點背景關閉」只認真的點在背景上：在輸入框裡按住滑鼠往外拖（反白文字）、在背景上放開，
+  // 瀏覽器也會對背景送出點擊事件，對話框就被誤關、打到一半的內容不見。按下去的地方不是背景就把這次點擊攔下來。
+  let pressedOn = null;
+  document.addEventListener('mousedown', (event) => { pressedOn = event.target; }, true);
+  document.addEventListener('click', (event) => {
+    const target = event.target;
+    const onBackdrop = target instanceof Element && target.classList.contains('dialog-backdrop');
+    if (onBackdrop && pressedOn !== target) event.stopPropagation();
+  }, true);
+
   function loadScript(src) {
     return new Promise((resolve, reject) => {
       const el = document.createElement('script');
