@@ -36,7 +36,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from . import briefs, converter, kbmanager, packmap, paths
+from . import briefs, converter, kbmanager, packmap, paths, sourcelist
 from .client import AgentClient, ApiError
 from .service import AgentService, ServiceError, build_ingest_env
 from .settings import Settings
@@ -151,6 +151,7 @@ class Job:
     stage_note: str = ""
     wait_note: str = ""
     failed_inputs: list[str] = field(default_factory=list)   # 這次轉檔沒成功的檔名
+    origins: dict[str, str] = field(default_factory=dict)    # 來源名稱 → 原始檔的完整路徑
     # 再加入之前加入過的檔案：和知識庫裡現有的版本比對的結果（每一份各自比，和它是哪一次加入的無關）。
     redo: bool = False           # 使用者勾了「沒有變的也重新整理」
     compared: bool = False       # 比對做過了
@@ -385,6 +386,8 @@ class IngestManager:
             return False, ("無法自動合併：入庫期間，知識庫的主工作區有了其他變更（或有未 commit 的修改）。"
                            f"可以先處理那些變更再按一次合併，或放棄這次入庫後重新加入。git 的訊息：{output[-300:]}")
         left = len(job.pending) + sum(1 for item in job.sources if not item.ok and item.kind == KIND_SOURCE)
+        merged = {item.name for item in job.sources if item.ok and item.kind == KIND_SOURCE}
+        sourcelist.remember_origins(root, {name: path for name, path in job.origins.items() if name in merged})
         self._remove_files(job)
         job.state, job.step = STATE_MERGED, "已合併到知識庫"
         self._changed(job)
@@ -646,6 +649,7 @@ class IngestManager:
             job.pending = [name for name in prepared.sources if name not in finished]
             job.prepared, job.compared = True, False
             job.failed_inputs = list(prepared.failed)
+            job.origins.update(prepared.origins)
             if not job.pending and not finished:
                 job.prepared = False
                 raise IngestError("沒有可以加入的檔案。" + ("原因見下方訊息。" if prepared.messages else ""))
@@ -838,6 +842,7 @@ class IngestManager:
                 job.worktree, job.branch = earlier.worktree, earlier.branch
                 job.sources = list(earlier.sources) + job.sources
                 job.messages = earlier.messages + job.messages
+                job.origins = {**earlier.origins, **job.origins}
                 shutil.rmtree(paths.ingest_dir() / "work" / earlier.id, ignore_errors=True)
                 del self._jobs[earlier.id]
                 return

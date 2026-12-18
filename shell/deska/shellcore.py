@@ -9,7 +9,7 @@ import os
 import threading
 from typing import Any, Protocol
 
-from . import __version__, catalog, contextmenu, converter, ingest, kbmanager, links, packmap, paths
+from . import __version__, catalog, contextmenu, converter, ingest, kbmanager, links, packmap, paths, sourcelist
 from . import settings as settings_module
 from .client import ApiError
 from .modeltest import test_model
@@ -547,8 +547,13 @@ class ShellCore:
             # 本機知識庫若連著共享位置，提醒有幾筆變更還沒推送。Deska 不代為推送。
             item["unpushed"] = kbmanager.unpushed(kb.target) if kb.kind == "local" and not kb.problem else None
             item["cloneFolder"] = kbmanager.default_folder(kb.name) if kb.kind == "shared" else ""
+            item["sources"] = None if kb.problem else sourcelist.summary(kb)
             listed.append(item)
         return {"ok": True, "knowledgeBases": listed}
+
+    def kb_sources(self, target: str) -> dict[str, Any]:
+        """這個知識庫裡入庫過哪些來源（已經合併的）。"""
+        return sourcelist.of_target(str(target))
 
     def kb_create_defaults(self) -> dict[str, Any]:
         import getpass

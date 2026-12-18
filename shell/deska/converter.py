@@ -51,6 +51,8 @@ class Prepared:
     sources: list[str] = field(default_factory=list)   # 要入庫的來源檔（相對於 folder）
     messages: list[str] = field(default_factory=list)  # 要讓使用者看到的訊息（轉檔的檢查結果、略過的原因）
     failed: list[str] = field(default_factory=list)
+    # 每份來源的原始檔在哪裡（來源名稱 → 完整路徑）。知識庫只存轉檔後的檔案，這個給「查看來源」顯示用。
+    origins: dict[str, str] = field(default_factory=dict)
 
 
 def _is_text(path: Path) -> bool:
@@ -196,6 +198,7 @@ def prepare(items: list[Item], work_dir: Path, mode: str, model: ModelSettings) 
             (out / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(item.source, out / name)
             prepared.sources.append(name)
+            prepared.origins[name] = str(item.source)
         elif item.kind == "asset":
             # 圖片照原本的相對位置放，文件裡的相對路徑才對得上。
             target = out / (item.rel or item.source.name)
@@ -242,6 +245,7 @@ def prepare(items: list[Item], work_dir: Path, mode: str, model: ModelSettings) 
             # 圖片資料夾要和 .md 放在一起，kb ingest start 會把它搬到 assets/ 並改好路徑。
             shutil.move(str(assets), (out / name).parent / assets.name)
         prepared.sources.append(name)
+        prepared.origins[name] = str(item.source)
     # 轉檔產生的圖片與資料夾裡帶進來的圖片，都在這裡一起檢查大小。
     prepared.messages += shrink_images(out)
     return prepared

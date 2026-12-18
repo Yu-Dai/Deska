@@ -135,6 +135,18 @@
       if (kb.problem) main.appendChild(node('span', 'hint', kb.problem));
       else if (kb.note) main.appendChild(node('span', 'hint', kb.note));
 
+      if (kb.sources) {
+        // 這個知識庫裡入庫過哪些原始檔（已經合併的）。
+        const line = node('div', 'kb-sources');
+        line.appendChild(node('span', 'num', DeskaSources.summaryText(kb.sources)));
+        if (kb.sources.count > 0) {
+          const view = node('button', 'btn btn-ghost btn-sm', '查看來源');
+          view.type = 'button';
+          view.addEventListener('click', () => DeskaSources.open(kb.target, kb.title || kb.name));
+          line.appendChild(view);
+        }
+        main.appendChild(line);
+      }
       if (kb.unpushed) main.appendChild(pushNotice(kb));
 
       const actions = node('div', 'kb-actions');

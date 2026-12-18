@@ -45,9 +45,11 @@
       const row = node('li');
       const main = node('div', 'item-main');
       main.appendChild(node('span', 'item-name mono', path));
-      if (isFolder) main.appendChild(node('span', 'item-note', `資料夾，裡面有 ${inside.length} 個檔案`));
+const before = inside.filter(addedBefore).length;
+      if (isFolder) main.appendChild(node('span', 'item-note', `資料夾，裡面有 ${inside.length} 個檔案` + (before ? `，其中 ${before} 份之前加入過（沒有變的會跳過）` : '')));
       else if (inside[0] && inside[0].reason) main.appendChild(node('span', 'item-note', inside[0].reason));
       row.appendChild(main);
+if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加入過'));
       if (!isFolder && inside[0]) { const [tone, label] = KIND_TEXT[inside[0].kind] || KIND_TEXT.skip; row.appendChild(node('span', 'status ' + tone, label)); }
       const remove = button('btn btn-ghost btn-icon btn-sm', '', async () => render(await Deska.call('add_remove_path', path)));
       remove.setAttribute('aria-label', `移除 ${path}`);
@@ -70,7 +72,9 @@
       const main = node('div', 'item-main');
       main.appendChild(node('span', 'item-name mono', item.rel || item.name));
       if (item.reason) main.appendChild(node('span', 'item-note', item.reason));
-      row.append(main, node('span', 'status ' + tone, label));
+      row.appendChild(main);
+      if (addedBefore(item)) row.appendChild(node('span', 'status info', '之前加入過'));
+      row.appendChild(node('span', 'status ' + tone, label));
       list.appendChild(row);
     }
     list.hidden = !itemsOpen || state.items.length === 0;
@@ -95,13 +99,46 @@
       input.id = `target-${index}`;
       input.disabled = !target.writable;
       input.checked = target.target === selectedTarget;
-      input.addEventListener('change', () => { selectedTarget = target.target; });
+      input.addEventListener('change', () => { selectedTarget = target.target; loadKnown(state); });
       const text = node('span', 'choice-text');
       text.append(node('b', '', target.title), node('small', 'mono', target.target));
       if (!target.writable) text.appendChild(node('small', '', `不能選：${target.reason}`));
       label.append(input, node('span', 'box'), text);
       box.appendChild(label);
     });
+    const info = known && known.target === selectedTarget ? known.data : null;
+    if (info && info.ok) {
+      const line = node('div', 'kb-sources');
+      line.appendChild(node('span', 'num', `這個知識庫已有：${DeskaSources.summaryText(info)}`));
+      const chosen = state.targets.find((target) => target.target === selectedTarget);
+      if (info.count > 0) line.appendChild(button('btn btn-ghost btn-sm', '查看來源', () => DeskaSources.open(selectedTarget, chosen ? chosen.title : '')));
+      box.appendChild(line);
+    }
+    if (selectedTarget && (!known || known.target !== selectedTarget)) loadKnown(state);
+  }
+
+  // 選定的知識庫已經有哪些來源：用來標出清單裡「之前加入過」的檔案。
+  let known = null;
+  let knownLoading = '';
+  async function loadKnown(state) {
+    const target = selectedTarget;
+    if (!target || knownLoading === target) return;
+    knownLoading = target;
+    try {
+      const data = await Deska.call('kb_sources', target);
+      known = { target, data, names: new Set(data.ok ? data.sources.map((source) => source.path) : []) };
+    } finally {
+      knownLoading = '';
+    }
+    if (selectedTarget === target && lastState) { renderTargets(lastState); renderItems(lastState); }
+  }
+  // 這個檔案放進知識庫之後的名稱：要轉檔的會變成 .md。
+  function rawName(item) {
+    const name = item.rel || item.name;
+    return item.kind === 'convert' ? name.replace(/\.[^./]+$/, '') + '.md' : name;
+  }
+  function addedBefore(item) {
+    return Boolean(known && known.target === selectedTarget && ['text', 'convert'].includes(item.kind) && known.names.has(rawName(item)));
   }
 
   // ---- 轉檔方式 ----

@@ -1449,3 +1449,32 @@ def test_long_source_is_written_by_a_relay_of_short_conversations_and_committed_
     assert len(relay) == 3 and "- uart/long｜鮑率設定｜concept｜鮑率由 BAUD 暫存器設定" in relay[1] and "uart/long-2｜第 2 段的重點" in relay[2]
     ingests = [line for line in git_out(Path(job["worktree"]), "log", "--format=%s").splitlines() if line.startswith("ingest: raw/long.md")]
     assert len(ingests) == 1, "一份來源只 commit 一次"
+
+
+# ---- 查看知識庫裡入庫過哪些來源 ----
+
+def test_source_list_shows_merged_sources_with_their_pages_and_original_files(lab, tmp_path):
+    from deska import sourcelist
+
+    kb_root, _, make = lab
+    folder = docs_folder(tmp_path)
+    manager, _, _ = make(folder_model, parallel_per_kb=3)
+    assert sourcelist.of_target(str(kb_root))["count"] == 0
+
+    job = wait_for(manager, manager.submit([str(folder)], str(kb_root), "fast").id)
+    assert sourcelist.of_target(str(kb_root))["count"] == 0, "還沒合併的不算"
+    assert manager.merge(job["id"])[0]
+
+    listed = sourcelist.of_target(str(kb_root))
+    assert listed["ok"] and (listed["kb"], listed["count"], listed["pages"]) == ("lab", 4, 4) and listed["last"] == time.strftime("%Y-%m-%d")
+    by_path = {item["path"]: item for item in listed["sources"]}
+    assert sorted(by_path) == ["docs/a.md", "docs/b.md", "docs/d.md", "docs/e.md"]
+    assert by_path["docs/a.md"]["pages"] == ["uart/a"] and by_path["docs/a.md"]["times"] == 1
+    assert by_path["docs/a.md"]["origin"] == str(folder / "a.md"), "原始檔的位置在合併時記下來"
+
+    # 更新一份再入庫：次數加一
+    (folder / "d.md").write_text("# d\n\n## 1. 鮑率\n\nd 的鮑率改由 BRR 暫存器設定。\n", encoding="utf-8")
+    job = wait_for(manager, manager.submit([str(folder)], str(kb_root), "fast").id)
+    assert manager.merge(job["id"])[0]
+    assert {item["path"]: item["times"] for item in sourcelist.of_target(str(kb_root))["sources"]}["docs/d.md"] == 2
+    assert sourcelist.of_target(str(tmp_path / "nowhere")) == {"ok": False, "error": "找不到這個知識庫"}

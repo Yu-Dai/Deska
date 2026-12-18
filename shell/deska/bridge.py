@@ -107,6 +107,13 @@ class Api:
         return self._core.test_model(update)
 
     # 知識庫
+    def kb_sources(self, target: str) -> dict[str, Any]:
+        try:
+            return self._core.kb_sources(str(target))
+        except Exception as err:  # noqa: BLE001
+            log.exception("kb_sources 失敗")
+            return {"ok": False, "error": f"讀取來源清單失敗：{err}"}
+
     def kb_list(self) -> dict[str, Any]:
         return self._core.kb_list()
 

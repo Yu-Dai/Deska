@@ -113,3 +113,14 @@ body.floating{background:transparent;overflow:hidden}
 /* 分頭查詢目前的動作：接在那一列底下，縮排對齊文字 */
 .step-sub{margin:-8px 0 0 21px;font-size:12px;color:var(--ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
 .step-sub.is-failed{color:var(--bad)}
+
+/* 查看來源 */
+.sources-list{display:flex;flex-direction:column;gap:10px}
+.sources-group>summary{display:flex;gap:8px;align-items:baseline;cursor:pointer;font-size:13px;font-weight:600;padding:4px 0}
+.sources-row{border-top:1px solid var(--line);margin-left:14px}
+.sources-row>summary{display:flex;gap:10px;align-items:center;justify-content:space-between;cursor:pointer;padding:6px 0;font-size:13px}
+.sources-name{overflow-wrap:anywhere;min-width:0}
+.sources-meta{display:flex;gap:10px;align-items:center;flex:none;font-size:12px}
+.sources-detail{display:flex;flex-direction:column;gap:4px;padding:0 0 8px 16px}
+.sources-pages{display:flex;flex-wrap:wrap;gap:4px}
+.kb-sources{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink-3)}

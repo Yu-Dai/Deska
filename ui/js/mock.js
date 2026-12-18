@@ -52,7 +52,7 @@
     { seq: 8, type: 'turn.finished', reason: 'done' },
   ];
   const knowledgeBases = [
-    { name: 'sample-uart', kind: 'local', target: 'D:\\kb\\sample-kb', title: 'DB1 UART 範例知識庫', confidentiality: 'public', enabled: true, problem: '', note: '',
+    { name: 'sample-uart', kind: 'local', target: 'D:\\kb\\sample-kb', title: 'DB1 UART 範例知識庫', confidentiality: 'public', enabled: true, problem: '', note: '', sources: { count: 4, pages: 9, last: '2026-12-17' },
       unpushed: { count: 3, origin: '\\\\fileserver\\share\\kb\\sample-uart.git', path: 'D:\\kb\\sample-kb', commands: ['cd /d "D:\\kb\\sample-kb"', '"C:\\Deska\\_internal\\runtime\\node\\node.exe" "C:\\Deska\\_internal\\runtime\\llm-wiki\\src\\cli\\kb.js" push'] } },
     { name: 'touch-driver', kind: 'shared', target: '\\\\fileserver\\share\\kb\\touch-driver.git', title: '觸控驅動移植', confidentiality: 'internal', enabled: false, problem: '', note: '', cloneFolder: 'C:\\Users\\sam\\Deska\\知識庫\\touch-driver' },
     { name: '', kind: 'shared', target: '\\\\fileserver\\share\\kb\\old.git', title: '', confidentiality: '', enabled: true, problem: '找不到這個路徑（共享資料夾連不上，或路徑錯誤）', note: '' },
@@ -119,6 +119,15 @@
     },
     test_model: async () => { await wait(600); return { ok: true, message: '連線成功，模型有回覆。' }; },
     kb_list: async () => ({ ok: true, knowledgeBases }),
+    kb_sources: async (target) => (target === 'D:\\kb\\my-notes' ? { ok: true, kb: 'my-notes', title: '我的筆記', target, count: 0, pages: 0, last: '', sources: [] } : {
+      ok: true, kb: 'sample-uart', title: 'DB1 UART 範例知識庫', target, count: 4, pages: 9, last: '2026-12-17',
+      sources: [
+        { path: 'notes/bringup.md', date: '2026-12-17', times: 2, pages: ['guide/bringup', 'uart/baud-rate'], origin: 'D:\\doc\\notes\\bringup.md' },
+        { path: 'notes/wiring.md', date: '2026-12-10', times: 1, pages: ['guide/wiring'], origin: '' },
+        { path: 'uart-timing.md', date: '2026-12-10', times: 1, pages: ['uart/timing', 'uart/summary', 'uart/baud-rate'], origin: 'D:\\doc\\uart-timing.pdf' },
+        { path: 'gpio.md', date: '2026-12-02', times: 1, pages: ['gpio/pin-mux', 'gpio/summary', 'guide/bringup'], origin: '' },
+      ],
+    }),
     kb_add: async (path) => {
       if (!path.trim()) return { ok: false, message: '請填入知識庫資料夾，或共享資料夾上 .git 結尾的路徑' };
       knowledgeBases.push({ name: 'new-kb', kind: 'local', target: path, title: '新加入的知識庫', confidentiality: 'internal', enabled: true, problem: '', note: '' });

@@ -195,6 +195,11 @@ const server = http.createServer((req, res) => {
   await s.click('#kb-add'); await s.waitForTimeout(200);
   if (!(await s.locator('#kb-path-field.is-error').count())) problems.push('空路徑沒有顯示錯誤');
   if (await s.locator('.kb-item').count() !== 3) problems.push('知識庫清單數量不對');
+  if (!(await s.locator('.kb-item').first().locator('.kb-sources').innerText()).includes('4 份來源・9 頁・最後更新 2026-12-17')) problems.push('知識庫列表沒有顯示來源概況');
+  await s.click('.kb-item .kb-sources button'); await s.waitForTimeout(300);
+  if (await s.locator('.sources-dialog.is-open .sources-row').count() !== 4) problems.push('設定頁的來源面板沒有打開');
+  await s.screenshot({ path: path.join(out, 'settings-sources.png') });
+  await s.click('.sources-dialog [aria-label="關閉"]'); await s.waitForTimeout(100);
   await s.locator('#kb-switch-1').evaluate((n) => n.click()); await s.waitForTimeout(300);
   if (!(await s.locator('#kb-count').innerText()).includes('已啟用 3 個')) problems.push('切換開關後計數沒更新：' + await s.locator('#kb-count').innerText());
   if (!(await s.locator('#ingest-badge').innerText()).includes('整理中 1、等你確認合併 1')) problems.push('設定頁沒有顯示入庫概況：' + await s.locator('#ingest-badge').innerText());
@@ -271,6 +276,21 @@ const server = http.createServer((req, res) => {
   await a.click('#submit'); await a.waitForTimeout(100);
   if (!(await a.locator('#submit-alert-text').innerText()).includes('選擇要加入哪個知識庫')) problems.push('沒選知識庫時沒有提示');
   if (!(await a.locator('#target-2').isDisabled())) problems.push('共享知識庫應該不能選');
+  // 選了知識庫：顯示它已有的來源，清單裡之前加入過的檔案有標示，可以打開來源面板
+  await a.locator('#target-0').evaluate((n) => n.click()); await a.waitForTimeout(300);
+  if (!(await a.locator('#targets .kb-sources').innerText()).includes('4 份來源・9 頁')) problems.push('選了知識庫後沒有顯示它已有幾份來源');
+  if (!(await a.locator('#picked').innerText()).includes('之前加入過')) problems.push('之前加入過的檔案沒有標示（要轉檔的以轉檔後的檔名比對）');
+  await a.click('#targets .kb-sources button'); await a.waitForTimeout(300);
+  if (await a.locator('.sources-dialog.is-open .sources-row').count() !== 4) problems.push('來源面板應該列出 4 份來源');
+  if (await a.locator('.sources-dialog .sources-group').count() !== 2) problems.push('來源面板要照資料夾分組');
+  await a.fill('.sources-dialog input[type=search]', 'bringup'); await a.waitForTimeout(100);
+  if (await a.locator('.sources-dialog .sources-row').count() !== 1) problems.push('來源面板的篩選沒有作用');
+  await a.click('.sources-dialog .sources-row summary'); await a.waitForTimeout(100);
+  const sourceDetail = await a.locator('.sources-dialog .sources-row').innerText();
+  if (!sourceDetail.includes('更新過 1 次') || !sourceDetail.includes('原始檔：D:\\doc\\notes\\bringup.md') || !sourceDetail.includes('guide/bringup')) problems.push('來源的詳細資料不完整：' + sourceDetail);
+  await a.screenshot({ path: path.join(out, 'addkb-sources.png') });
+  await a.keyboard.press('Escape'); await a.waitForTimeout(100);
+  if (await a.locator('.sources-dialog.is-open').count()) problems.push('來源面板按 Esc 沒有關閉');
   await a.locator('#target-0').evaluate((n) => n.click()); await a.click('#submit'); await a.waitForTimeout(300);
   if (!(await a.locator('#mode-fast').isChecked())) problems.push('轉檔方式應該預設選快速');
   await a.waitForTimeout(200);
