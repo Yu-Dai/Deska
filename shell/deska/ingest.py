@@ -50,7 +50,7 @@ STATE_READY = "ready"        # 入庫完成，等使用者決定要不要合併
 STATE_FAILED = "failed"      # 沒有任何一份來源成功。可以重試或放棄
 STATE_MERGED = "merged"
 STATE_DISCARDED = "discarded"
-STATE_UNCHANGED = "unchanged"  # 再加入同一批檔案，但內容都和上次一樣：沒有東西要整理，直接結束
+STATE_UNCHANGED = "unchanged"  # 再加入同一批檔案，但內容都和知識庫裡現有的一樣：沒有東西要整理，直接結束
 ACTIVE_STATES = (STATE_QUEUED, STATE_CONVERTING, STATE_WORKING)
 FINAL_STATES = (STATE_MERGED, STATE_DISCARDED, STATE_UNCHANGED)
 MAX_PARALLEL_LIMIT = 5
@@ -84,7 +84,7 @@ SESSION_KEEP_DAYS = 7
 TROUBLE_CHARS = 700
 _INGEST_STATE_FILE = ".kb/ingest-state.json"
 _PROVENANCE_FILE = ".kb/provenance.json"
-# 來源之前處理過時，和上次比對的結果。
+# 來源之前處理過時，和知識庫裡現有的版本比對的結果。
 CHANGE_UPDATED = "updated"
 # kb ingest start 說「內容沒有變」時輸出裡會有這句（llm-wiki 的 src/core/ingest.js）。
 _KB_SAME_MARK = "內容沒有變"
@@ -149,7 +149,7 @@ class Job:
     stage_note: str = ""
     wait_note: str = ""
     failed_inputs: list[str] = field(default_factory=list)   # 這次轉檔沒成功的檔名
-    # 再加入之前加入過的檔案：和知識庫裡上次處理的版本比對的結果。
+    # 再加入之前加入過的檔案：和知識庫裡現有的版本比對的結果（每一份各自比，和它是哪一次加入的無關）。
     redo: bool = False           # 使用者勾了「沒有變的也重新整理」
     compared: bool = False       # 比對做過了
     updated: list[str] = field(default_factory=list)   # 之前處理過、這次內容有更新
@@ -629,7 +629,7 @@ class IngestManager:
             job.compared = True
             self._changed(job)
         if not job.pending and not any(item.ok for item in job.sources):
-            # 每一份都和上次一樣：沒有東西要整理，也就沒有東西要合併。工作區與轉檔結果一起清掉。
+            # 每一份都和知識庫裡現有的一樣：沒有東西要整理，也就沒有東西要合併。工作區與轉檔結果一起清掉。
             self._remove_files(job)
             self._progress(job, "這些檔案之前都加入過，內容沒有變，知識庫不需要更新", STATE_UNCHANGED)
             return
@@ -658,12 +658,12 @@ class IngestManager:
         summary = f"完成 {len(succeeded)} 份" + (f"，{failed} 份沒有成功" if failed else "")
         self._progress(job, f"{summary}，等你確認是否合併", STATE_READY)
 
-    # ---- 再加入：和上次處理的版本比對 ----
+    # ---- 再加入：和知識庫裡現有的版本比對 ----
 
     def _compare(self, job: Job) -> None:
         """待處理的來源裡，哪些之前處理過、這次有沒有變。沒有變的跳過（不叫模型）；有變的記下來，之後走 kb 的更新流程。
 
-        比對靠「同一個檔名、同一個位置」：知識庫的來源紀錄（.kb/provenance.json）記著每份來源上次處理時的內容。
+        比對靠「同一個檔名、同一個位置」：知識庫的來源紀錄（.kb/provenance.json）記著每份來源最近一次處理時的內容，每一份各自比對，和它是哪一次加入的無關。
         kb 在處理時會把圖片搬到 assets/ 並改寫來源裡的圖片路徑，所以有圖片的來源不能直接比內容，
         要讓 kb ingest start 做完同樣的改寫再由它判斷；判斷完就放棄，工作區還原成比對前的樣子。
         """
@@ -677,7 +677,7 @@ class IngestManager:
         seen = [name for name in names if f"raw/{name}" in known]
         updated, same = [], []
         if seen:
-            self._progress(job, f"和上次加入的內容比對（{len(seen)} 份之前加入過）")
+            self._progress(job, f"和知識庫裡現有的內容比對（{len(seen)} 份之前加入過）")
             shutil.copytree(work_raw, Path(root) / "raw", dirs_exist_ok=True)
             try:
                 for number, name in enumerate(seen, start=1):
@@ -705,12 +705,12 @@ class IngestManager:
             parts.append(f"{len(updated)} 份有更新，只改受影響的頁面")
         if fresh and (same or updated):
             parts.append(f"{fresh} 份是新的")
-        job.compare_note = "和上次加入的內容比對：" + "；".join(parts) + "。" if parts else ""
+        job.compare_note = "和知識庫裡現有的內容比對：" + "；".join(parts) + "。" if parts else ""
         if parts:
             log.info("ingest: [%s] %s", job.id, job.compare_note)
 
     def _missing(self, job: Job, known: dict[str, Any], work_raw: Path) -> list[str]:
-        """這次加入的資料夾裡，上次有、這次已經不在的來源。只提醒，不動知識庫裡的頁面。"""
+        """這次加入的資料夾裡，知識庫有、這次已經不在的來源。只提醒，不動知識庫裡的頁面。"""
         present = {path.relative_to(work_raw).as_posix() for path in work_raw.rglob("*") if path.is_file()}
         # 這次轉檔失敗的檔案不算「不見了」。
         failed = {Path(name).stem for name in job.failed_inputs}

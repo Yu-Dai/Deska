@@ -1271,7 +1271,7 @@ def test_reingest_skips_unchanged_updates_changed_and_adds_new(lab, tmp_path):
     assert job["skipped"] == ["docs/e.md"], "有圖片的來源內容沒變：kb 改寫過圖片路徑，仍然要認得出來"
     assert sorted(job["updated"]) == ["docs/b.md", "docs/d.md"]
     assert job["missing"] == ["docs/a.md"], "資料夾裡已經不存在的來源只提醒"
-    assert job["compare_note"] == "和上次加入的內容比對：1 份沒有變，跳過；2 份有更新，只改受影響的頁面；1 份是新的。"
+    assert job["compare_note"] == "和知識庫裡現有的內容比對：1 份沒有變，跳過；2 份有更新，只改受影響的頁面；1 份是新的。"
     results = {item["name"]: item for item in sources_of(job)}
     assert sorted(results) == ["docs/b.md", "docs/c.md", "docs/d.md"] and all(item["ok"] for item in results.values()), job
     assert results["docs/b.md"]["change"] == "updated" and results["docs/d.md"]["change"] == "updated" and results["docs/c.md"]["change"] == ""
@@ -1309,7 +1309,7 @@ def test_reingest_with_redo_processes_unchanged_sources_again(lab, tmp_path):
 
     job = wait_for(manager, manager.submit([str(folder)], str(kb_root), "fast", redo=True).id)
     assert job["state"] == STATE_READY, job
-    assert job["skipped"] == [] and job["compare_note"] == "和上次加入的內容比對：4 份沒有變，照你的選擇重新整理。"
+    assert job["skipped"] == [] and job["compare_note"] == "和知識庫裡現有的內容比對：4 份沒有變，照你的選擇重新整理。"
     assert sorted(item["name"] for item in sources_of(job)) == ["docs/a.md", "docs/b.md", "docs/d.md", "docs/e.md"] and all(item["ok"] for item in job["sources"]), job
     authored = {task.split("`")[1] for task in tasks_of(fake, asked) if is_author(task)}
     assert authored == {"raw/docs/a.md", "raw/docs/b.md", "raw/docs/d.md", "raw/docs/e.md"}, "勾了全部重做：沒有變的也交給模型重新整理"

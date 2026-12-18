@@ -83,7 +83,7 @@
       id: 'j-demo', kb_title: '我的筆記', state: 'ready', step: '完成 1 份，等你確認是否合併', error: '', pending: [], stop_reason: '', queue_note: '', workers: [],
       messages: ['[完成] gpio.docx -> gpio.md（tables=1，paragraphs=15，images=1）', '  [檢查] 文字覆蓋通過'],
       sources: [{ name: 'gpio.md', ok: true, pages_added: ['gpio/pin-mux', 'gpio/summary'], pages_modified: ['guide/bringup'], author_report: '**來源檔**：raw/gpio.md\n\n- 新增 `gpio/pin-mux`\n- 新增 `gpio/summary`\n\n成功。', checker_report: '**檢查了 3 頁**，修正 1 處位址。\n\n**沒解決的問題：** 無。', error: '', kind: 'source', merged: ['guide/bringup'], change: 'updated' }],
-      compare_note: '和上次加入的內容比對：2 份沒有變，跳過；1 份有更新，只改受影響的頁面。', skipped: ['uart.md', 'spi.md'], missing: ['old-notes.md'], updated: ['gpio.md'],
+      compare_note: '和知識庫裡現有的內容比對：2 份沒有變，跳過；1 份有更新，只改受影響的頁面。', skipped: ['uart.md', 'spi.md'], missing: ['old-notes.md'], updated: ['gpio.md'],
     }],
   };
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

@@ -263,7 +263,7 @@ const server = http.createServer((req, res) => {
   if (await a.locator('#items li').count() !== 4) problems.push('展開後應該列出 4 個檔案');
   await a.click('text=顯示轉檔訊息與回報'); await a.waitForTimeout(200);
   if (await a.locator('.report .md strong').count() < 2) problems.push('回報沒有排版成 Markdown');
-  if (!(await a.locator('#jobs').innerText()).includes('2 份沒有變，跳過')) problems.push('再加入時沒有顯示和上次比對的結果');
+  if (!(await a.locator('#jobs').innerText()).includes('2 份沒有變，跳過')) problems.push('再加入時沒有顯示和知識庫比對的結果');
   if (await a.locator('#jobs details.name-list').count() !== 2) problems.push('沒有列出跳過的與已經不存在的來源');
   if (!(await a.locator('#jobs .job-sources').innerText()).includes('更新')) problems.push('有更新的來源沒有標示');
   if (!(await a.locator('#redo').count()) || await a.locator('#redo').isChecked()) problems.push('「沒有變的也重新整理」要有，而且預設不勾');
