@@ -63,7 +63,7 @@ def test_long_source_is_split_into_relay_tasks_that_each_read_their_own_parts(kb
     assert "4. 寫完就回報，不要執行 kb ingest commit。" in first and "它會檢查所有頁面" not in first
     assert middle.startswith("請接著整理來源 `raw/long.md`") and "第 2/3 段" in middle and "第 1/3 段（" not in middle
     assert "- uart/long｜長文件｜summary｜摘要" in middle and "不要執行 kb ingest commit：後面的對話會接著寫" in middle
-    assert "你是最後一段：寫完後執行 kb ingest commit" in final and "4. 寫完執行：kb ingest commit" in final and "第 3/3 段" in final
+    assert "你是最後一段：頁面都寫好後執行一次 kb ingest commit。沒有通過時不要自己修" in final and "4. 寫完執行：kb ingest commit" in final and "第 3/3 段" in final
     assert all("== SCHEMA.md" in task and "kb ingest part 2" not in task.split("== kb ingest start")[1] for task in (first, middle, final))
 
 

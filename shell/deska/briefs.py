@@ -26,10 +26,14 @@ MIN_BUDGET_CHARS = 6_000
 # 一份來源最多為幾頁各加一題檢索測試。
 TESTS_PER_SOURCE = 2
 
+# write_page 寫完當下就會檢查那一頁，所以 commit 時剩下的多半是跨頁面的問題。這些問題不在原本的對話裡修：
+# 那段對話裝著整份來源與所有寫過的頁面，每修一次都要整段重讀，越修越慢。程式會另外開一段只有錯誤訊息與問題頁面的短對話。
+COMMIT_RULE = ("頁面都寫好後執行一次 kb ingest commit。沒有通過時不要自己修，也不要執行 kb ingest abort：直接結束並回報，"
+               "程式會另外安排修正。")
 AUTHOR_TASK = (
     "請把來源 `{source}` 整理成知識庫頁面。只處理這一份。\n"
     "這份來源已經開始處理：kb ingest start 已經執行過，不要再執行。它的輸出附在最後，照裡面「你要做的事」做。\n"
-    "做到 kb ingest commit 顯示「ingest 完成」為止。連續 3 次沒通過時，執行 kb ingest abort，回報失敗與最後一次的錯誤訊息。\n"
+    "" + COMMIT_RULE + "\n"
     "完成後只回報這幾項：新增的頁面代號、修改的頁面代號、成功或失敗、沒解決的問題。"
 )
 RELAY_FIRST = (
@@ -52,24 +56,25 @@ RELAY_NEXT = (
     "== 前面已經寫好的頁面（檔案在 wiki/<代號>.md）==\n{written}"
 )
 RELAY_HOLD = "不要執行 kb ingest commit：後面的對話會接著寫，全部寫完才 commit。"
-RELAY_FINISH = ("你是最後一段：寫完後執行 kb ingest commit，做到顯示「ingest 完成」為止。"
-                "連續 3 次沒通過時，執行 kb ingest abort，回報失敗與最後一次的錯誤訊息。")
+RELAY_FINISH = "你是最後一段：" + COMMIT_RULE
 UPDATE_TASK = (
     "來源 `{source}` 之前整理過，現在內容有更新。這次是更新既有的頁面，不是重新寫一遍。只處理這一份。\n"
     "kb ingest start 已經執行過，不要再執行。它的輸出附在最後：裡面列出來源改了什麼、哪些頁面需要檢查，照「你要做的事」做。\n"
     "只改受變更影響的地方：沒有受影響的頁面與句子不要改寫；看過之後確定不用改的頁面，執行 kb ingest keep <頁面代號>。\n"
-    "做到 kb ingest commit 顯示「ingest 完成」為止。連續 3 次沒通過時，執行 kb ingest abort，回報失敗與最後一次的錯誤訊息。\n"
+    "" + COMMIT_RULE + "\n"
     "完成後只回報這幾項：修改的頁面代號、新增的頁面代號、確認不用改的頁面代號、成功或失敗、沒解決的問題。"
 )
 REUSED_NOTE = (
     "\n這一包之前整理過，這次只處理有更新與新增的檔案。概觀頁已經存在：只有這份來源帶來概觀頁沒提到的模組，"
     "或改變了模組之間的關係時，才修改概觀頁；其他情況不要動它。\n"
 )
-UNFINISHED_TASK = (
-    "這份來源還沒有完成：kb ingest commit 沒有通過，訊息附在最後。\n"
-    "照訊息修正頁面，再執行 kb ingest commit，直到顯示「ingest 完成」。只修正訊息指出的問題，不要重寫其他內容。\n"
-    "修不好就執行 kb ingest abort，回報最後一次的錯誤訊息。\n\n"
-    "== kb ingest commit 的訊息 ==\n{output}"
+SOURCE_FIX_TASK = (
+    "來源 `{source}` 的頁面已經寫好，但 kb ingest commit 沒有通過，訊息附在下面。請只修正訊息指出的問題。\n"
+    "- 相關頁面的內容附在最後，不用再讀一次。用 write_page 把修好的整頁寫回；寫回時會立刻檢查那一頁。\n"
+    "- 只改訊息指出的地方，其餘內容照原樣保留，不要重寫、不要刪減。\n"
+    "- 需要對照原文時用 kb resolve <來源引用> 讀那一段。不要重讀整份來源，也不要執行 kb ingest start。\n"
+    "- 都修好後執行一次 kb ingest commit。不管有沒有通過都直接結束並回報，不要執行 kb ingest abort。\n"
+    "完成後只回報：改了哪些頁面、各改了什麼。"
 )
 TRUNCATED_TASK = (
     "這份來源還沒有完成：你上一步的輸出太長，被輸出長度上限截斷了，所以沒有寫進任何東西。\n"
@@ -77,13 +82,13 @@ TRUNCATED_TASK = (
     "- 不要先寫說明，也不要長篇思考，直接呼叫 write_page。\n"
     "- 一次呼叫只寫一頁，一頁寫不完的主題拆成幾頁（各自有標題與 sources），不要把所有內容塞進同一頁。\n"
     "- 來源裡很長的表格或清單不要整份照抄：寫出它的用途與重點項目，其餘用 sources 引用位置讓人回去查。\n"
-    "頁面都寫好後執行 kb ingest commit，直到顯示「ingest 完成」。修不好就執行 kb ingest abort，回報最後一次的錯誤訊息。"
+    + COMMIT_RULE
 )
 NO_PAGE_TASK = (
     "這份來源還沒有完成：wiki/ 裡沒有任何變更，你還沒有寫任何頁面。\n"
     "頁面要用 write_page 工具寫進檔案才算數，寫在回覆文字裡不會被存下來。\n"
-    "現在請直接呼叫 write_page 寫頁面（照任務裡的頁面範本），寫完後執行 kb ingest commit，直到顯示「ingest 完成」。\n"
-    "做不到就執行 kb ingest abort，回報原因。"
+    "現在請直接呼叫 write_page 寫頁面（照任務裡的頁面範本），不要只用文字回覆。\n"
+    + COMMIT_RULE
 )
 CHECK_TASK = (
     "請對照原文檢查頁面 `wiki/{page}.md`（它是整理 {source} 時寫的）。頁面內容和它引用的原文都附在最後，不用再讀一次。\n"
@@ -355,6 +360,40 @@ def check_task(kb: Kb, root: str, page: str, source: str, budget: int, with_test
             sections.append(f"== 引用 {reference} 指到的原文 ==\n{excerpt}")
     if skipped:
         sections.append("這些引用的原文太長沒有附上，需要時用 kb resolve 讀：\n" + "\n".join(f"- {item}" for item in skipped))
+    return "\n\n".join(sections)
+
+
+_ISSUE_PAGE = re.compile(r"^\[(?:錯誤|警告)\] (wiki/\S+?\.md)", re.M)
+# 修正用的對話要短：附上的原文最多用這麼多字，其餘讓模型用 kb resolve 讀需要的那一段。
+FIX_EXCERPT_CHARS = 12_000
+
+
+def fix_task(kb: Kb, root: str, source: str, output: str, budget: int, written: str = "") -> str:
+    """commit 沒通過時，交給一段全新對話的修正任務：只有錯誤訊息、訊息點名的頁面、這些頁面引用的原文。"""
+    sections = [SOURCE_FIX_TASK.format(source=source), f"== kb ingest commit 的訊息 ==\n{output.strip()}"]
+    used, left_out = 0, []
+    excerpt_budget = min(budget, FIX_EXCERPT_CHARS)
+    pages = list(dict.fromkeys(_ISSUE_PAGE.findall(output)))
+    for path in pages:
+        try:
+            text = (Path(root) / path).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if used + len(text) > budget:
+            left_out.append(path)
+            continue
+        used += len(text)
+        sections.append(f"== 頁面 {path} ==\n{text.strip()}")
+        for reference in dict.fromkeys(page_sources(text)):
+            code, excerpt = kb(root, "resolve", reference)
+            excerpt = excerpt.rstrip()
+            if code == 0 and len(excerpt) <= excerpt_budget:
+                excerpt_budget -= len(excerpt)
+                sections.append(f"== 引用 {reference} 指到的原文 ==\n{excerpt}")
+    if left_out:
+        sections.append("這些頁面太長沒有附上，用 read_page 讀：\n" + "\n".join(f"- {path}" for path in left_out))
+    if written:
+        sections.append(f"== 這份來源寫好的頁面（檔案在 wiki/<代號>.md，需要時用 read_page 讀）==\n{written}")
     return "\n\n".join(sections)
 
 

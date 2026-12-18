@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { checkKbArgs, checkPlan, createKbTools, joinSplitPath, splitArgs } from '../tools/kbtools.ts';
+import { checkKbArgs, checkPlan, createKbTools, joinSplitPath, pageFeedback, splitArgs } from '../tools/kbtools.ts';
 
 const CONTEXT = { signal: new AbortController().signal } as any;
 
@@ -30,9 +30,9 @@ test('write_page 只能寫 wiki/<分類>/<名稱>.md，read_page 讀不到工作
     writeFileSync(join(workspace, 'SCHEMA.md'), '規則');
     const [, writePage, readPage, listPages] = createKbTools({ workspace, node: process.execPath, kbCli: 'unused' });
 
-    assert.equal(await writePage.execute({ path: 'wiki/uart/baud-rate.md', content: 'a\r\nb' }, CONTEXT), '已新增 wiki/uart/baud-rate.md');
+    assert.match(await writePage.execute({ path: 'wiki/uart/baud-rate.md', content: 'a\r\nb' }, CONTEXT), /^已新增 wiki\/uart\/baud-rate\.md（這一頁的格式檢查沒有執行成功/);
     assert.equal(readFileSync(join(workspace, 'wiki', 'uart', 'baud-rate.md'), 'utf8'), 'a\nb');
-    assert.equal(await writePage.execute({ path: 'wiki\\uart\\baud-rate.md', content: 'c' }, CONTEXT), '已覆寫 wiki/uart/baud-rate.md');
+    assert.match(await writePage.execute({ path: 'wiki\\uart\\baud-rate.md', content: 'c' }, CONTEXT), /^已覆寫 wiki\/uart\/baud-rate\.md/);
     assert.equal(await listPages.execute({}, CONTEXT), 'wiki/uart/baud-rate.md');
 
     for (const path of ['raw/x.md', 'wiki/x.md', 'wiki/Uart/a.md', 'wiki/a/../../x.md', 'index.md', '../out.md', 'wiki/a/b/c.md']) {
@@ -144,4 +144,27 @@ test('submit_plan 不合格時說明原因且不寫檔；delete_page 只能刪 w
   } finally {
     rmSync(workspace, { recursive: true, force: true });
   }
+});
+
+test('pageFeedback：這一頁的錯誤當下交回，連到還沒寫的頁面只提醒', () => {
+  const report = [
+    '[錯誤] wiki/uart/a.md 第 3 行：type 必須是 concept、summary 其中之一，目前是「note」',
+    '  正確寫法：type: concept',
+    '  下一步：修正後執行：kb validate wiki/uart/a.md',
+    '[錯誤] wiki/uart/a.md 第 20 行：連結 [[uart/later]] 指到不存在的頁面',
+    '  正確寫法：確認頁面代號（分類/名稱）是否正確，或先建立該頁',
+    '  下一步：修正後執行：kb validate wiki/uart/a.md',
+    '',
+    '結果：不合格，2 個錯誤、0 個警告。請依每一項的「下一步」處理。',
+  ].join('\n');
+  const bad = pageFeedback('已新增 wiki/uart/a.md', 1, report);
+  assert.match(bad, /^已新增 wiki\/uart\/a\.md，但這一頁有 1 處不合格。現在就修正/);
+  assert.ok(bad.includes('type 必須是') && bad.includes('正確寫法：type: concept'));
+  assert.ok(!bad.includes('下一步：') && !bad.includes('結果：'), '只留模型需要的部分');
+  assert.ok(bad.indexOf('目前還不存在') < bad.indexOf('[[uart/later]]'), '斷連結放在提醒裡，不算這一頁的錯');
+
+  const onlyLink = pageFeedback('已新增 wiki/uart/a.md', 1, report.split('\n').slice(3).join('\n'));
+  assert.match(onlyLink, /^已新增 wiki\/uart\/a\.md，格式檢查通過。\n這些連結指到的頁面目前還不存在/);
+  assert.equal(pageFeedback('已覆寫 wiki/uart/a.md', 0, '結果：合格。wiki/uart/a.md 沒有問題。'), '已覆寫 wiki/uart/a.md，格式檢查通過。');
+  assert.match(pageFeedback('已新增 wiki/uart/a.md', 1, 'Error: boom'), /格式檢查沒有執行成功，commit 時會再檢查：Error: boom/);
 });

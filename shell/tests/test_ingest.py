@@ -628,8 +628,9 @@ def test_retry_succeeds_when_an_earlier_source_had_images_and_shows_real_reason(
             return {"tool_calls": [{"name": "kb", "arguments": {"args": f"ingest start raw/notes/{name}"}}]}
         if done == 1:
             page = PAGE.format(stem=f"notes/{name[:-3]}")
-            if second and attempts["b"] == 1:
-                page = page.replace("## 相關頁面", "## 相關")  # 第一次寫出通不過驗證的頁面
+            if second and not attempts.get("retried"):
+                # 重試之前每次都寫出通不過驗證的頁面（原本的對話，加上另開的幾次修正對話）
+                page = page.replace("## 相關頁面", "## 相關")
             if not second:
                 output = next(m["content"] for m in body["messages"] if m["role"] == "tool")
                 image = next(m.group(0) for m in re.finditer(r"!\[[^\]]*\]\((assets/[^)\s]+\.png)\)", output) if "wiring" in m.group(0))
@@ -647,6 +648,7 @@ def test_retry_succeeds_when_an_earlier_source_had_images_and_shows_real_reason(
     assert failed["name"] == "notes/b note.md"
     assert "最後一次沒成功的動作" in failed["error"] and "執行 kb ingest commit" in failed["error"] and "[錯誤]" in failed["error"], failed["error"]
 
+    attempts["retried"] = True
     assert manager.resume(job_id)[0]
     done = wait_for(manager, job_id, states=(STATE_READY, STATE_FAILED))
     assert done["state"] == STATE_READY and all(item["ok"] for item in done["sources"]), [(i["name"], i["error"]) for i in done["sources"]]
@@ -1183,33 +1185,69 @@ def test_forgotten_commit_is_done_by_the_program_when_the_page_is_valid(lab):
     assert not any("還沒有完成" in text for request in fake.requests for text in _user_texts(request["body"])), "通過驗證就不用再問模型"
 
 
-def test_failed_commit_is_handed_back_to_the_same_conversation_once(lab):
-    """模型說做完了但 commit 沒通過：把訊息交回同一段對話讓它當場修，不是整份判失敗等重試。"""
+def test_failed_commit_is_fixed_in_a_fresh_short_conversation(lab):
+    """模型說做完了但 commit 沒通過：另開一段全新的短對話修，只附錯誤訊息與問題頁面，不是丟回原本很長的對話。"""
     kb_root, source, make = lab
+    fixes: list[dict] = []
 
     def careless(body, index):
         task = first_user_text(body)
-        if not is_author(task):
+        if not is_author(task) and "kb ingest commit 沒有通過" not in task:
             return good_model(body, index)
         stem = task.split("`raw/")[1].split(".md`")[0]
         path = f"wiki/uart/{stem}.md"
-        users, done = _user_texts(body), tool_results(body)
-        if len(users) == 1:
-            # 第一輪：引用了不存在的章節，沒 commit 就說做完。
-            bad = PAGE.format(stem=stem).replace("#1. 鮑率", "#9. 不存在的章節")
+        done = tool_results(body)
+        if is_author(task):
+            # 原本的對話：少寫一個段落（write_page 當下就會指出來），不理會，也沒 commit 就說做完。
+            bad = PAGE.format(stem=stem).replace("## 相關頁面", "## 相關")
             return {"tool_calls": [{"name": "write_page", "arguments": {"path": path, "content": bad}}]} if done == 0 else {"text": "做完了。"}
-        assert "還沒有完成" in users[-1] and "kb ingest commit 的訊息" in users[-1]
+        if done == 0:
+            fixes.append(body)
         fix = [{"tool_calls": [{"name": "write_page", "arguments": {"path": path, "content": PAGE.format(stem=stem)}}]},
                {"tool_calls": [{"name": "kb", "arguments": {"args": "kb ingest commit"}}]},
-               {"text": "修正了引用的章節，成功。"}]
-        return fix[min(done - 1, len(fix) - 1)]
+               {"text": "補上了相關頁面段落，成功。"}]
+        return fix[min(done, len(fix) - 1)]
 
     manager, fake, _ = make(careless)
     job = wait_for(manager, manager.submit([str(source)], str(kb_root), "fast").id)
     assert job["state"] == STATE_READY and job["sources"][0]["ok"], job
-    assert "修正了引用的章節" in job["sources"][0]["author_report"]
-    follow_ups = {tuple(_user_texts(r["body"])) for r in fake.requests if len(_user_texts(r["body"])) > 1}
-    assert len(follow_ups) == 1, "只交回一次"
+    assert "補上了相關頁面段落" in job["sources"][0]["author_report"]
+    assert len(fixes) == 1, "一次就修好，不用再開第二段"
+    task = first_user_text(fixes[0])
+    assert len(_user_texts(fixes[0])) == 1, "是全新的對話，不帶原本那段"
+    assert "== kb ingest commit 的訊息 ==" in task and f"== 頁面 wiki/uart/{source.stem}.md ==" in task and "## 相關" in task
+    assert "kb ingest start" in task and "你要做的事" not in task, "不附整份來源"
+    # write_page 當下就把這一頁的問題交回給模型
+    written = next(m["content"] for r in fake.requests for m in r["body"]["messages"] if m["role"] == "tool" and "已新增" in str(m["content"]))
+    assert "但這一頁有 1 處不合格" in written and "相關頁面" in written, written
+
+
+def test_model_that_fails_its_own_commit_is_stopped_instead_of_looping(lab):
+    """模型自己執行 kb ingest commit 沒通過：當場停下那段對話，改由短對話修。修了幾次都沒過就失敗，知識庫不受影響。"""
+    kb_root, source, make = lab
+    after_failure: list[int] = []
+
+    def stubborn(body, index):
+        task = first_user_text(body)
+        if not is_author(task) and "kb ingest commit 沒有通過" not in task:
+            return good_model(body, index)
+        stem = task.split("`raw/")[1].split(".md`")[0]
+        done = tool_results(body)
+        bad = PAGE.format(stem=stem).replace("## 相關頁面", "## 相關")
+        steps = [{"tool_calls": [{"name": "write_page", "arguments": {"path": f"wiki/uart/{stem}.md", "content": bad}}]},
+                 {"tool_calls": [{"name": "kb", "arguments": {"args": "ingest commit"}}]}]
+        if done >= len(steps):
+            after_failure.append(done)
+            return {"tool_calls": [{"name": "kb", "arguments": {"args": "ingest commit"}}], "delay": 0.3}
+        return steps[done]
+
+    manager, fake, _ = make(stubborn)
+    job = wait_for(manager, manager.submit([str(source)], str(kb_root), "fast").id)
+    error = job["sources"][0]["error"]
+    assert job["state"] == STATE_FAILED and "kb ingest commit" in error and "[錯誤]" in error, job
+    starts = [first_user_text(r["body"]) for r in fake.requests if tool_results(r["body"]) == 0]
+    assert sum("kb ingest commit 沒有通過" in text for text in starts) == 2, "另開兩次短對話修正"
+    assert max(after_failure, default=0) <= 2, "commit 沒過之後，模型沒有機會在同一段對話裡一直重試"
 
 
 # ---- 再加入同一個資料夾：只處理有變的 ----

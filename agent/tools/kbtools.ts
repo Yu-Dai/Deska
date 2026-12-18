@@ -158,8 +158,52 @@ export interface KbToolOptions {
   allowDelete?: boolean;
 }
 
+const BROKEN_LINK_MARK = '指到不存在的頁面';
+
+/**
+ * 把 kb validate 的輸出整理成 write_page 的回覆。
+ * 寫一頁就檢查一頁：問題只和剛寫的這一頁有關，模型當下就能改好，不會全部累積到 commit 才一次爆出來。
+ * 連到「還不存在的頁面」不算這一頁的錯（那一頁可能接下來才寫），只提醒，留到 commit 才檢查。
+ */
+export function pageFeedback(saved: string, code: number, output: string): string {
+  const blocks: string[][] = [];
+  for (const line of output.split('\n')) {
+    if (line.startsWith('[錯誤]') || line.startsWith('[警告]')) blocks.push([line]);
+    else if (blocks.length > 0 && line.startsWith('  ') && !line.startsWith('  下一步：')) blocks[blocks.length - 1].push(line);
+  }
+  const isError = (block: string[]) => block[0].startsWith('[錯誤]');
+  const pending = blocks.filter((block) => isError(block) && block[0].includes(BROKEN_LINK_MARK));
+  const errors = blocks.filter((block) => isError(block) && !block[0].includes(BROKEN_LINK_MARK));
+  const warnings = blocks.filter((block) => !isError(block));
+  const text = (list: string[][]) => list.map((block) => block.join('\n')).join('\n');
+  const out: string[] = [];
+  if (errors.length > 0) {
+    out.push(`${saved}，但這一頁有 ${errors.length} 處不合格。現在就修正：用 write_page 把整頁重新寫回，其他頁面等這一頁合格再寫。`, text(errors));
+  } else if (code !== 0 && blocks.length === 0) {
+    // 檢查本身沒跑成功：檔案已經寫好，把原因講出來，不要假裝檢查過。
+    out.push(`${saved}（這一頁的格式檢查沒有執行成功，commit 時會再檢查：${output.trim().slice(-300) || '沒有輸出'}）`);
+  } else {
+    out.push(`${saved}，格式檢查通過。`);
+  }
+  if (pending.length > 0) {
+    out.push('這些連結指到的頁面目前還不存在。接下來會寫那一頁就不用處理；不會寫的話，把連結拿掉或改成已經存在的頁面：', text(pending));
+  }
+  if (warnings.length > 0) out.push(text(warnings));
+  return out.join('\n');
+}
+
 export function createKbTools(options: KbToolOptions): AgentTool[] {
   const { workspace, node, kbCli } = options;
+
+  const runKb = (args: string[], signal?: AbortSignal) => new Promise<{ code: number; output: string }>((done) => {
+    execFile(node, [kbCli, '--kb', workspace, ...args], {
+      cwd: workspace, windowsHide: true, timeout: KB_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, signal,
+    }, (error, stdout, stderr) => {
+      const output = [String(stdout).trim(), String(stderr).trim()].filter(Boolean).join('\n');
+      const code = error ? (typeof (error as { code?: unknown }).code === 'number' ? (error as { code: number }).code : 1) : 0;
+      done({ code, output });
+    });
+  });
 
   const kb = defineTool({
     name: 'kb',
@@ -174,27 +218,20 @@ export function createKbTools(options: KbToolOptions): AgentTool[] {
       const problem = checkKbArgs(args);
       if (problem) throw new Error(problem);
       joinSplitPath(args, workspace);
-      return await new Promise<string>((done) => {
-        execFile(node, [kbCli, '--kb', workspace, ...args], {
-          cwd: workspace, windowsHide: true, timeout: KB_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, signal: context.signal,
-        }, (error, stdout, stderr) => {
-          const output = [String(stdout).trim(), String(stderr).trim()].filter(Boolean).join('\n');
-          const code = error ? (typeof (error as { code?: unknown }).code === 'number' ? (error as { code: number }).code : 1) : 0;
-          done(`${output || '(沒有輸出)'}\n\n[kb 結束碼 ${code}${code === 0 ? '' : '：指令沒有成功，請照上面的訊息處理'}]`);
-        });
-      });
+      const { code, output } = await runKb(args, context.signal);
+      return `${output || '(沒有輸出)'}\n\n[kb 結束碼 ${code}${code === 0 ? '' : '：指令沒有成功，請照上面的訊息處理'}]`;
     },
   });
 
   const writePage = defineTool({
     name: 'write_page',
-    description: '新增或覆寫一個 wiki 頁面。path 一定是 wiki/<分類>/<名稱>.md，分類與名稱只能用小寫英數與連字號。content 是整個檔案的內容（含最上面的 --- 區塊）。',
+    description: '新增或覆寫一個 wiki 頁面。path 一定是 wiki/<分類>/<名稱>.md，分類與名稱只能用小寫英數與連字號。content 是整個檔案的內容（含最上面的 --- 區塊）。寫完會立刻檢查這一頁的格式：回覆說有不合格的地方時，先把這一頁修好再寫下一頁。',
     risk: 'read',
     inputSchema: z.object({
       path: z.string().describe('例如 wiki/uart/baud-rate.md'),
       content: z.string().describe('整個頁面檔的內容'),
     }),
-    async execute(input: { path: string; content: string }) {
+    async execute(input: { path: string; content: string }, context) {
       const path = input.path.trim().replace(/\\/g, '/');
       if (!PAGE_PATH_PATTERN.test(path)) {
         throw new Error(`路徑 ${path} 不合格。只能寫 wiki/<分類>/<名稱>.md，分類與名稱用小寫英數與連字號，例如 wiki/uart/baud-rate.md`);
@@ -206,7 +243,9 @@ export function createKbTools(options: KbToolOptions): AgentTool[] {
       mkdirSync(dirname(target), { recursive: true });
       // 知識庫規定 UTF-8、LF 換行。
       writeFileSync(target, input.content.replace(/\r\n/g, '\n'));
-      return `${existed ? '已覆寫' : '已新增'} ${path}`;
+      // 寫完當下就檢查這一頁（草稿模式：updated 之後由程式填）。
+      const checked = await runKb(['validate', path, '--draft'], context?.signal);
+      return pageFeedback(`${existed ? '已覆寫' : '已新增'} ${path}`, checked.code, checked.output);
     },
   });
 

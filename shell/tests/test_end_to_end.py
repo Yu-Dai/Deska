@@ -271,7 +271,8 @@ def test_stream_that_stalls_midway_is_resumed_automatically(rig_factory):
 def test_reasoning_is_forwarded_live_and_kept_in_history(rig_factory):
     """模型的思考內容要即時轉給介面，重新打開對話時也還在。"""
     def responder(body, index):
-        return {"text": "答案", "reasoning": "先想一下這題要查什麼。"}
+        # 即時片段不會重播；真的模型要幾秒才吐第一個字，這裡也慢一點，等殼層接上事件串流。
+        return {"text": "答案", "reasoning": "先想一下這題要查什麼。", "delay": 0.5}
 
     rig = rig_factory(responder)
     session_id = rig.coordinator.submit("問題")

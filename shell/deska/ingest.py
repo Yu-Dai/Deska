@@ -71,6 +71,9 @@ GIT_TIMEOUT_SECONDS = 120
 KB_TIMEOUT_SECONDS = 300
 REPORT_CHARS = 1200
 # 模型回應到一半中斷（網路或閘道的問題）時，接續同一段對話再試幾次。接續不會重做已經完成的步驟。
+# commit 沒通過時，另外開幾次全新的短對話修正（每次只有錯誤訊息與問題頁面）。
+FIX_ROUNDS = 2
+_COMMIT_CALL = re.compile(r"\bingest\s+commit\b")
 ERROR_RESUMES = 2
 # 重試前先等幾秒（第 1 次、第 2 次）：端點忙碌或限流時，馬上再送通常還是失敗。
 RESUME_DELAYS = (2.0, 8.0)
@@ -94,11 +97,12 @@ _NO_PAGE_MARK = "wiki/ 沒有任何變更"
 _CREATE_NO_WINDOW = 0x08000000
 
 FINISH_REASONS = {
-    "done": "模型說做完了，但沒有完成 commit（已經把錯誤訊息交回給它修過一次）",
+    "done": "模型說做完了，但沒有完成 commit（已經交回去修正過，仍然沒有通過）",
     "max_steps": "模型用完了步數還沒做完",
     "timeout": "超過時間上限",
     "token_budget": "用量達到上限",
     "error": "模型端發生錯誤",
+    "commit_rejected": f"頁面寫好了，但沒有通過 kb ingest commit 的檢查（另開對話修正了 {FIX_ROUNDS} 次，仍然沒有通過）",
     "early_commit": "接力整理時，模型還沒讀完全部內容就執行了 kb ingest commit",
 }
 
@@ -243,6 +247,7 @@ class IngestManager:
         self._last_trouble: dict[str, str] = {}
         # 每個座位上，模型最後一步是怎麼結束的（結束原因、輸出多少）。模型沒做完時用來說明原因。
         self._last_step: dict[str, dict[str, Any]] = {}
+        self._commit_failure: dict[str, str] = {}  # 座位 → 模型自己執行 kb ingest commit 沒通過時的訊息
         # 工作還在進行時按了「重試」的來源：有空位的那一項做完手上的就接著做它，不用等整筆工作結束。
         self._requeued: dict[str, collections.deque[str]] = {}
         self._retry_counter = 0
@@ -1112,7 +1117,7 @@ class IngestManager:
         if len(started.chunks) > 1:
             reason, result.author_report = self._relay(job, seat, result, source, started, note)
         else:
-            reason, result.author_report = self._converse(job, seat, briefs.author_task(source, started, briefs.schema_text(seat.root), note))
+            reason, result.author_report = self._converse(job, seat, briefs.author_task(source, started, briefs.schema_text(seat.root), note), halt_on_commit_failure=True)
         trouble = self._last_trouble.pop(seat.key, "")
         self._check_stop(job)
         if reason == "early_commit":
@@ -1121,32 +1126,59 @@ class IngestManager:
             git(seat.root, "reset", "-q", "--hard", before)
             result.error = FINISH_REASONS[reason] + "。可以按重試。"
             return before, before
-        if reason == "done" and self._in_progress(seat.root):
-            # 模型說做完了，但這份來源還沒收尾。頁面多半已經寫好，只差 commit 或一兩處沒通過驗證：
-            # 程式先執行一次 commit（驗證照常進行）；沒通過就把訊息交回同一段對話，讓模型當場修一次。
+        # commit 沒有通過時的訊息。來源有兩種：模型自己執行 commit 沒過（程式當場把那段對話停下來，不讓它在長對話裡修）；
+        # 或模型說做完了卻沒 commit，程式替它執行一次。
+        output, ending, cut = "", "kb ingest commit 沒有通過", False
+        if reason == "commit_failed":
+            reason, output = "done", self._commit_failure.pop(seat.key, "")
+        elif reason == "done" and self._in_progress(seat.root):
             code, output = kb(seat.root, "ingest", "commit")
-            if code != 0:
-                # 交回去的話依模型上一步是怎麼停的來寫：被截斷就要它縮短輸出；沒寫頁面就明講要用工具寫；其餘照 kb 的訊息修。
-                cut, ending = self._ending(seat)
-                log.info("ingest: [%s] 模型回報完成但 commit 沒通過（%s），交回同一段對話修正一次", seat.worker.get("label", ""), ending)
+            output = output if code != 0 else ""
+            cut, ending = self._ending(seat)
+        if output and self._in_progress(seat.root):
+            trouble = f"執行 kb ingest commit\n{output[-TROUBLE_CHARS:]}"
+            if cut or _NO_PAGE_MARK in output:
+                # 還沒寫出頁面：輸出被截斷，或只用文字回覆。這不是頁面要修，交回同一段對話，明講該怎麼做。
+                log.info("ingest: [%s] 沒有寫出頁面（%s），交回同一段對話一次", seat.worker.get("label", ""), ending)
                 self._phase(job, seat.worker, "修正中", result.name)
-                if cut:
-                    fix = briefs.TRUNCATED_TASK
-                elif _NO_PAGE_MARK in output:
-                    fix = briefs.NO_PAGE_TASK
-                else:
-                    fix = briefs.UNFINISHED_TASK.format(output=output[-TROUBLE_CHARS * 2:])
-                reason, report = self._converse(job, seat, fix, follow_up=True)
+                reason, report = self._converse(job, seat, briefs.TRUNCATED_TASK if cut else briefs.NO_PAGE_TASK, follow_up=True, halt_on_commit_failure=True)
                 result.author_report = report or result.author_report
-                trouble = self._last_trouble.pop(seat.key, "") or trouble or f"kb ingest commit\n{output[-TROUBLE_CHARS:]}"
                 self._check_stop(job)
-                if reason == "done" and self._in_progress(seat.root) and kb(seat.root, "ingest", "commit")[0] == 0:
-                    trouble = ""
-                else:
+                output = ""
+                if reason == "commit_failed":
+                    reason, output = "done", self._commit_failure.pop(seat.key, "")
+                elif reason == "done" and self._in_progress(seat.root):
+                    code, output = kb(seat.root, "ingest", "commit")
+                    output = output if code != 0 else ""
                     again_cut, again = self._ending(seat)
-                    ending = again if reason == "done" else ending
-                    advice = "。可以到設定頁把模型的「最大輸出長度」調高，或把思考程度調低，再按重試" if cut or again_cut else ""
-                    trouble = f"{ending}{advice}\n{trouble}"
+                    if output and (again_cut or _NO_PAGE_MARK in output):
+                        advice = "。可以到設定頁把模型的「最大輸出長度」調高，或把思考程度調低，再按重試" if cut or again_cut else ""
+                        trouble, output = f"{again}{advice}\n{self._last_trouble.pop(seat.key, '') or trouble}", ""
+                elif reason != "done":
+                    trouble = self._last_trouble.pop(seat.key, "") or trouble
+            # 頁面寫好了但檢查沒過：每次開一段全新的短對話修，只附錯誤訊息與問題頁面。
+            for attempt in range(1, FIX_ROUNDS + 1):
+                if not output or reason != "done" or not self._in_progress(seat.root):
+                    break
+                log.info("ingest: [%s] kb ingest commit 沒通過，另開對話修正第 %d 次（最多 %d 次）", seat.worker.get("label", ""), attempt, FIX_ROUNDS)
+                self._phase(job, seat.worker, f"修正中（第 {attempt}/{FIX_ROUNDS} 次）", result.name)
+                trouble = f"執行 kb ingest commit\n{output[-TROUBLE_CHARS:]}"
+                task = briefs.fix_task(kb, seat.root, source, output[-8000:], self._budget(), self._written_pages(seat.root))
+                reason, report = self._converse(job, seat, task, halt_on_commit_failure=True)
+                result.author_report = "\n\n".join(filter(None, [result.author_report, f"**修正第 {attempt} 次**\n\n{report.strip()}" if report.strip() else ""]))
+                self._last_trouble.pop(seat.key, None)
+                self._check_stop(job)
+                if reason == "commit_failed":
+                    reason, output = "done", self._commit_failure.pop(seat.key, "")
+                elif reason == "done" and self._in_progress(seat.root):
+                    code, output = kb(seat.root, "ingest", "commit")
+                    output = output if code != 0 else ""
+                else:
+                    output = ""
+                if output:
+                    trouble = f"執行 kb ingest commit\n{output[-TROUBLE_CHARS:]}"
+            if output and reason == "done":
+                reason = "commit_rejected"
         after = self._head(seat.root)
         if self._in_progress(seat.root) or after == before:
             # 沒寫完：把草稿還原成乾淨的狀態，這份來源算失敗，同一組的其他來源照常進行。
@@ -1173,7 +1205,7 @@ class IngestManager:
             self._check_stop(job)
             self._phase(job, seat.worker, f"寫入中（接力第 {index}/{total} 段）", result.name)
             task = briefs.relay_task(source, started, index, schema, note, self._written_pages(seat.root))
-            reason, report = self._converse(job, seat, task)
+            reason, report = self._converse(job, seat, task, halt_on_commit_failure=index == total)
             reports.append(f"**接力第 {index}/{total} 段**\n\n{report.strip()}")
             if reason != "done":
                 break
@@ -1565,9 +1597,11 @@ class IngestManager:
             return f"{ {'write_page': '寫入頁面', 'read_page': '閱讀', 'delete_page': '刪除頁面'}[name] } {arguments.get('path', '')}"
         return {"list_pages": "列出現有頁面", "submit_plan": "交出分工表"}.get(name, f"使用 {name}")
 
-    def _converse(self, job: Job, seat: "_Seat", task: str, follow_up: bool = False) -> tuple[str, str]:
+    def _converse(self, job: Job, seat: "_Seat", task: str, follow_up: bool = False, halt_on_commit_failure: bool = False) -> tuple[str, str]:
         """開一段新的對話交辦任務，等它結束。回傳（結束原因, 最後的回覆）。被要求停止時丟出 _Stopped。
-        follow_up 為真時不開新對話，接在這個座位上一段對話後面說：模型還記得剛才做了什麼。"""
+        follow_up 為真時不開新對話，接在這個座位上一段對話後面說：模型還記得剛才做了什麼。
+        halt_on_commit_failure 為真時，模型執行 kb ingest commit 沒通過就把這段對話停下來，回傳 "commit_failed"
+        （訊息放在 self._commit_failure）：不讓它在這段很長的對話裡反覆修，呼叫端會另開短對話處理。"""
         client, worker = seat.client, seat.worker
         previous = self._last_session.get(seat.key) if follow_up else None
         try:
@@ -1585,6 +1619,8 @@ class IngestManager:
         # 這一次向模型提問的統計：什麼時候送出、什麼時候收到第一個字、各種內容收到多少字。
         ask = {"at": time.time(), "first": 0.0, "thinking": 0, "writing": 0, "calling": 0}
         running_tools = 0
+        halted = False
+        self._commit_failure.pop(seat.key, None)
         self._model_state(job, worker, MODEL_WAITING)
         while True:
             self._check_stop(job)
@@ -1625,6 +1661,15 @@ class IngestManager:
                         self._model_state(job, worker, MODEL_TOOL, calls_text.get(event.get("callId"), str(event.get("name", ""))), save=False)
                     elif kind == "tool.result":
                         output = str(event.get("output", ""))
+                        failed_kb = "[kb 結束碼" in output and "結束碼 0]" not in output
+                        if halt_on_commit_failure and not halted and failed_kb and _COMMIT_CALL.search(calls_text.get(event.get("callId"), "")):
+                            halted = True
+                            self._commit_failure[seat.key] = output
+                            log.info("ingest: [%s] 模型執行 kb ingest commit 沒有通過，停下這段對話，改由短對話修正", worker.get("label", ""))
+                            try:
+                                client.interrupt(session["id"])
+                            except (ApiError, OSError):
+                                pass
                         if not event.get("ok", True) or "[錯誤]" in output or "結束碼 0]" not in output and "[kb 結束碼" in output:
                             self._last_trouble[seat.key] = f"{calls_text.get(event.get('callId'), event.get('name', ''))}\n{output[-TROUBLE_CHARS:]}"
                         running_tools -= 1
@@ -1636,6 +1681,9 @@ class IngestManager:
                         error = event.get("message", "")
                     elif kind == "turn.finished":
                         reason = event.get("reason", "done")
+                        if halted:
+                            self._last_session[seat.key] = (session["id"], last_seq)
+                            return "commit_failed", report[-REPORT_CHARS:]
                         if reason == "error" and resumes < ERROR_RESUMES:
                             # 模型沒回應或回應中斷時，只在這裡重試（底層不重試），次數與原因都顯示在畫面上。
                             resumes += 1
