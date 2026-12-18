@@ -153,12 +153,28 @@ class Api:
             log.exception("kb_create 失敗")
             return {"ok": False, "message": f"建立時發生未預期的錯誤：{err}"}
 
-    def kb_clone(self, remote: str, folder: str, trust: bool = False) -> dict[str, Any]:
+    def kb_share(self, target: str, folder: str, trust: bool = False) -> dict[str, Any]:
+        return self._guard("kb_share", "分享", lambda: self._core.kb_share(target, folder, trust))
+
+    def kb_push(self, target: str) -> dict[str, Any]:
+        return self._guard("kb_push", "推送", lambda: self._core.kb_push(target))
+
+    def kb_pull(self, target: str) -> dict[str, Any]:
+        return self._guard("kb_pull", "更新", lambda: self._core.kb_pull(target))
+
+    def kb_unlock(self, target: str, key: str, folder: str = "", trust: bool = False) -> dict[str, Any]:
+        return self._guard("kb_unlock", "解鎖", lambda: self._core.kb_unlock(target, key, folder, trust))
+
+    def kb_key_new(self, target: str) -> dict[str, Any]:
+        return self._guard("kb_key_new", "更換金鑰", lambda: self._core.kb_key_new(target))
+
+    @staticmethod
+    def _guard(name: str, label: str, work: Any) -> dict[str, Any]:
         try:
-            return self._core.kb_clone(remote, folder, trust)
-        except Exception as err:  # noqa: BLE001
-            log.exception("kb_clone 失敗")
-            return {"ok": False, "message": f"取回複本時發生未預期的錯誤：{err}"}
+            return work()
+        except Exception as err:  # noqa: BLE001 - 見模組說明
+            log.exception("%s 失敗", name)
+            return {"ok": False, "message": f"{label}時發生未預期的錯誤：{err}"}
 
     def kb_delete_info(self, target: str) -> dict[str, Any]:
         return self._core.kb_delete_info(str(target))

@@ -194,7 +194,7 @@ const server = http.createServer((req, res) => {
   await s.goto(base + '/settings.html?mock'); await s.waitForTimeout(500);
   await s.click('#kb-add'); await s.waitForTimeout(200);
   if (!(await s.locator('#kb-path-field.is-error').count())) problems.push('空路徑沒有顯示錯誤');
-  if (await s.locator('.kb-item').count() !== 3) problems.push('知識庫清單數量不對');
+  if (await s.locator('.kb-item').count() !== 4) problems.push('知識庫清單數量不對');
   if (!(await s.locator('.kb-item').first().locator('.kb-sources').innerText()).includes('4 份來源・9 頁・最後更新 2026-12-17')) problems.push('知識庫列表沒有顯示來源概況');
   await s.click('.kb-item .kb-sources button'); await s.waitForTimeout(300);
   if (await s.locator('.sources-dialog.is-open .sources-row').count() !== 4) problems.push('設定頁的來源面板沒有打開');
@@ -216,7 +216,7 @@ const server = http.createServer((req, res) => {
   await s.click('.sources-dialog .btn-danger'); await s.waitForTimeout(300);
   if (await s.locator('.sources-dialog.is-open').count() !== 0) problems.push('確認移除後面板要關閉');
   await s.locator('#kb-switch-1').evaluate((n) => n.click()); await s.waitForTimeout(300);
-  if (!(await s.locator('#kb-count').innerText()).includes('已啟用 3 個')) problems.push('切換開關後計數沒更新：' + await s.locator('#kb-count').innerText());
+  if (!(await s.locator('#kb-count').innerText()).includes('已啟用 4 個')) problems.push('切換開關後計數沒更新：' + await s.locator('#kb-count').innerText());
   if (!(await s.locator('#ingest-badge').innerText()).includes('整理中 1、等你確認合併 1')) problems.push('設定頁沒有顯示入庫概況：' + await s.locator('#ingest-badge').innerText());
   // 需要等待的操作：按鈕要顯示轉圈、不能連按，頂端出現進度線
   await s.click('#tabbtn-model');
@@ -227,9 +227,48 @@ const server = http.createServer((req, res) => {
   if (await s.locator('#m-test.is-busy').count()) problems.push('完成後按鈕沒有恢復');
   if (await s.locator('.busy-bar').isVisible()) problems.push('完成後進度線沒有消失');
   await s.click('#tabbtn-kb');
-  // 尚未推送的提醒要有路徑與指令
-  const push = await s.locator('.kb-push').first().innerText();
-  if (!push.includes('3 筆變更尚未推送') || !push.includes('cd /d') || !push.includes('kb.js" push') || !push.includes('不會代為推送')) problems.push('推送提醒內容不完整：' + push);
+  // 共享：連結圖示、鎖、更新、推送、分享
+  if (await s.locator('.kb-linked').count() !== 1) problems.push('連著共享位置的知識庫要有連結圖示');
+  if (!(await s.locator('.kb-sync').first().innerText()).includes('本機 3 筆、共享位置 2 筆')) problems.push('沒有顯示和共享位置的差距');
+  await s.screenshot({ path: path.join(out, 'settings-kb-shared.png') });
+  // 推送要先確認；共享位置有新變更時推送會被擋下並說明
+  await s.click('.kb-actions >> text=推送變更'); await s.waitForTimeout(250);
+  if (await s.locator('#push-count').innerText() !== '3') problems.push('推送確認沒有顯示筆數');
+  await s.click('#push-submit'); await s.waitForTimeout(300);
+  if (!(await s.locator('#push-error-text').innerText()).includes('要先取得才能推送')) problems.push('共享位置有新變更時，推送沒有說明原因');
+  await s.click('#dlg-push [data-close]'); await s.waitForTimeout(200);
+  await s.click('.kb-actions >> text=更新'); await s.waitForTimeout(400);
+  if (await s.locator('.kb-actions >> text=更新').count() !== 0) problems.push('更新之後「更新」按鈕應該消失');
+  await s.click('.kb-actions >> text=推送變更'); await s.waitForTimeout(250);
+  await s.click('#push-submit'); await s.waitForTimeout(400);
+  if (!(await s.locator('.kb-sync').first().innerText()).includes('和共享位置一致')) problems.push('推送後沒有顯示和共享位置一致');
+  // 已解鎖的鎖：可以換一把新的金鑰，新的金鑰只顯示一次
+  await s.click('.kb-lock:not(.is-locked)'); await s.waitForTimeout(250);
+  await s.click('#renew-submit'); await s.waitForTimeout(350);
+  if (await s.locator('#key-value').innerText() !== 'WXYZ-2345-6789-ABCD') problems.push('換金鑰後沒有顯示新的金鑰');
+  await s.click('#dlg-key [data-close]'); await s.waitForTimeout(200);
+  // 分享：選共享資料夾、顯示會建立的路徑、完成後顯示維護金鑰
+  await s.click('.kb-actions >> text=分享'); await s.waitForTimeout(250);
+  await s.click('#share-submit'); await s.waitForTimeout(250);
+  if (!(await s.locator('#share-error-text').innerText()).includes('請選擇共享資料夾')) problems.push('沒選共享資料夾時沒有提示');
+  await s.fill('#share-folder', '\\\\fileserver\\share\\kb');
+  if (await s.locator('#share-path').innerText() !== '\\\\fileserver\\share\\kb\\boot-notes.git') problems.push('分享路徑預覽不對：' + await s.locator('#share-path').innerText());
+  await s.screenshot({ path: path.join(out, 'settings-share.png') });
+  await s.click('#share-submit'); await s.waitForTimeout(400);
+  if (await s.locator('#key-value').innerText() !== 'ABCD-EFGH-JKMN-PQRS' || !(await s.locator('#key-path').innerText()).includes('boot-notes.git')) problems.push('分享後沒有顯示維護金鑰與路徑');
+  await s.screenshot({ path: path.join(out, 'settings-key.png') });
+  await s.click('#dlg-key [data-close]'); await s.waitForTimeout(200);
+  if (await s.locator('.kb-linked').count() !== 2) problems.push('分享後那一列要出現連結圖示');
+  // 共享知識庫的鎖：金鑰不對要說明，對了就取回可編輯的複本、鎖打開
+  await s.click('.kb-lock.is-locked'); await s.waitForTimeout(300);
+  if (!(await s.inputValue('#unlock-folder')).includes('touch-driver')) problems.push('複本的預設資料夾不對');
+  await s.fill('#unlock-key', 'AAAA-AAAA-AAAA-AAAA');
+  await s.click('#unlock-submit'); await s.waitForTimeout(300);
+  if (!(await s.locator('#unlock-error-text').innerText()).includes('維護金鑰不對')) problems.push('金鑰不對時沒有說明');
+  await s.screenshot({ path: path.join(out, 'settings-unlock.png') });
+  await s.fill('#unlock-key', 'abcd efgh jkmn pqrs');
+  await s.click('#unlock-submit'); await s.waitForTimeout(400);
+  if (await s.locator('.kb-lock.is-locked').count() !== 0 || await s.locator('.kb-linked').count() !== 3) problems.push('解鎖後那一列應該變成已連結、鎖打開的本機知識庫');
   // 建立知識庫：代號帶動資料夾、錯誤要顯示、成功後清單多一筆
   await s.click('#kb-create-open'); await s.waitForTimeout(300);
   if (!(await s.locator('#c-git').isVisible())) problems.push('git 沒設定時應該顯示名稱與信箱欄位');
@@ -247,7 +286,7 @@ const server = http.createServer((req, res) => {
   await s.click('#c-submit'); await s.waitForTimeout(400);
   if (!(await s.locator('#dlg-created').isVisible())) problems.push('建立成功後沒有顯示下一步');
   await s.click('#dlg-created [data-close]'); await s.waitForTimeout(200);
-  if (await s.locator('.kb-item').count() !== 4) problems.push('建立後清單應該多一筆');
+  if (await s.locator('.kb-item').count() !== 5) problems.push('建立後清單應該多一筆');
   // 刪除知識庫：沒輸入正確的代號之前不能按；輸入後才刪得掉
   const beforeDelete = await s.locator('.kb-item').count();
   await s.locator('.kb-actions >> text=刪除').first().click(); await s.waitForTimeout(300);
@@ -261,12 +300,7 @@ const server = http.createServer((req, res) => {
   if (await s.locator('#delete-submit').isDisabled()) problems.push('輸入正確代號後，刪除按鈕應該可以按');
   await s.click('#delete-submit'); await s.waitForTimeout(400);
   if (await s.locator('.kb-item').count() !== beforeDelete - 1) problems.push('刪除後清單應該少一筆');
-  if (await s.locator('.kb-actions >> text=刪除').count() !== 1) problems.push('共享與有問題的知識庫不應該有刪除按鈕');
-  // 取回共享知識庫的複本
-  await s.click('.kb-actions >> text=取得可編輯的複本'); await s.waitForTimeout(300);
-  if (!(await s.inputValue('#clone-folder')).includes('touch-driver')) problems.push('複本的預設資料夾不對');
-  await s.click('#clone-submit'); await s.waitForTimeout(400);
-  if (await s.locator('.kb-actions >> text=取得可編輯的複本').count() !== 0) problems.push('取回後那一列應該變成本機知識庫');
+  if (await s.locator('.kb-item', { has: s.locator('.tag', { hasText: '共享' }) }).locator('.kb-actions >> text=刪除').count() !== 0) problems.push('共享與有問題的知識庫不應該有刪除按鈕');
   await s.click('#tabbtn-window'); await s.click('#w-after button[data-value="stay"]'); await s.waitForTimeout(100);
   if (!(await s.locator('#w-after-hint').innerText()).includes('不收起')) problems.push('送出後行為的說明沒有跟著切換');
   if (await s.locator('#tabbtn-notify').count() !== 0) problems.push('通知分頁應該已移除');

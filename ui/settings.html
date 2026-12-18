@@ -27,8 +27,17 @@ body{overflow-y:auto}
 /* 按鈕對齊輸入框，而不是對齊下方的說明文字 */
 .add-row>.btn{margin-top:27px}
 .add-row .field{flex:1;min-width:240px}
-.kb-push{display:flex;flex-direction:column;gap:6px;margin-top:6px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--warn) 40%,transparent);border-radius:var(--r-control);background:var(--warn-tint);font-size:13px}
-.kb-push pre{margin:0;padding:8px 10px;border-radius:4px;background:var(--surface);font-family:var(--font-mono);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.kb-sync{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13px;color:var(--ink-2)}
+.kb-sync .icon{width:14px;height:14px;flex:none}
+.kb-lock{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--r-control);background:transparent;color:var(--ink-2);cursor:pointer}
+.kb-lock:hover{background:var(--line)}
+.kb-lock.is-locked{color:var(--warn)}
+.kb-lock .icon,.kb-linked .icon{width:15px;height:15px}
+.kb-linked{display:inline-flex;align-items:center;color:var(--blue)}
+.kb-linked.is-offline{color:var(--ink-3)}
+.kb-actions .btn .icon{width:14px;height:14px}
+.key-box{display:flex;align-items:center;gap:10px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r-box);background:var(--surface)}
+.key-box b{flex:1;font-family:var(--font-mono);font-size:20px;letter-spacing:.06em;user-select:all}
 .kb-actions{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}
 /* 這一頁的主要按鈕都在右下角（儲存設定、對話框的確認），所以簡短通知改放右上角，不要蓋住按鈕 */
 .toast-stack{top:84px;bottom:auto}
@@ -56,6 +65,11 @@ body{overflow-y:auto}
 <symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/></symbol>
 <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 7.2v3.6M8 5v.2"/></symbol>
 <symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 2.2l6.2 11H1.8z"/><path d="M8 6.5v3M8 11.4v.2"/></symbol>
+<symbol id="i-link" viewBox="0 0 16 16"><path d="M6.8 9.2a2.8 2.8 0 0 0 4 0l2-2a2.8 2.8 0 0 0-4-4l-.8.8M9.2 6.8a2.8 2.8 0 0 0-4 0l-2 2a2.8 2.8 0 0 0 4 4l.8-.8"/></symbol>
+<symbol id="i-lock" viewBox="0 0 16 16"><path d="M3.5 7.5h9v6h-9zM5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5"/></symbol>
+<symbol id="i-unlock" viewBox="0 0 16 16"><path d="M3.5 7.5h9v6h-9zM5.5 7.5V5a2.5 2.5 0 0 1 4.8-1"/></symbol>
+<symbol id="i-download" viewBox="0 0 16 16"><path d="M8 2.5v8M4.8 7.5L8 10.5l3.2-3M2.5 10.5v3h11v-3"/></symbol>
+<symbol id="i-trash" viewBox="0 0 16 16"><path d="M2.5 4.5h11M6 4.5V2.5h4v2M4 4.5l.7 9h6.6l.7-9M6.6 7v4M9.4 7v4"/></symbol>
 <symbol id="i-upload" viewBox="0 0 16 16"><path d="M8 10.5V2.5M4.8 5.5L8 2.5l3.2 3M2.5 10.5v3h11v-3"/></symbol>
 <symbol id="i-file" viewBox="0 0 16 16"><path d="M4 1.8h5l3 3v9.4H4z"/><path d="M9 1.8v3h3"/></symbol>
 <symbol id="i-book" viewBox="0 0 16 16"><path d="M2.5 3h4a1.5 1.5 0 011.5 1.5V13a1.2 1.2 0 00-1.2-1.2H2.5zM13.5 3h-4A1.5 1.5 0 008 4.5V13a1.2 1.2 0 011.2-1.2h4.3z"/></symbol>
@@ -231,20 +245,80 @@ body{overflow-y:auto}
   </div>
 </div>
 
-<!-- 取回共享知識庫的可編輯複本 -->
-<div class="dialog-backdrop" id="dlg-clone" role="dialog" aria-modal="true" aria-labelledby="dlg-clone-t">
+<!-- 輸入維護金鑰：本機複本是解鎖；共享知識庫是取回可編輯的複本 -->
+<div class="dialog-backdrop" id="dlg-unlock" role="dialog" aria-modal="true" aria-labelledby="dlg-unlock-t">
   <div class="dialog" style="--dialog-w:600px">
-    <div class="dialog-head"><h3 id="dlg-clone-t">取得可編輯的複本</h3><button type="button" class="btn btn-ghost btn-icon btn-sm" data-close aria-label="關閉"><svg class="icon"><use href="#i-x"/></svg></button></div>
+    <div class="dialog-head"><h3 id="dlg-unlock-t">輸入維護金鑰</h3><button type="button" class="btn btn-ghost btn-icon btn-sm" data-close aria-label="關閉"><svg class="icon"><use href="#i-x"/></svg></button></div>
     <div class="dialog-body">
-      <p class="muted">共享知識庫是唯讀的。取回一份到這台電腦後，就可以用「加入我的知識庫」加內容。問答會改讀這份複本。</p>
-      <p class="muted">加進去的內容只在這台電腦上。要讓其他人看到，需要你自己推送到共享位置；Deska 不會代為推送，但會提醒你。</p>
-      <div class="field"><label class="label" for="clone-folder">放在哪個資料夾</label>
-        <div class="row"><input class="input mono" id="clone-folder" autocomplete="off" spellcheck="false"><button type="button" class="btn btn-secondary" id="clone-browse">選擇資料夾</button></div>
+      <p class="muted" id="unlock-intro"></p>
+      <div class="field" id="unlock-key-field"><label class="label" for="unlock-key">維護金鑰</label><input class="input mono" id="unlock-key" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX"><span class="hint">向分享這個知識庫的人索取。不分大小寫，連字號可以不打。</span></div>
+      <div id="unlock-clone">
+        <div class="field"><label class="label" for="unlock-folder">可編輯的複本放在哪個資料夾</label>
+          <div class="row"><input class="input mono" id="unlock-folder" autocomplete="off" spellcheck="false"><button type="button" class="btn btn-secondary" id="unlock-browse">選擇資料夾</button></div>
+        </div>
+        <label class="check"><input type="checkbox" id="unlock-trust"><span class="box"></span>這個共享位置由自己人維護，可以信任（git 拒絕讀取網路磁碟時才需要勾）</label>
       </div>
-      <label class="check"><input type="checkbox" id="clone-trust"><span class="box"></span>這個共享位置由自己人維護，可以信任（git 拒絕讀取網路磁碟時才需要勾）</label>
-      <div class="alert bad" id="clone-error" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="clone-error-text"></div></div>
+      <div class="alert bad" id="unlock-error" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="unlock-error-text"></div></div>
     </div>
-    <div class="dialog-foot"><button type="button" class="btn btn-secondary" data-close>取消</button><button type="button" class="btn btn-primary" id="clone-submit">取回複本</button></div>
+    <div class="dialog-foot"><button type="button" class="btn btn-secondary" data-close>取消</button><button type="button" class="btn btn-primary" id="unlock-submit">解鎖</button></div>
+  </div>
+</div>
+
+<!-- 分享：把本機知識庫放上共享資料夾 -->
+<div class="dialog-backdrop" id="dlg-share" role="dialog" aria-modal="true" aria-labelledby="dlg-share-t">
+  <div class="dialog" style="--dialog-w:600px">
+    <div class="dialog-head"><h3 id="dlg-share-t">分享知識庫</h3><button type="button" class="btn btn-ghost btn-icon btn-sm" data-close aria-label="關閉"><svg class="icon"><use href="#i-x"/></svg></button></div>
+    <div class="dialog-body">
+      <p class="muted">把「<span id="share-title"></span>」放上共享資料夾，其他人就能掛載來問答。完成後會給你一把維護金鑰：有金鑰的人才能加內容與推送，其他人只能讀。</p>
+      <div class="field"><label class="label" for="share-folder">共享資料夾</label>
+        <div class="row"><input class="input mono" id="share-folder" autocomplete="off" spellcheck="false" placeholder="例如 \\fileserver\share\kb"><button type="button" class="btn btn-secondary" id="share-browse">選擇資料夾</button></div>
+        <span class="hint">會建立：<span class="mono" id="share-path"></span></span>
+      </div>
+      <label class="check"><input type="checkbox" id="share-trust"><span class="box"></span>這個共享位置由自己人維護，可以信任（git 拒絕讀取網路磁碟時才需要勾）</label>
+      <div class="alert bad" id="share-error" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="share-error-text"></div></div>
+    </div>
+    <div class="dialog-foot"><button type="button" class="btn btn-secondary" data-close>取消</button><button type="button" class="btn btn-primary" id="share-submit">分享</button></div>
+  </div>
+</div>
+
+<!-- 維護金鑰只顯示這一次 -->
+<div class="dialog-backdrop" id="dlg-key" role="dialog" aria-modal="true" aria-labelledby="dlg-key-t">
+  <div class="dialog" style="--dialog-w:560px">
+    <div class="dialog-head"><h3 id="dlg-key-t">維護金鑰</h3><button type="button" class="btn btn-ghost btn-icon btn-sm" data-close aria-label="關閉"><svg class="icon"><use href="#i-x"/></svg></button></div>
+    <div class="dialog-body">
+      <p id="key-intro"></p>
+      <div class="key-box"><b id="key-value"></b><button type="button" class="btn btn-secondary btn-sm" id="key-copy">複製</button></div>
+      <div class="alert warn"><svg class="icon"><use href="#i-alert"/></svg><div>這把金鑰只顯示這一次，請現在記下來。交給要一起維護的人；只需要問答的人不用金鑰。</div></div>
+      <p class="muted">金鑰是防止誤改用的。對共享資料夾有寫入權限的人仍然可以繞過它，真正的權限請用共享資料夾的寫入權限控管。</p>
+      <p class="muted" id="key-mount" hidden>其他人要使用這個知識庫：在設定頁的「知識庫」加入這個路徑 <span class="mono" id="key-path"></span></p>
+    </div>
+    <div class="dialog-foot"><button type="button" class="btn btn-primary" data-close>我記下來了</button></div>
+  </div>
+</div>
+
+<!-- 推送前確認 -->
+<div class="dialog-backdrop" id="dlg-push" role="dialog" aria-modal="true" aria-labelledby="dlg-push-t">
+  <div class="dialog" style="--dialog-w:520px">
+    <div class="dialog-head"><h3 id="dlg-push-t">推送變更？</h3><button type="button" class="btn btn-ghost btn-icon btn-sm" data-close aria-label="關閉"><svg class="icon"><use href="#i-x"/></svg></button></div>
+    <div class="dialog-body">
+      <p>要把「<span id="push-title"></span>」的 <b id="push-count"></b> 筆變更推送到共享位置嗎？推送後，其他人就看得到這些內容。</p>
+      <p class="mono kb-path" id="push-origin"></p>
+      <div class="alert bad" id="push-error" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="push-error-text"></div></div>
+    </div>
+    <div class="dialog-foot"><button type="button" class="btn btn-secondary" data-close>先不要</button><button type="button" class="btn btn-primary" id="push-submit">推送</button></div>
+  </div>
+</div>
+
+<!-- 已解鎖（或沒有設金鑰）：可以換一把新的 -->
+<div class="dialog-backdrop" id="dlg-renew" role="dialog" aria-modal="true" aria-labelledby="dlg-renew-t">
+  <div class="dialog" style="--dialog-w:520px">
+    <div class="dialog-head"><h3 id="dlg-renew-t">維護金鑰</h3><button type="button" class="btn btn-ghost btn-icon btn-sm" data-close aria-label="關閉"><svg class="icon"><use href="#i-x"/></svg></button></div>
+    <div class="dialog-body">
+      <p id="renew-intro"></p>
+      <div class="alert warn" id="renew-warn"><svg class="icon"><use href="#i-alert"/></svg><div>換新之後，舊的金鑰立刻失效，其他維護者要用新的金鑰重新解鎖。</div></div>
+      <div class="alert bad" id="renew-error" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="renew-error-text"></div></div>
+    </div>
+    <div class="dialog-foot"><button type="button" class="btn btn-secondary" data-close>關閉</button><button type="button" class="btn btn-secondary" id="renew-submit">換一把新的金鑰</button></div>
   </div>
 </div>
 

@@ -131,6 +131,15 @@
       head.append(node('b', '', kb.title || kb.name || '（尚未取得名稱）'), node('span', 'tag', KIND_TEXT[kb.kind] || kb.kind));
       if (kb.name) head.appendChild(node('span', 'tag mono', kb.name));
       head.appendChild(node('span', 'status ' + (kb.problem ? 'bad' : kb.enabled ? 'ok' : ''), kb.problem ? '有問題' : kb.enabled ? '使用中' : '未掛載'));
+      const link = kb.link;
+      if (link) {
+        const linked = node('span', 'kb-linked' + (link.reachable === false ? ' is-offline' : ''));
+        linked.innerHTML = '<svg class="icon"><use href="#i-link"/></svg>';
+        linked.setAttribute('data-tip', (link.reachable === false ? '連不到共享位置：' : '已連結共享位置：') + link.origin);
+        linked.setAttribute('aria-label', '已連結共享位置');
+        head.appendChild(linked);
+      }
+      if (link || (kb.kind === 'shared' && !kb.problem)) head.appendChild(lockButton(kb));
       main.append(head, node('span', 'kb-path mono', kb.target));
       if (kb.problem) main.appendChild(node('span', 'hint', kb.problem));
       else if (kb.note) main.appendChild(node('span', 'hint', kb.note));
@@ -147,25 +156,32 @@
         }
         main.appendChild(line);
       }
-      if (kb.unpushed) main.appendChild(pushNotice(kb));
+      if (link) main.appendChild(syncLine(kb));
 
       const actions = node('div', 'kb-actions');
       if (kb.kind === 'shared' && !kb.problem) {
-        const clone = node('button', 'btn btn-secondary btn-sm', '取得可編輯的複本');
-        clone.type = 'button';
-        clone.addEventListener('click', () => openClone(kb));
-        actions.appendChild(clone);
+        actions.appendChild(action('btn-secondary', 'i-lock', kb.keyed ? '輸入金鑰來編輯' : '取得可編輯的複本', '', () => openUnlock(kb)));
+      }
+      if (link && link.behind > 0) {
+        const pull = action('btn-primary', 'i-download', '更新', link.busy || `取得共享位置的 ${link.behind} 筆新變更`, () => pullChanges(kb, pull));
+        if (link.busy) pull.setAttribute('aria-disabled', 'true');
+        actions.appendChild(pull);
+      }
+      if (link && link.ahead > 0) {
+        const locked = link.key === 'locked';
+        const push = action('btn-secondary', 'i-upload', '推送變更', locked ? '要先輸入維護金鑰才能推送' : `把 ${link.ahead} 筆變更推送到共享位置`, () => openPush(kb));
+        if (locked) push.setAttribute('aria-disabled', 'true');
+        actions.appendChild(push);
+      }
+      if (kb.kind === 'local' && kb.name && !kb.problem && !link) {
+        actions.appendChild(action('btn-secondary', 'i-upload', '分享', '放上共享資料夾，讓其他人也能使用', () => openShare(kb)));
       }
       const remove = node('button', 'btn btn-ghost btn-sm', '移除');
       remove.type = 'button';
       remove.setAttribute('data-tip', '只從清單移除，不會刪除知識庫的檔案');
       actions.appendChild(remove);
       if (kb.kind === 'local' && kb.name && !kb.problem) {
-        const erase = node('button', 'btn btn-danger btn-sm', '刪除');
-        erase.type = 'button';
-        erase.setAttribute('data-tip', '刪除整個知識庫資料夾（會先請你確認）');
-        erase.addEventListener('click', () => openDelete(kb));
-        actions.appendChild(erase);
+        actions.appendChild(action('btn-danger', 'i-trash', '刪除', '刪除整個知識庫資料夾（會先請你確認）', () => openDelete(kb)));
       }
 
       input.addEventListener('change', async () => {
@@ -184,23 +200,141 @@
     });
   }
 
-  // 尚未推送的提醒：寫出路徑與指令，由使用者自己執行。Deska 不代為推送。
-  function pushNotice(kb) {
-    const box = node('div', 'kb-push');
-    box.appendChild(node('span', '', `有 ${kb.unpushed.count} 筆變更尚未推送到共享位置。Deska 不會代為推送，請自行在終端機執行：`));
-    const commands = kb.unpushed.commands.join('\n');
-    box.appendChild(node('pre', '', commands));
-    const row = node('div', 'row');
-    const copy = node('button', 'btn btn-secondary btn-sm', '複製指令');
-    copy.type = 'button';
-    copy.addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(commands); SAM.toast('已複製指令'); }
-      catch (err) { SAM.toast('無法自動複製，請直接選取上面的文字複製', 7000); }
-    });
-    row.append(copy, node('span', 'hint', `共享位置：${kb.unpushed.origin}`));
-    box.appendChild(row);
-    return box;
+  function action(tone, icon, label, tip, onClick) {
+    const button = node('button', `btn ${tone} btn-sm`);
+    button.type = 'button';
+    button.innerHTML = `<svg class="icon"><use href="#${icon}"/></svg>`;
+    button.appendChild(node('span', '', label));
+    if (tip) button.setAttribute('data-tip', tip);
+    button.addEventListener('click', () => { if (button.getAttribute('aria-disabled') !== 'true') onClick(); });
+    return button;
   }
+
+  // 鎖：鎖著表示要輸入維護金鑰才能編輯；打開表示這台電腦可以加內容與推送。
+  function lockButton(kb) {
+    const open = kb.kind === 'local' && kb.link.key !== 'locked';
+    const button = node('button', 'kb-lock' + (open ? '' : ' is-locked'));
+    button.type = 'button';
+    button.innerHTML = `<svg class="icon"><use href="#${open ? 'i-unlock' : 'i-lock'}"/></svg>`;
+    const tip = kb.kind === 'shared' ? (kb.keyed ? '唯讀。輸入維護金鑰就能編輯' : '唯讀。取回可編輯的複本就能編輯')
+      : kb.link.key === 'locked' ? '還沒解鎖。輸入維護金鑰才能加內容與推送'
+        : kb.link.key === 'unlocked' ? '已解鎖：可以加內容與推送' : '這個共享位置沒有設定維護金鑰';
+    button.setAttribute('data-tip', tip);
+    button.setAttribute('aria-label', tip);
+    button.addEventListener('click', () => (open ? openRenew(kb) : openUnlock(kb)));
+    return button;
+  }
+
+  // 和共享位置的差距：幾筆還沒推送、共享位置有幾筆新的、連不連得上。
+  function syncLine(kb) {
+    const link = kb.link;
+    const line = node('div', 'kb-sync');
+    const parts = [];
+    if (link.behind > 0 && link.ahead > 0) parts.push(`本機與共享位置各自有新的變更（本機 ${link.ahead} 筆、共享位置 ${link.behind} 筆）`);
+    else if (link.behind > 0) parts.push(`共享位置有 ${link.behind} 筆新變更`);
+    else if (link.ahead > 0) parts.push(`有 ${link.ahead} 筆變更尚未推送`);
+    else parts.push('和共享位置一致');
+    if (link.reachable === false) parts.push('目前連不到共享位置，這是上次知道的狀態');
+    if (link.key === 'locked') parts.push('尚未解鎖');
+    line.appendChild(node('span', '', parts.join('；')));
+    return line;
+  }
+
+  function showKey(title, intro, key, path) {
+    el('dlg-key-t').textContent = title;
+    el('key-intro').textContent = intro;
+    el('key-value').textContent = key;
+    el('key-mount').hidden = !path;
+    el('key-path').textContent = path || '';
+    SAM.openDialog('dlg-key');
+  }
+  el('key-copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(el('key-value').textContent); SAM.toast('已複製金鑰'); }
+    catch (err) { SAM.toast('無法自動複製，請直接選取金鑰複製', 7000); }
+  });
+
+  // ---- 分享 ----
+
+  let shareTarget = null;
+
+  function sharePath() {
+    const folder = el('share-folder').value.trim().replace(/^"|"$/g, '');
+    if (!folder) return '';
+    if (/\.git$/i.test(folder)) return folder;
+    const slash = folder.includes('/') && !folder.includes('\\') ? '/' : '\\';
+    return folder.replace(/[\\/]+$/, '') + slash + shareTarget.name + '.git';
+  }
+  function openShare(kb) {
+    shareTarget = kb;
+    el('share-title').textContent = kb.title || kb.name;
+    el('share-folder').value = '';
+    el('share-path').textContent = '';
+    el('share-trust').checked = false;
+    showError('share', '');
+    SAM.openDialog('dlg-share');
+    el('share-folder').focus();
+  }
+  el('share-folder').addEventListener('input', () => { el('share-path').textContent = sharePath(); });
+  el('share-browse').addEventListener('click', async () => {
+    const picked = await Deska.call('kb_browse');
+    if (picked) { el('share-folder').value = picked; el('share-path').textContent = sharePath(); }
+  });
+  el('share-submit').addEventListener('click', () => busy(el('share-submit'), async () => {
+    const outcome = await Deska.call('kb_share', shareTarget.target, el('share-folder').value, el('share-trust').checked);
+    if (!outcome.ok) { showError('share', outcome.message); return; }
+    SAM.closeDialog(el('dlg-share'));
+    await refreshKnowledgeBases();
+    if (outcome.key) showKey('已分享，這是維護金鑰', `「${shareTarget.title || shareTarget.name}」已經放上共享資料夾。`, outcome.key, outcome.path);
+    else SAM.toast(outcome.message + '。這個共享位置原本就有內容，沿用它原本的維護金鑰。', 9000);
+  }));
+
+  // ---- 更新、推送 ----
+
+  async function pullChanges(kb, button) {
+    await busy(button, async () => {
+      const outcome = await Deska.call('kb_pull', kb.target);
+      SAM.toast(outcome.message, outcome.ok ? 5000 : 14000);
+      await refreshKnowledgeBases();
+    });
+  }
+
+  let pushTarget = null;
+  function openPush(kb) {
+    pushTarget = kb;
+    el('push-title').textContent = kb.title || kb.name;
+    el('push-count').textContent = String(kb.link.ahead);
+    el('push-origin').textContent = kb.link.origin;
+    showError('push', '');
+    SAM.openDialog('dlg-push');
+  }
+  el('push-submit').addEventListener('click', () => busy(el('push-submit'), async () => {
+    const outcome = await Deska.call('kb_push', pushTarget.target);
+    if (!outcome.ok) { showError('push', outcome.message); await refreshKnowledgeBases(); return; }
+    SAM.closeDialog(el('dlg-push'));
+    SAM.toast(outcome.message, 6000);
+    await refreshKnowledgeBases();
+  }));
+
+  // ---- 換一把新的維護金鑰 ----
+
+  let renewTarget = null;
+  function openRenew(kb) {
+    renewTarget = kb;
+    const has = kb.link.key === 'unlocked';
+    el('renew-intro').textContent = has ? '這台電腦已經解鎖，可以加內容與推送。金鑰外流或有人不再維護時，可以換一把新的。'
+      : '這個共享位置還沒有設定維護金鑰，現在任何取得複本的人都能推送。可以替它設定一把。';
+    el('renew-warn').hidden = !has;
+    el('renew-submit').textContent = has ? '換一把新的金鑰' : '設定維護金鑰';
+    showError('renew', '');
+    SAM.openDialog('dlg-renew');
+  }
+  el('renew-submit').addEventListener('click', () => busy(el('renew-submit'), async () => {
+    const outcome = await Deska.call('kb_key_new', renewTarget.target);
+    if (!outcome.ok) { showError('renew', outcome.message); return; }
+    SAM.closeDialog(el('dlg-renew'));
+    await refreshKnowledgeBases();
+    showKey('新的維護金鑰', '舊的金鑰已經失效。', outcome.key, '');
+  }));
 
   // ---- 建立新的知識庫 ----
 
@@ -300,26 +434,38 @@
     await refreshKnowledgeBases();
   }));
 
-  // ---- 取回共享知識庫的可編輯複本 ----
+  // ---- 輸入維護金鑰：本機複本是解鎖；共享知識庫是取回可編輯的複本 ----
 
-  let cloneTarget = null;
+  let unlockTarget = null;
 
-  function openClone(kb) {
-    cloneTarget = kb;
-    el('clone-folder').value = kb.cloneFolder || '';
-    el('clone-trust').checked = false;
-    showError('clone', '');
-    SAM.openDialog('dlg-clone');
+  function openUnlock(kb) {
+    unlockTarget = kb;
+    const shared = kb.kind === 'shared';
+    const needsKey = shared ? Boolean(kb.keyed) : true;
+    el('dlg-unlock-t').textContent = needsKey ? '輸入維護金鑰' : '取得可編輯的複本';
+    el('unlock-intro').textContent = shared
+      ? (needsKey ? '這個共享知識庫是唯讀的。輸入維護金鑰後，會取回一份可編輯的複本到這台電腦，之後就能加內容；問答會改讀這份複本。'
+        : '這個共享知識庫是唯讀的，而且沒有設定維護金鑰。取回一份到這台電腦後，就可以加內容；問答會改讀這份複本。')
+      : '這個共享知識庫有維護金鑰。輸入之後，這台電腦才能加內容與推送。';
+    el('unlock-key-field').hidden = !needsKey;
+    el('unlock-clone').hidden = !shared;
+    el('unlock-key').value = '';
+    el('unlock-folder').value = kb.cloneFolder || '';
+    el('unlock-trust').checked = false;
+    el('unlock-submit').textContent = shared ? (needsKey ? '解鎖並取回複本' : '取回複本') : '解鎖';
+    showError('unlock', '');
+    SAM.openDialog('dlg-unlock');
+    if (needsKey) el('unlock-key').focus();
   }
 
-  el('clone-browse').addEventListener('click', async () => {
+  el('unlock-browse').addEventListener('click', async () => {
     const picked = await Deska.call('kb_browse');
-    if (picked) el('clone-folder').value = picked;
+    if (picked) el('unlock-folder').value = picked;
   });
-  el('clone-submit').addEventListener('click', () => busy(el('clone-submit'), async () => {
-    const outcome = await Deska.call('kb_clone', cloneTarget.target, el('clone-folder').value, el('clone-trust').checked);
-    if (!outcome.ok) { showError('clone', outcome.message); return; }
-    SAM.closeDialog(el('dlg-clone'));
+  el('unlock-submit').addEventListener('click', () => busy(el('unlock-submit'), async () => {
+    const outcome = await Deska.call('kb_unlock', unlockTarget.target, el('unlock-key').value, el('unlock-folder').value, el('unlock-trust').checked);
+    if (!outcome.ok) { showError('unlock', outcome.message); return; }
+    SAM.closeDialog(el('dlg-unlock'));
     SAM.toast(outcome.message, 6000);
     await refreshKnowledgeBases();
   }));
@@ -374,6 +520,8 @@
   el('open-add').addEventListener('click', () => Deska.call('open_add'));
   el('open-progress').addEventListener('click', () => Deska.call('open_add'));
   Deska.on('ingest-summary', showIngest);
+  // 背景連到共享位置查到新的狀態（例如有人推送了新變更）：重畫清單。
+  Deska.on('kb-changed', () => refreshKnowledgeBases());
   el('menu-toggle').addEventListener('change', async () => {
     const status = await Deska.call('context_menu', el('menu-toggle').checked);
     showContextMenu(status);

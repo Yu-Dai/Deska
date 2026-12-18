@@ -226,10 +226,13 @@ def targets() -> list[dict[str, Any]]:
         raise IngestError(error)
     result = []
     for item in found:
+        link = kbmanager.link_state(item.target) if item.kind == "local" and not item.problem else None
         if item.kind != "local":
-            reason = "共享知識庫是唯讀的。要加入內容，請先到設定頁的「知識庫」，在這個知識庫按「取得可編輯的複本」"
+            reason = "共享知識庫是唯讀的。要加入內容，請先到設定頁的「知識庫」，在這個知識庫按鎖的圖示取得可編輯的複本"
         elif item.problem:
             reason = item.problem
+        elif link and link["key"] == "locked":
+            reason = "這個共享知識庫要有維護金鑰才能加入內容。請到設定頁的「知識庫」，在這個知識庫按鎖的圖示輸入金鑰"
         else:
             reason = writable_check(item.target)
         result.append({"name": item.name, "title": item.title or item.name, "target": item.target, "kind": item.kind,
@@ -990,6 +993,7 @@ class IngestManager:
                 shutil.rmtree(paths.ingest_dir() / "work" / earlier.id, ignore_errors=True)
                 del self._jobs[earlier.id]
                 return
+        self._sync_before_work(job)
         job.branch = f"deska/ingest-{job.id}"
         job.worktree = str(paths.ingest_dir() / "wt" / job.id)
         Path(job.worktree).parent.mkdir(parents=True, exist_ok=True)
@@ -999,6 +1003,27 @@ class IngestManager:
         if code != 0:
             job.worktree, job.branch = "", ""
             raise IngestError(f"無法建立獨立的工作區：{output[-300:]}")
+
+    def _sync_before_work(self, job: Job) -> None:
+        """連著共享位置的知識庫：開始前先看共享位置有沒有別人推送的新變更，有就先取得，免得兩邊各做各的。
+        連不上共享位置時照常開始（離線也要能入庫）。"""
+        if kbmanager.link_state(job.kb_root) is None:
+            return
+        seen = kbmanager.check_remote(job.kb_root)
+        if seen is None or not seen["reachable"]:
+            return
+        if seen["key"] == "locked":
+            raise IngestError("這個共享知識庫要有維護金鑰才能加入內容。請到設定頁的「知識庫」，在這個知識庫按鎖的圖示輸入金鑰")
+        if seen["behind"] == 0:
+            return
+        if seen["ahead"] > 0:
+            raise IngestError(f"本機與共享位置各自有新的變更（本機 {seen['ahead']} 筆、共享位置 {seen['behind']} 筆），要先合併才能繼續。"
+                              "請到設定頁的「知識庫」，在這個知識庫按「更新」")
+        self._progress(job, f"先取得共享位置的 {seen['behind']} 筆新變更")
+        pulled = kbmanager.pull(job.kb_root)
+        if not pulled.ok:
+            raise IngestError(f"共享位置有 {seen['behind']} 筆新變更，但沒有取得成功：{pulled.message[-300:]}")
+        job.messages.append(f"開始前先取得了共享位置的 {seen['behind']} 筆新變更。")
 
     def _head(self, root: str) -> str:
         return git(root, "rev-parse", "HEAD")[1].strip()

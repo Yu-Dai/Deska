@@ -123,7 +123,7 @@ def remove(target: str) -> KbResult:
     return _run("mount", "remove", target)
 
 
-# ---- 建立知識庫、取得共享知識庫的可編輯複本、尚未推送的提醒 ----
+# ---- 建立知識庫、取得共享知識庫的可編輯複本 ----
 
 CONFIDENTIALITY_LEVELS = ("public", "internal", "confidential")
 _SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -208,6 +208,101 @@ def clone_shared(remote: str, folder: str, trust: bool = False) -> KbResult:
             add(remote, trust)
         return KbResult(False, f"複本已取回到 {target}，但沒有掛載成功：{mounted.message}")
     return KbResult(True, str(target))
+
+
+# ---- 共享：分享、更新、推送、維護金鑰 ----
+
+_KEY_LINE = re.compile(r"^(?:新的)?維護金鑰：(\S+)$", re.MULTILINE)
+_UNTRUSTED_MARK = "git 拒絕讀取這個位置的儲存庫"
+
+
+def _in(root: str, *args: str) -> KbResult:
+    return _run("--kb", root, *args)
+
+
+def link_state(root: str) -> dict | None:
+    """這個本機知識庫和共享位置的關係，只看本機已知的狀態（不連共享資料夾，很快，離線也能用）。沒有共享位置回傳 None。
+    key：none 沒有維護金鑰、unlocked 已解鎖、locked 要輸入金鑰才能入庫與推送。"""
+    code, origin = _git("-C", root, "remote", "get-url", "origin")
+    if code != 0 or not origin:
+        return None
+    ahead = behind = 0
+    code, counts = _git("-C", root, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
+    if code == 0 and len(counts.split()) == 2:
+        ahead, behind = (int(part) for part in counts.split())
+    required = _git("-C", root, "config", "--local", "--get", "kb.maintainRequired")[1] == "true"
+    unlocked = _git("-C", root, "config", "--local", "--get", "kb.maintainUnlocked")[0] == 0
+    return {"origin": origin, "ahead": ahead, "behind": behind, "reachable": None, "error": "",
+            "key": "none" if not required else "unlocked" if unlocked else "locked"}
+
+
+def check_remote(root: str) -> dict | None:
+    """連到共享位置看最新的狀態（會比較慢，共享資料夾連不上時要等到逾時）。沒有共享位置回傳 None。"""
+    result = _in(root, "remote", "--json")
+    if not result.ok:
+        return None
+    try:
+        info = json.loads(result.message.splitlines()[-1])
+    except (ValueError, IndexError):
+        return None
+    if not info.get("origin"):
+        return None
+    return {"origin": info["origin"], "ahead": int(info.get("ahead") or 0), "behind": int(info.get("behind") or 0),
+            "reachable": bool(info.get("reachable")), "error": str(info.get("error") or ""), "key": str(info.get("key") or "none")}
+
+
+def share_target(folder: str, name: str) -> str:
+    """共享位置的慣例路徑：<共享資料夾>/<代號>.git。使用者已經填到 .git 結尾就照用。"""
+    folder = folder.strip().strip('"')
+    if not folder:
+        return ""
+    return folder if folder.lower().endswith(".git") else str(Path(folder) / f"{name}.git")
+
+
+def share(root: str, folder: str, trust: bool = False) -> tuple[KbResult, str]:
+    """第一次把本機知識庫放上共享資料夾。回傳（結果, 維護金鑰）；金鑰只有這一次拿得到。"""
+    kb = find_local(root)
+    if kb is None or not kb.name:
+        return KbResult(False, "找不到這個本機知識庫，可能已經被移除"), ""
+    target = share_target(folder, kb.name)
+    if not target:
+        return KbResult(False, "請選擇共享資料夾"), ""
+    result = _in(root, "share", target)
+    if not result.ok and trust and _UNTRUSTED_MARK in result.message:
+        # git 以無法確認擁有者為由拒絕（常見於網路磁碟機）：使用者勾了信任，就把位置加進信任清單再做一次。
+        for place in (target, str(Path(target).parent)):
+            if Path(place).exists() and _run("trust", place).ok:
+                break
+        result = _in(root, "share", target)
+    if not result.ok:
+        return result, ""
+    found = _KEY_LINE.search(result.message)
+    return KbResult(True, target), found.group(1) if found else ""
+
+
+def push(root: str) -> KbResult:
+    return _in(root, "push")
+
+
+def pull(root: str) -> KbResult:
+    return _in(root, "pull")
+
+
+def unlock(root: str, key: str) -> KbResult:
+    return _in(root, "unlock", key.strip())
+
+
+def key_check(remote: str, key: str) -> KbResult:
+    return _run("key", "check", remote, key.strip())
+
+
+def renew_key(root: str) -> tuple[KbResult, str]:
+    """換一把新的維護金鑰（或替還沒有金鑰的共享位置設定第一把）。回傳（結果, 新金鑰）。"""
+    result = _in(root, "key", "new")
+    found = _KEY_LINE.search(result.message) if result.ok else None
+    if result.ok and not found:
+        return KbResult(False, f"金鑰已經更換，但讀不到新的金鑰：{result.message}"), ""
+    return result, found.group(1) if found else ""
 
 
 def kb_command(*args: str) -> str:

@@ -24,6 +24,7 @@ log = logging.getLogger("deska")
 
 # 右鍵多選時，最後一個檔案到了之後等這麼久沒有新的，才當成整批到齊、可以送出。
 RECEIVE_SETTLE_SECONDS = 5.0
+REMOTE_CHECK_SECONDS = 60.0  # 同一個知識庫多久才再連一次共享位置看有沒有更新
 WINDOW_INPUT = "input"
 WINDOW_ORB = "orb"
 WINDOW_VIEWER = "viewer"
@@ -89,6 +90,10 @@ class ShellCore:
         self._add_arrived_at = 0.0
         self._add_arrived = 0
         self._ingest_states: dict[str, str] = {}
+        # 連到共享位置查到的最新狀態（知識庫資料夾 → 狀態）與上次查的時間。查詢在背景做，設定頁不用等。
+        self._remote_seen: dict[str, dict[str, Any]] = {}
+        self._remote_checked: dict[str, float] = {}
+        self._remote_lock = threading.Lock()
         self._ingest_step: tuple[str, str] = ("", "")
         self._stop = threading.Event()
         self.catalog_check_seconds = CATALOG_CHECK_SECONDS
@@ -458,8 +463,7 @@ class ShellCore:
             ok, message = self.ingest.merge(job_id)
             pending = kbmanager.unpushed(root) if ok and root else None
             if pending:
-                message += (f"\n這個知識庫有 {pending['count']} 筆變更尚未推送到共享位置。Deska 不會代為推送，請自行在終端機執行：\n"
-                            + "\n".join(pending["commands"]))
+                message += f"\n這個知識庫有 {pending['count']} 筆變更尚未推送到共享位置。要讓其他人看到，請到設定頁的「知識庫」按「推送變更」。"
         elif action == "discard":
             ok, message = self.ingest.discard(job_id)
         else:
@@ -574,8 +578,10 @@ class ShellCore:
         listed = []
         for kb in found:
             item = kb.as_dict()
-            # 本機知識庫若連著共享位置，提醒有幾筆變更還沒推送。Deska 不代為推送。
-            item["unpushed"] = kbmanager.unpushed(kb.target) if kb.kind == "local" and not kb.problem else None
+            # 本機知識庫若連著共享位置：有幾筆還沒推送、共享位置有沒有新變更、維護金鑰解鎖了沒。
+            item["link"] = self._link(kb.target) if kb.kind == "local" and not kb.problem else None
+            # 共享知識庫有沒有設維護金鑰（有的話要輸入金鑰才能取回可編輯的複本）。
+            item["keyed"] = kb.kind == "shared" and not kb.problem and (Path(kb.target) / "kb-maintain.json").exists()
             item["cloneFolder"] = kbmanager.default_folder(kb.name) if kb.kind == "shared" else ""
             item["sources"] = None if kb.problem else sourcelist.summary(kb)
             listed.append(item)
@@ -651,12 +657,97 @@ class ShellCore:
             outcome["message"] = f"已建立知識庫：{result.message}"
         return outcome
 
-    def kb_clone(self, remote: str, folder: str, trust: bool) -> dict[str, Any]:
-        result = kbmanager.clone_shared(str(remote), str(folder or ""), bool(trust))
-        outcome = self._kb_change(result)
-        if result.ok:
-            outcome["message"] = f"已取回可編輯的複本：{result.message}"
+    # ---- 共享：分享、更新、推送、維護金鑰 ----
+
+    def _link(self, root: str) -> dict[str, Any] | None:
+        """本機知識庫和共享位置的關係。先給本機已知的狀態，同時在背景連共享位置查最新的，查到再通知設定頁。"""
+        state = kbmanager.link_state(root)
+        if state is None:
+            return None
+        with self._remote_lock:
+            seen = self._remote_seen.get(root)
+            stale = time.time() - self._remote_checked.get(root, 0.0) > REMOTE_CHECK_SECONDS
+            if stale:
+                self._remote_checked[root] = time.time()
+        if seen and seen["origin"] == state["origin"]:
+            state["reachable"], state["error"] = seen["reachable"], seen["error"]
+        if stale:
+            threading.Thread(target=self._check_remote, args=(root,), name="deska-remote-check", daemon=True).start()
+        state["busy"] = self._kb_busy(root)
+        return state
+
+    def _check_remote(self, root: str) -> None:
+        seen = kbmanager.check_remote(root)
+        with self._remote_lock:
+            before = self._remote_seen.get(root)
+            if seen is None:
+                self._remote_seen.pop(root, None)
+            else:
+                self._remote_seen[root] = seen
+        if seen != before:
+            self.ui.emit(WINDOW_SETTINGS, "kb-changed", {})
+
+    def _forget_remote(self, root: str) -> None:
+        with self._remote_lock:
+            self._remote_checked.pop(root, None)
+
+    def _kb_busy(self, root: str) -> str:
+        """有整理中或等確認的工作時，先不讓更新：那些工作是從目前的版本開始做的，更新後就合併不進去。"""
+        busy = any(job["kb_root"] == root and job["state"] not in ingest.FINAL_STATES for job in self.ingest.jobs())
+        return "這個知識庫有整理中或等待確認的工作。請先到「查看整理進度」完成合併或放棄，再回來更新" if busy else ""
+
+    def kb_share(self, target: str, folder: str, trust: bool) -> dict[str, Any]:
+        result, key = kbmanager.share(str(target), str(folder or ""), bool(trust))
+        self._forget_remote(str(target))
+        if not result.ok:
+            return {"ok": False, "message": result.message}
+        return {"ok": True, "message": f"已分享到：{result.message}", "path": result.message, "key": key}
+
+    def kb_push(self, target: str) -> dict[str, Any]:
+        result = kbmanager.push(str(target))
+        self._forget_remote(str(target))
+        return {"ok": result.ok, "message": result.message}
+
+    def kb_pull(self, target: str) -> dict[str, Any]:
+        blocked = self._kb_busy(str(target))
+        if blocked:
+            return {"ok": False, "message": blocked}
+        result = kbmanager.pull(str(target))
+        self._forget_remote(str(target))
+        # 內容換了：重啟知識庫服務，問答才讀得到新的頁面。
+        return self._kb_change(result)
+
+    def kb_unlock(self, target: str, key: str, folder: str = "", trust: bool = False) -> dict[str, Any]:
+        """輸入維護金鑰。本機複本：解鎖。共享知識庫：金鑰對了就取回可編輯的複本並解鎖。"""
+        target, key = str(target), str(key or "")
+        found, error = kbmanager.list_knowledge_bases()
+        kb = next((item for item in found if item.target == target), None)
+        if kb is None:
+            return {"ok": False, "message": error or "找不到這個知識庫"}
+        if kb.kind == "local":
+            result = kbmanager.unlock(target, key)
+            self._forget_remote(target)
+            return {"ok": result.ok, "message": result.message}
+        keyed = (Path(target) / "kb-maintain.json").exists()
+        if keyed:
+            checked = kbmanager.key_check(target, key)
+            if not checked.ok:
+                return {"ok": False, "message": checked.message}
+        cloned = kbmanager.clone_shared(target, str(folder or ""), bool(trust))
+        outcome = self._kb_change(cloned)
+        if not cloned.ok:
+            return outcome
+        outcome["message"] = f"已取回可編輯的複本：{cloned.message}"
+        if keyed:
+            unlocked = kbmanager.unlock(cloned.message, key)
+            if not unlocked.ok:
+                outcome["message"] += f"\n但解鎖沒有成功，請在這個知識庫再輸入一次金鑰：{unlocked.message}"
         return outcome
+
+    def kb_key_new(self, target: str) -> dict[str, Any]:
+        result, key = kbmanager.renew_key(str(target))
+        self._forget_remote(str(target))
+        return {"ok": result.ok, "message": "" if result.ok else result.message, "key": key}
 
     def kb_delete_info(self, target: str) -> dict[str, Any]:
         info = kbmanager.delete_info(str(target))

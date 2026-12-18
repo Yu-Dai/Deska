@@ -53,8 +53,9 @@
   ];
   const knowledgeBases = [
     { name: 'sample-uart', kind: 'local', target: 'D:\\kb\\sample-kb', title: 'DB1 UART 範例知識庫', confidentiality: 'public', enabled: true, problem: '', note: '', sources: { count: 4, pages: 9, last: '2026-12-17' },
-      unpushed: { count: 3, origin: '\\\\fileserver\\share\\kb\\sample-uart.git', path: 'D:\\kb\\sample-kb', commands: ['cd /d "D:\\kb\\sample-kb"', '"C:\\Deska\\_internal\\runtime\\node\\node.exe" "C:\\Deska\\_internal\\runtime\\llm-wiki\\src\\cli\\kb.js" push'] } },
-    { name: 'touch-driver', kind: 'shared', target: '\\\\fileserver\\share\\kb\\touch-driver.git', title: '觸控驅動移植', confidentiality: 'internal', enabled: false, problem: '', note: '', cloneFolder: 'C:\\Users\\sam\\Deska\\知識庫\\touch-driver' },
+      link: { origin: '\\\\fileserver\\share\\kb\\sample-uart.git', ahead: 3, behind: 2, reachable: true, error: '', key: 'unlocked', busy: '' } },
+    { name: 'touch-driver', kind: 'shared', target: '\\\\fileserver\\share\\kb\\touch-driver.git', title: '觸控驅動移植', confidentiality: 'internal', enabled: false, problem: '', note: '', keyed: true, cloneFolder: 'C:\\Users\\sam\\Deska\\知識庫\\touch-driver' },
+    { name: 'boot-notes', kind: 'local', target: 'D:\\kb\\boot-notes', title: '開機流程筆記', confidentiality: 'internal', enabled: true, problem: '', note: '', sources: { count: 1, pages: 2, last: '2026-12-10' }, link: null },
     { name: '', kind: 'shared', target: '\\\\fileserver\\share\\kb\\old.git', title: '', confidentiality: '', enabled: true, problem: '找不到這個路徑（共享資料夾連不上，或路徑錯誤）', note: '' },
   ];
   const state = {
@@ -160,12 +161,28 @@
       knowledgeBases.push({ name: form.name, kind: 'local', target: form.folder, title: form.title, confidentiality: form.confidentiality, enabled: true, problem: '', note: '' });
       return { ok: true, message: '已建立知識庫', path: form.folder };
     },
-    kb_clone: async (remote, folder) => { const kb = knowledgeBases.find((item) => item.target === remote); Object.assign(kb, { kind: 'local', target: folder, enabled: true, cloneFolder: '' }); return { ok: true, message: `已取回可編輯的複本：${folder}` }; },
+    kb_unlock: async (target, key, folder) => {
+      const kb = knowledgeBases.find((item) => item.target === target);
+      if ((kb.kind === 'local' || kb.keyed) && key.replace(/[^a-z0-9]/gi, '').toUpperCase() !== 'ABCDEFGHJKMNPQRS') return { ok: false, message: '[錯誤] 維護金鑰不對\n  下一步：確認金鑰有沒有打錯；金鑰可能已經換過，請向分享這個知識庫的人要新的' };
+      if (kb.kind === 'local') { kb.link.key = 'unlocked'; return { ok: true, message: '已解鎖。這個工作複本現在可以入庫與推送。' }; }
+      Object.assign(kb, { kind: 'local', target: folder, enabled: true, cloneFolder: '', keyed: false, link: { origin: target, ahead: 0, behind: 0, reachable: true, error: '', key: 'unlocked', busy: '' } });
+      return { ok: true, message: `已取回可編輯的複本：${folder}` };
+    },
+    kb_share: async (target, folder) => {
+      if (!folder.trim()) return { ok: false, message: '請選擇共享資料夾' };
+      const kb = knowledgeBases.find((item) => item.target === target);
+      const path = folder.replace(/[\\/]+$/, '') + '\\' + kb.name + '.git';
+      kb.link = { origin: path, ahead: 0, behind: 0, reachable: true, error: '', key: 'unlocked', busy: '' };
+      return { ok: true, message: `已分享到：${path}`, path, key: 'ABCD-EFGH-JKMN-PQRS' };
+    },
+    kb_push: async (target) => { const kb = knowledgeBases.find((item) => item.target === target); if (kb.link.behind > 0) return { ok: false, message: `[錯誤] 共享位置有 ${kb.link.behind} 筆別人推送的新變更，要先取得才能推送` }; const count = kb.link.ahead; kb.link.ahead = 0; return { ok: true, message: `已推送 ${count} 筆變更到：${kb.link.origin}` }; },
+    kb_pull: async (target) => { const kb = knowledgeBases.find((item) => item.target === target); const count = kb.link.behind; kb.link.behind = 0; return { ok: true, message: `已取得 ${count} 筆新變更，現在與共享位置一致。` }; },
+    kb_key_new: async () => ({ ok: true, message: '', key: 'WXYZ-2345-6789-ABCD' }),
     open_path: async () => true,
     source_remove_info: async (target, name) => ({ ok: true, name, confirm: name.split('/').pop(), title: 'DB1 UART 範例知識庫', sole: ['gpio/pin-mux', 'gpio/summary'], shared: ['guide/bringup'] }),
     source_remove: async (target, name, typed) => (typed.trim() === name.split('/').pop()
       ? { ok: true, message: '已開始移除，進度在「整理進度」視窗。' } : { ok: false, message: `輸入的檔名不對。要移除請輸入：${name.split('/').pop()}` }),
-    kb_delete_info: async (target) => { const kb = knowledgeBases.find((item) => item.target === target); return { ok: true, name: kb.name, title: kb.title, path: kb.target, pages: 12, sources: 5, unpushed: kb.unpushed || null, recycle: true, blocked: '' }; },
+    kb_delete_info: async (target) => { const kb = knowledgeBases.find((item) => item.target === target); return { ok: true, name: kb.name, title: kb.title, path: kb.target, pages: 12, sources: 5, unpushed: kb.name === 'sample-uart' ? { count: 3 } : null, recycle: true, blocked: '' }; },
     kb_delete: async (target, typed) => { const index = knowledgeBases.findIndex((item) => item.target === target); if (typed !== knowledgeBases[index].name) return { ok: false, message: '輸入的代號不對' }; const [gone] = knowledgeBases.splice(index, 1); return { ok: true, message: `已刪除「${gone.title}」，資料夾在資源回收筒，需要時可以還原` }; },
     context_menu: async (enable) => { if (typeof enable === 'boolean') state.menu = enable; return { supported: true, installed: !!state.menu, error: '' }; },
     open_add: async () => {},

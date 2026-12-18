@@ -1,6 +1,7 @@
 """建立知識庫、取回共享知識庫的可編輯複本、尚未推送的提醒。用真的 kb 與 git。"""
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -90,6 +91,11 @@ def test_clone_shared_swaps_mount_and_reports_unpushed(tmp_path):
     assert result.ok, result.message
     after, _ = kbmanager.list_knowledge_bases()
     assert [(kb.kind, kb.target) for kb in after] == [("local", str(copy))], "掛載換成本機複本，共享的那筆拿掉"
+    # 共享位置有維護金鑰：剛取回的複本還沒解鎖，不能加內容
+    locked = ingest.targets()[0]
+    assert locked["writable"] is False and "維護金鑰" in locked["reason"]
+    key = re.search(r"^維護金鑰：(\S+)$", shared.stdout, re.MULTILINE).group(1)
+    assert kbmanager.unlock(str(copy), key).ok
     assert ingest.targets()[0]["writable"] is True
     assert kbmanager.unpushed(str(copy)) is None, "剛取回時沒有未推送的變更"
 
@@ -172,3 +178,113 @@ def test_shell_blocks_delete_while_ingest_is_pending_and_restarts_service(tmp_pa
         assert not root.exists() and api.kb_list() == {"ok": True, "knowledgeBases": []}
     finally:
         core.shutdown()
+
+
+# ---- 共享：分享、解鎖、推送、更新 ----
+
+def commit(root: Path, name: str) -> None:
+    (root / "SCHEMA.md").write_text(f"{name}\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(root), "commit", "-qam", name], check=True)
+
+
+def test_share_gives_a_key_and_others_need_it_to_edit(tmp_path):
+    from test_shellcore import FakeUi
+
+    from deska.bridge import Api
+    from deska.ingest import Job, STATE_READY
+    from deska.shellcore import ShellCore
+
+    kbmanager.set_git_identity("Sam", "sam@example.invalid")
+    mine = Path(kbmanager.create(**form(folder=str(tmp_path / "mine"))).message)
+    share = tmp_path / "share"
+    share.mkdir()
+    core = ShellCore(FakeUi())
+    api = Api(core)
+    try:
+        listed = api.kb_list()["knowledgeBases"][0]
+        assert listed["link"] is None, "還沒分享：沒有連結"
+        assert not api.kb_share(str(mine), "")["ok"]
+
+        shared = api.kb_share(str(mine), str(share))
+        remote = share / "uart-notes.git"
+        assert shared["ok"] and shared["path"] == str(remote) and re.fullmatch(r"[A-Z2-9]{4}(-[A-Z2-9]{4}){3}", shared["key"]), shared
+        key = shared["key"]
+        link = api.kb_list()["knowledgeBases"][0]["link"]
+        assert (link["origin"], link["ahead"], link["behind"], link["key"]) == (str(remote), 0, 0, "unlocked")
+        again = api.kb_share(str(mine), str(share))
+        assert not again["ok"] and "已經設定共享位置" in again["message"]
+
+        # 另一個人：先只掛載共享位置（唯讀），鎖著
+        assert kbmanager.remove(str(mine)).ok
+        assert kbmanager.add(str(remote)).ok
+        entry = api.kb_list()["knowledgeBases"][0]
+        assert entry["kind"] == "shared" and entry["keyed"] is True and entry["link"] is None
+        copy = tmp_path / "home" / "知識庫" / "uart-notes"
+        wrong = api.kb_unlock(str(remote), "AAAA-AAAA-AAAA-AAAA", str(copy))
+        assert not wrong["ok"] and "維護金鑰不對" in wrong["message"] and not copy.exists(), "金鑰不對：不取回複本"
+        opened = api.kb_unlock(str(remote), key.lower(), str(copy))
+        assert opened["ok"] and "已取回可編輯的複本" in opened["message"], opened
+        entry = api.kb_list()["knowledgeBases"][0]
+        assert entry["kind"] == "local" and entry["link"]["key"] == "unlocked"
+        assert ingest.targets()[0]["writable"] is True
+
+        # 他加了內容：顯示尚未推送，推送後歸零
+        commit(copy, "乙的修改")
+        assert api.kb_list()["knowledgeBases"][0]["link"]["ahead"] == 1
+        pushed = api.kb_push(str(copy))
+        assert pushed["ok"] and "已推送 1 筆變更" in pushed["message"], pushed
+        assert api.kb_list()["knowledgeBases"][0]["link"]["ahead"] == 0
+
+        # 原本分享的人（代號相同不能同時掛載，以下直接用資料夾操作）：檢查會發現共享位置有新變更；有等確認的工作時不能更新
+        seen = kbmanager.check_remote(str(mine))
+        assert (seen["behind"], seen["ahead"], seen["reachable"], seen["key"]) == (1, 0, True, "unlocked")
+        assert kbmanager.link_state(str(mine))["behind"] == 1, "連過一次之後，離線也知道有新變更"
+        core.ingest._jobs["j1"] = Job(id="j1", kb_name="uart-notes", kb_title="UART 筆記", kb_root=str(mine), inputs=[], mode="fast", state=STATE_READY)
+        blocked = api.kb_pull(str(mine))
+        assert not blocked["ok"] and "整理中或等待確認" in blocked["message"]
+        core.ingest._jobs.clear()
+        pulled = api.kb_pull(str(mine))
+        assert pulled["ok"] and "已取得 1 筆新變更" in pulled["message"], pulled
+        assert (mine / "SCHEMA.md").read_text(encoding="utf-8") == "乙的修改\n"
+
+        # 換金鑰：乙的解鎖失效，不能推送也不能加內容，輸入新的才行
+        renewed = api.kb_key_new(str(mine))
+        assert renewed["ok"] and renewed["key"] != key
+        commit(copy, "乙又改了")
+        refused = api.kb_push(str(copy))
+        assert not refused["ok"] and "要有維護金鑰才能推送" in refused["message"]
+        entry = api.kb_list()["knowledgeBases"][0]
+        assert entry["link"]["key"] == "locked"
+        target = ingest.targets()[0]
+        assert target["writable"] is False and "鎖的圖示" in target["reason"]
+        assert not api.kb_unlock(str(copy), key)["ok"]
+        assert api.kb_unlock(str(copy), renewed["key"])["ok"]
+        assert api.kb_push(str(copy))["ok"]
+    finally:
+        core.shutdown()
+
+
+def test_ingest_pulls_shared_changes_before_starting(tmp_path):
+    kbmanager.set_git_identity("Sam", "sam@example.invalid")
+    mine = Path(kbmanager.create(**form(folder=str(tmp_path / "mine"))).message)
+    result, key = kbmanager.share(str(mine), str(tmp_path / "share"))
+    assert result.ok and key
+    other = tmp_path / "other"
+    node, kb_cli = shutil.which("node"), str(WIKI / "src" / "cli" / "kb.js")
+    subprocess.run([node, kb_cli, "clone", result.message, str(other)], check=True, capture_output=True)
+    assert kbmanager.unlock(str(other), key).ok
+    commit(other, "乙的修改")
+    assert kbmanager.push(str(other)).ok
+
+    manager = ingest.IngestManager(lambda: None, lambda job: None)
+    job = ingest.Job(id="j1", kb_name="uart-notes", kb_title="UART 筆記", kb_root=str(mine), inputs=[], mode="fast")
+    manager._sync_before_work(job)
+    assert (mine / "SCHEMA.md").read_text(encoding="utf-8") == "乙的修改\n", "開始前先取得共享位置的新變更"
+    assert "先取得了共享位置的 1 筆新變更" in job.messages[-1]
+
+    # 兩邊各自有新的變更：不開始，說明要先合併
+    commit(other, "乙再改")
+    assert kbmanager.push(str(other)).ok
+    commit(mine, "甲也改了")
+    with pytest.raises(ingest.IngestError, match="各自有新的變更"):
+        manager._sync_before_work(job)
