@@ -399,7 +399,24 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
     renderJobs(state);
     el('form').hidden = state.paths.length === 0;
     el('form').dataset.needsConversion = String(state.needsConversion);
+    showReceiving(state.receiving);
+    if (state.notice) SAM.toast(state.notice, 8000);
     tick();
+  }
+
+  // 右鍵多選時檔案是一個一個進來的：還在進來時先不讓送出，免得只送出半批。
+  let receivingTimer = 0;
+  function showReceiving(info) {
+    clearTimeout(receivingTimer);
+    const waiting = Boolean(info && info.waitMs > 0);
+    el('receiving').hidden = !waiting;
+    el('receiving').textContent = waiting ? `正在接收檔案（已收到 ${info.count} 個）…清單不再增加後就可以開始。` : '';
+    if (waiting) {
+      el('submit').setAttribute('aria-disabled', 'true');
+      receivingTimer = setTimeout(() => showReceiving(null), info.waitMs + 100);
+    } else {
+      el('submit').removeAttribute('aria-disabled');
+    }
   }
 
   function fail(message) {

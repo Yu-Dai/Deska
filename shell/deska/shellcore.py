@@ -7,6 +7,8 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import time
+from pathlib import Path
 from typing import Any, Protocol
 
 from . import __version__, catalog, contextmenu, converter, ingest, kbmanager, links, packmap, paths, sourcelist
@@ -20,6 +22,8 @@ from .tasks import STATUS_FAILED, Coordinator, Task
 
 log = logging.getLogger("deska")
 
+# 右鍵多選時，最後一個檔案到了之後等這麼久沒有新的，才當成整批到齊、可以送出。
+RECEIVE_SETTLE_SECONDS = 2.0
 WINDOW_INPUT = "input"
 WINDOW_ORB = "orb"
 WINDOW_VIEWER = "viewer"
@@ -81,6 +85,9 @@ class ShellCore:
         self._restart_lock = threading.Lock()
         self.ingest = ingest.IngestManager(lambda: self.settings, self._on_ingest_change)
         self._add_paths: list[str] = []
+        # 右鍵多選時，檔案總管一個檔案啟動一次，路徑是陸續進來的：記下最後一個什麼時候到、這一批到了幾個。
+        self._add_arrived_at = 0.0
+        self._add_arrived = 0
         self._ingest_states: dict[str, str] = {}
         self._ingest_step: tuple[str, str] = ("", "")
         self._stop = threading.Event()
@@ -358,11 +365,29 @@ class ShellCore:
 
     def open_add(self, new_paths: list[str]) -> None:
         """開啟「加入我的知識庫」視窗。一次選很多檔案按右鍵時會被呼叫很多次，路徑累加在同一個清單。"""
+        # 已經在排隊或進行中的工作裡的檔案不再加進清單：多選時晚到的、或同一批又按了一次右鍵的，否則會再送一次。
+        busy = {str(Path(path)) for job in self.ingest.jobs() if job["state"] in ingest.ACTIVE_STATES for path in job["inputs"]}
+        skipped = [path for path in new_paths if path and str(Path(path)) in busy]
+        now = time.time()
+        if new_paths:
+            if now - self._add_arrived_at > RECEIVE_SETTLE_SECONDS:
+                self._add_arrived = 0
+            self._add_arrived += len(new_paths)
+            self._add_arrived_at = now
         for path in new_paths:
-            if path and path not in self._add_paths:
+            if path and path not in self._add_paths and path not in skipped:
                 self._add_paths.append(path)
         self.ui.show(WINDOW_ADD)
-        self.ui.emit(WINDOW_ADD, "add-state", self.add_state())
+        state = self.add_state()
+        if skipped:
+            names = "、".join(Path(path).name for path in skipped[:3]) + (f" 等 {len(skipped)} 個" if len(skipped) > 3 else "")
+            state["notice"] = f"{names} 已經在處理中，沒有再加進清單。"
+        self.ui.emit(WINDOW_ADD, "add-state", state)
+
+    def _receiving(self) -> dict[str, Any]:
+        """右鍵帶進來的檔案是不是還在陸續到：最後一個到了之後等一小段時間，沒有新的才算到齊。"""
+        left = RECEIVE_SETTLE_SECONDS - (time.time() - self._add_arrived_at)
+        return {"waitMs": max(0, int(left * 1000)), "count": self._add_arrived if left > 0 else 0}
 
     def add_state(self) -> dict[str, Any]:
         items = converter.scan(self._add_paths)
@@ -382,6 +407,7 @@ class ShellCore:
             "converter": {"available": tomd, "reason": tomd_reason},
             "precise": {"available": precise, "reason": precise_reason},
             "jobs": self.ingest.jobs(),
+            "receiving": self._receiving(),
         }
 
     def _bundle_hint(self, items: list[converter.Item]) -> dict[str, Any]:
@@ -411,6 +437,8 @@ class ShellCore:
             return {"ok": False, "error": "還沒有選擇要加入的檔案或資料夾"}
         if mode not in (converter.MODE_FAST, converter.MODE_PRECISE):
             return {"ok": False, "error": "請選擇轉檔方式：快速或精準"}
+        if self._receiving()["waitMs"] > 0:
+            return {"ok": False, "error": "檔案還在陸續進來，請等清單不再增加後再按一次。"}
         try:
             self.ingest.submit(self._add_paths, str(target), mode, bundle, redo)
         except ingest.IngestError as err:

@@ -283,8 +283,18 @@ def test_whole_flow_through_the_shell(lab):
         state = api.add_state()
         assert [target["writable"] for target in state["targets"]] == [True] and state["needsConversion"] is False
 
+        # 右鍵帶進來的檔案可能還在陸續到：剛到的那兩秒不能送出，清單不再增加後才可以
+        assert state["receiving"]["waitMs"] > 0 and state["receiving"]["count"] == 1
+        assert api.add_submit(str(kb_root), "fast") == {"ok": False, "error": "檔案還在陸續進來，請等清單不再增加後再按一次。"}
+        core._add_arrived_at = 0.0
+        assert api.add_state()["receiving"] == {"waitMs": 0, "count": 0}
         result = api.add_submit(str(kb_root), "fast")
         assert result["ok"] and result["state"]["paths"] == []
+        # 這個檔案已經在處理中：晚到的同一個檔案（多選時晚啟動的那一次，或又按了一次右鍵）不再加進清單
+        core.open_add([str(source)])
+        late = ui.events(WINDOW_ADD, "add-state")[-1]
+        assert late["paths"] == [] and "baud.md 已經在處理中" in late["notice"]
+        core._add_arrived_at = 0.0
         api.hide_window(WINDOW_ADD)  # 使用者關掉視窗去做別的事
         assert api.get_activity()["running"] == 1 and WINDOW_ORB in ui.visible, "入庫中，呼吸圖示要出現"
 
