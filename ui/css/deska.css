@@ -65,6 +65,11 @@ body.floating{background:transparent;overflow:hidden}
 .md th{background:var(--sunken);font-weight:600}
 .diagram{margin:.6em 0;padding:12px;border:1px solid var(--line);border-radius:var(--r-box);background:var(--surface);overflow-x:auto;text-align:center}
 .diagram svg{max-width:100%;height:auto}
+.diagram.is-pending{color:var(--ink-3);font-size:13px;animation:pending-breathe 1.6s ease-in-out infinite}
+@keyframes pending-breathe{0%,100%{opacity:.45}50%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.diagram.is-pending{animation:none}}
+.receiving{animation:pending-breathe 1.6s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.receiving{animation:none}}
 .diagram.is-zoomable,.md img{cursor:zoom-in}
 .diagram-error{font-size:12px;color:var(--bad);text-align:left}
 

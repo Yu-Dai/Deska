@@ -411,13 +411,21 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
     tick();
   }
 
-  // 右鍵多選時檔案是一個一個進來的：還在進來時先不讓送出，免得只送出半批。
+  // 右鍵多選時檔案是一個一個進來的：還在進來時頂端跑進度線、鎖住「開始加入」，最後一個到了 5 秒沒有新的才開放，免得只送出半批。
   let receivingTimer = 0;
+  let receivingBar = null;
   function showReceiving(info) {
     clearTimeout(receivingTimer);
     const waiting = Boolean(info && info.waitMs > 0);
     el('receiving').hidden = !waiting;
-    el('receiving').textContent = waiting ? `正在接收檔案（已收到 ${info.count} 個）…清單不再增加後就可以開始。` : '';
+    el('receiving').textContent = waiting ? `正在接收檔案，這次已加入 ${info.count} 個。超過 5 秒沒有新的檔案進來，就可以按「開始加入」。` : '';
+    if (waiting && !receivingBar) {
+      receivingBar = node('div', 'busy-bar');
+      receivingBar.setAttribute('role', 'progressbar');
+      receivingBar.setAttribute('aria-label', '正在接收檔案');
+      document.body.appendChild(receivingBar);
+    }
+    if (receivingBar) receivingBar.hidden = !waiting;
     if (waiting) {
       el('submit').setAttribute('aria-disabled', 'true');
       receivingTimer = setTimeout(() => showReceiving(null), info.waitMs + 100);

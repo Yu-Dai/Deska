@@ -66,10 +66,7 @@
   // 畫好的圖存起來。回答輸出途中每隔一小段時間就整則重排一次，沒有存的話圖會一直重畫、一直閃。
   const drawn = new Map();          // 圖的原始碼 → SVG
   const failed = new Set();         // 語法有誤、畫不出來的原始碼
-  const partial = new WeakMap();    // 排版的元素 → Map(第幾張圖 → 還在寫的那張圖上一次畫成功的 SVG)
-  const partialTried = new WeakMap();
   const DRAWN_LIMIT = 60;
-  const PARTIAL_RETRY_MS = 500;
   let drawQueue = Promise.resolve();
 
   function remember(code, svg) {
@@ -154,13 +151,16 @@
       const code = codeOf(el);
       if (drawn.has(code)) {
         el.removeAttribute('data-diagram');
+        el.classList.remove('is-pending');
         putSvg(el, drawn.get(code));
       } else if (failed.has(code) && !el.dataset.open) {
         el.removeAttribute('data-diagram');
+        el.classList.remove('is-pending');
         showSource(el, '這張圖的語法有誤，無法繪製。以下是原始內容：', code);
-      } else if (!el.firstChild || el.dataset.placeholder) {
-        const last = (partial.get(root) || new Map()).get(index);
-        if (last) { el.innerHTML = last; delete el.dataset.placeholder; } else { el.textContent = '圖表產生中'; el.dataset.placeholder = '1'; }
+      } else if (!el.firstChild) {
+        // 還在寫、或正在畫：先放一塊說明，整張圖寫完才畫一次（邊寫邊畫會一直換圖、一直閃）。
+        el.classList.add('is-pending');
+        el.textContent = el.dataset.open ? '流程圖產生中，寫完後顯示' : '流程圖繪製中';
       }
     });
   }
@@ -176,26 +176,11 @@
       return;
     }
     for (const item of pending) {
-      if (!item.open || final) {
-        // 這張圖已經寫完：畫出來並存起來。
-        if (drawn.has(item.code) || failed.has(item.code)) continue;
-        const svg = await draw(item.code);
-        if (svg) remember(item.code, svg); else failed.add(item.code);
-      } else {
-        // 還在寫的圖：去掉最後可能沒寫完的一行，畫得出來就先顯示，畫不出來就維持上一次的樣子。
-        const now = Date.now();
-        if (now - (partialTried.get(root) || 0) < PARTIAL_RETRY_MS) continue;
-        partialTried.set(root, now);
-        const lines = item.code.split('\n');
-        const body = lines.slice(0, -1).join('\n');
-        if (lines.length < 3 || !body.trim()) continue;
-        const svg = await draw(body);
-        if (svg) {
-          if (!partial.has(root)) partial.set(root, new Map());
-          partial.get(root).set(item.index, svg);
-          root.querySelectorAll('.diagram[data-diagram]').forEach((el, index) => { if (index === item.index && el.dataset.open) { el.innerHTML = svg; delete el.dataset.placeholder; } });
-        }
-      }
+      // 只畫已經寫完的圖（程式碼區塊有結尾，或整則回答結束）；畫好就存起來，之後重排直接放回去。
+      if (item.open && !final) continue;
+      if (drawn.has(item.code) || failed.has(item.code)) continue;
+      const svg = await draw(item.code);
+      if (svg) remember(item.code, svg); else failed.add(item.code);
     }
     fill(root);
   }

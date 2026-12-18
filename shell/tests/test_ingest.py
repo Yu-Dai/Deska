@@ -284,7 +284,7 @@ def test_whole_flow_through_the_shell(lab):
         state = api.add_state()
         assert [target["writable"] for target in state["targets"]] == [True] and state["needsConversion"] is False
 
-        # 右鍵帶進來的檔案可能還在陸續到：剛到的那兩秒不能送出，清單不再增加後才可以
+        # 右鍵帶進來的檔案可能還在陸續到：剛到的那 5 秒不能送出，清單不再增加後才可以
         assert state["receiving"]["waitMs"] > 0 and state["receiving"]["count"] == 1
         assert api.add_submit(str(kb_root), "fast") == {"ok": False, "error": "檔案還在陸續進來，請等清單不再增加後再按一次。"}
         core._add_arrived_at = 0.0

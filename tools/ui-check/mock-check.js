@@ -120,7 +120,7 @@ const server = http.createServer((req, res) => {
   await page.waitForTimeout(150);
   const copied = await page.evaluate(() => window.__copied);
   if (!copied || !copied.includes('```mermaid')) problems.push('複製的內容不是 Markdown 原文：' + String(copied).slice(0, 60));
-  // 回答還在輸出時：寫完的圖馬上畫，不等整則結束；還在寫的圖先畫已經寫好的部分
+  // 回答還在輸出時：寫完的圖馬上畫，不等整則結束；還在寫的圖不畫（邊寫邊畫會一直閃），只顯示說明
   const live = await page.evaluate(async () => {
     const box = document.createElement('div');
     document.body.appendChild(box);
@@ -137,7 +137,7 @@ const server = http.createServer((req, res) => {
     return { closedDrawn, openDrawn, openText, codeCopy };
   });
   if (live.closedDrawn !== 1) problems.push('輸出途中，已經寫完的圖沒有馬上畫出來');
-  if (live.openDrawn !== 1 || !live.openText.includes('中間')) problems.push('還在寫的圖沒有先畫出已經寫好的部分：' + JSON.stringify(live));
+  if (live.openDrawn !== 0 || !live.openText.includes('流程圖產生中')) problems.push('還在寫的圖應該只顯示說明、寫完才畫：' + JSON.stringify(live));
   if (live.codeCopy !== 1) problems.push('程式碼區塊沒有複製按鈕');
   // 點相對路徑的連結：交給殼層找檔案，不是直接當網址開
   const asked = await page.evaluate(async () => {
@@ -287,6 +287,14 @@ const server = http.createServer((req, res) => {
   if (await a.locator('#jobs details.name-list').count() !== 2) problems.push('沒有列出跳過的與已經不存在的來源');
   if (!(await a.locator('#jobs .job-sources').innerText()).includes('更新')) problems.push('有更新的來源沒有標示');
   if (!(await a.locator('#redo').count()) || await a.locator('#redo').isChecked()) problems.push('「沒有變的也重新整理」要有，而且預設不勾');
+  // 右鍵多選、檔案還在陸續進來：頂端跑進度線、說明文字、「開始加入」鎖住；時間到沒有新的才開放
+  await a.evaluate(async () => { Deska.emit('add-state', { ...(await Deska.call('add_state')), receiving: { waitMs: 700, count: 3 } }); });
+  await a.waitForTimeout(100);
+  if (!(await a.locator('#receiving').innerText()).includes('這次已加入 3 個') || !(await a.locator('.busy-bar').isVisible())) problems.push('接收檔案時沒有顯示進度線與說明');
+  if (await a.locator('#submit').getAttribute('aria-disabled') !== 'true') problems.push('接收檔案時「開始加入」應該鎖住');
+  await a.screenshot({ path: path.join(out, 'addkb-receiving.png') });
+  await a.waitForTimeout(900);
+  if (await a.locator('#receiving').isVisible() || await a.locator('.busy-bar').isVisible() || await a.locator('#submit').getAttribute('aria-disabled')) problems.push('檔案到齊後沒有開放「開始加入」');
   await a.screenshot({ path: path.join(out, 'addkb-open.png') });
   await a.click('#submit'); await a.waitForTimeout(100);
   if (!(await a.locator('#submit-alert-text').innerText()).includes('選擇要加入哪個知識庫')) problems.push('沒選知識庫時沒有提示');

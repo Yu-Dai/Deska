@@ -23,7 +23,7 @@ from .tasks import STATUS_FAILED, Coordinator, Task
 log = logging.getLogger("deska")
 
 # 右鍵多選時，最後一個檔案到了之後等這麼久沒有新的，才當成整批到齊、可以送出。
-RECEIVE_SETTLE_SECONDS = 2.0
+RECEIVE_SETTLE_SECONDS = 5.0
 WINDOW_INPUT = "input"
 WINDOW_ORB = "orb"
 WINDOW_VIEWER = "viewer"
@@ -372,11 +372,11 @@ class ShellCore:
         if new_paths:
             if now - self._add_arrived_at > RECEIVE_SETTLE_SECONDS:
                 self._add_arrived = 0
-            self._add_arrived += len(new_paths)
             self._add_arrived_at = now
         for path in new_paths:
             if path and path not in self._add_paths and path not in skipped:
                 self._add_paths.append(path)
+                self._add_arrived += 1  # 只算真的加進清單的：重複送來的、已經在處理的不算
         self.ui.show(WINDOW_ADD)
         state = self.add_state()
         if skipped:
@@ -385,7 +385,7 @@ class ShellCore:
         self.ui.emit(WINDOW_ADD, "add-state", state)
 
     def _receiving(self) -> dict[str, Any]:
-        """右鍵帶進來的檔案是不是還在陸續到：最後一個到了之後等一小段時間，沒有新的才算到齊。"""
+        """右鍵帶進來的檔案是不是還在陸續到：最後一個到了之後等 5 秒，沒有新的才算到齊。"""
         left = RECEIVE_SETTLE_SECONDS - (time.time() - self._add_arrived_at)
         return {"waitMs": max(0, int(left * 1000)), "count": self._add_arrived if left > 0 else 0}
 
