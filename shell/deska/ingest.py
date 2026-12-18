@@ -66,6 +66,8 @@ KIND_MAP = "map"        # 整包的套件地圖（規劃時處理，產出概觀
 KIND_FLOW = "flow"      # 整包的流程走查
 KIND_REVIEW = "review"  # 總檢查
 KIND_REMOVE = "remove"  # 把一份來源從知識庫移除
+KIND_MERGE = "merge"    # 把共享位置的變更合併進來
+MERGE_NAME = "合併共享位置的變更"
 STOP_BY_USER = "你按了停止"
 STOP_BY_SHUTDOWN = "Deska 上次關閉時這筆工作還在進行"
 GIT_TIMEOUT_SECONDS = 120
@@ -170,6 +172,14 @@ class Job:
     # 這筆工作是把一份來源從知識庫移除（來源在 raw/ 裡的相對路徑），不是加入檔案。
     remove: str = ""
     auto_merge: bool = False     # 移除只動到程式能確定的部分（沒有交給模型改頁面）：完成後直接合併，不再問一次
+
+    # 這筆工作是把共享位置的變更合併進來（本機與共享位置各自有新變更時）。
+    merge: bool = False
+    # 合併的概況：mine、theirs（兩邊各幾筆變更）、adopted（直接採用共享位置的檔案數）、mineRef、theirsRef（兩邊的版本）、done。
+    merge_info: dict[str, Any] = field(default_factory=dict)
+    # 兩邊都動過的每個項目：path、id、kind、mine、theirs、theirsBy、theirsDate、how（merged、mine、theirs）、note（怎麼處理的）。
+    merge_items: list[dict[str, Any]] = field(default_factory=list)
+    merge_redo: dict[str, str] = field(default_factory=dict)   # 使用者要求重新合併的那一頁：page、prompt
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -305,6 +315,7 @@ class IngestManager:
             raise IngestError("找不到這個知識庫，請重新選擇")
         if not choice["writable"]:
             raise IngestError(f"不能加入「{choice['title']}」：{choice['reason']}")
+        self._no_pending_merge(kb_target)
         if not self._get_settings().model.is_configured:
             raise IngestError("還沒設定模型。請先到設定頁填入模型 URL 與模型名稱")
         if mode == converter.MODE_PRECISE:
@@ -326,6 +337,7 @@ class IngestManager:
             raise IngestError("找不到這個知識庫，請重新選擇")
         if not choice["writable"]:
             raise IngestError(f"不能修改「{choice['title']}」：{choice['reason']}")
+        self._no_pending_merge(kb_target)
         name = str(name).replace("\\", "/").strip().removeprefix("raw/")
         if not name or not removal.known(kb_target, f"raw/{name}"):
             raise IngestError(f"知識庫裡沒有這份來源：{name}")
@@ -339,6 +351,100 @@ class IngestManager:
         self._changed(job)
         self._pump()
         return job
+
+    def _no_pending_merge(self, kb_target: str) -> None:
+        """合併共享的變更還沒確認時，先不收新的工作：新的工作會接在它後面，確認畫面就沒辦法逐項調整了。"""
+        with self._lock:
+            if any(job.merge and job.kb_root == kb_target and job.state not in FINAL_STATES for job in self._jobs.values()):
+                raise IngestError("這個知識庫有一筆「合併共享位置的變更」還沒完成。請先到整理進度確認合併或放棄，再回來操作")
+
+    def submit_merge(self, kb_target: str) -> Job:
+        """本機與共享位置各自有新的變更：開一筆工作把兩邊接起來。"""
+        choice = next((item for item in targets() if item["target"] == kb_target), None)
+        if choice is None:
+            raise IngestError("找不到這個知識庫，請重新選擇")
+        if not choice["writable"]:
+            raise IngestError(f"不能修改「{choice['title']}」：{choice['reason']}")
+        with self._lock:
+            if any(job.kb_root == kb_target and job.state not in FINAL_STATES for job in self._jobs.values()):
+                raise IngestError("這個知識庫有整理中或等待確認的工作。請先到整理進度完成合併或放棄，再回來更新")
+        job = Job(id=time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2), kb_name=choice["name"], kb_title=choice["title"],
+                  kb_root=kb_target, inputs=[], mode="", merge=True)
+        with self._lock:
+            self._jobs[job.id] = job
+        self._changed(job)
+        self._pump()
+        return job
+
+    def _merge_item(self, job_id: str, name: str) -> tuple[Job, dict[str, Any]]:
+        job = self._get(job_id)
+        if job is None or not job.merge or job.state != STATE_READY:
+            raise IngestError("這筆合併目前不能調整（要在等你確認的時候）")
+        item = next((entry for entry in job.merge_items if name in (entry.get("id"), entry["path"])), None)
+        if item is None:
+            raise IngestError(f"這次合併沒有這個項目：{name}")
+        return job, item
+
+    def merge_versions(self, job_id: str, name: str) -> dict[str, Any]:
+        """確認畫面展開一個項目時看的三份內容：合併後的、本機的、共享位置的。那個版本沒有這個檔案時是 None。"""
+        job, item = self._merge_item(job_id, name)
+        show = lambda ref: (lambda code, text: text if code == 0 else None)(*git(job.worktree, "show", f"{ref}:{item['path']}"))  # noqa: E731
+        return {"merged": show("HEAD"), "mine": show(job.merge_info["mineRef"]), "theirs": show(job.merge_info["theirsRef"]),
+                "file": str(Path(job.worktree) / item["path"])}
+
+    def merge_pick(self, job_id: str, name: str, side: str) -> None:
+        """這個項目整個改用其中一邊的版本。"""
+        job, item = self._merge_item(job_id, name)
+        if side not in ("mine", "theirs"):
+            raise IngestError("要指定用本機的還是共享位置的版本")
+        ref = job.merge_info["mineRef" if side == "mine" else "theirsRef"]
+        target = Path(job.worktree) / item["path"]
+        if git(job.worktree, "cat-file", "-e", f"{ref}:{item['path']}")[0] == 0:
+            code, output = git(job.worktree, "checkout", ref, "--", item["path"])
+            if code != 0:
+                raise IngestError(f"取不出那個版本：{output[-300:]}")
+        else:
+            target.unlink(missing_ok=True)
+        label = "本機" if side == "mine" else "共享位置"
+        self._merge_recommit(job, item, f"合併調整：{item.get('id') or item['path']} 改用{label}的版本")
+        item["how"], item["note"] = side, f"你選擇整個採用{label}的版本。"
+        self._changed(job)
+
+    def merge_recheck(self, job_id: str, name: str) -> None:
+        """使用者自己改了這個檔案：檢查並記下來。"""
+        job, item = self._merge_item(job_id, name)
+        self._merge_recommit(job, item, f"合併調整：手動修改 {item.get('id') or item['path']}")
+        item["how"], item["note"] = "merged", "你手動修改過。"
+        self._changed(job)
+
+    def _merge_recommit(self, job: Job, item: dict[str, Any], message: str) -> None:
+        """合併完成後又調整了一個項目：檢查並在合併的 commit 後面再加一筆。沒過就還原成調整前的樣子。"""
+        root = job.worktree
+        if git(root, "status", "--porcelain")[1].strip() == "":
+            raise IngestError("內容和目前的一樣，沒有需要更新的")
+        if item["path"].startswith("wiki/"):
+            code, output = kb(root, "commit", message)
+        else:
+            # 來源檔與圖片不是頁面：kb commit 只收頁面的修改，這裡直接記一筆。
+            git(root, "add", "-A", "--", item["path"])
+            code, output = git(root, "commit", "-q", "-m", message)
+        if code != 0:
+            git(root, "reset", "-q", "--hard", "HEAD")
+            git(root, "clean", "-fdq", "wiki", "assets", "raw")
+            raise IngestError(f"檢查沒有通過，已經還原成調整前的樣子：\n{output[-TROUBLE_CHARS * 2:]}")
+
+    def merge_again(self, job_id: str, name: str, prompt: str) -> None:
+        """請模型照使用者的指示把這一頁重新合併一次。"""
+        job, item = self._merge_item(job_id, name)
+        if item["kind"] != "page" or "deleted" in (item["mine"], item["theirs"]):
+            raise IngestError("這個項目沒有兩份內容可以合併，請選擇用哪一邊的版本，或手動修改")
+        if not self._get_settings().model.is_configured:
+            raise IngestError("還沒設定模型。請先到設定頁填入模型 URL 與模型名稱")
+        with self._lock:
+            job.merge_redo = {"page": item["id"], "prompt": str(prompt or "").strip()}
+            job.state, job.step, job.error, job.stop_reason = STATE_QUEUED, "排隊中", "", ""
+        self._changed(job)
+        self._pump()
 
     def stop(self, job_id: str) -> tuple[bool, str]:
         """停止一筆排隊中或進行中的工作。正在處理的那一份放棄，已完成的保留。"""
@@ -433,6 +539,8 @@ class IngestManager:
         self._pump()
         job.auto_merge = False
         note = f"還有 {left} 份沒有整理完成，需要的話請重新加入。" if left else ""
+        if job.merge:
+            return True, f"已把共享位置的變更合併進「{job.kb_title}」。知識庫會自動重新載入，進行中的問答不受影響。"
         return True, f"已合併到「{job.kb_title}」。知識庫會自動重新載入，進行中的問答不受影響。{note}"
 
     def discard(self, job_id: str) -> tuple[bool, str]:
@@ -443,7 +551,7 @@ class IngestManager:
         job.state, job.step = STATE_DISCARDED, "已放棄，知識庫沒有變動"
         self._changed(job)
         self._pump()
-        return True, f"已放棄這次{'移除' if job.remove else '入庫'}，知識庫沒有變動。"
+        return True, f"已放棄這次{'合併' if job.merge else '移除' if job.remove else '入庫'}，知識庫沒有變動。"
 
     def dismiss(self, job_id: str) -> None:
         """把已經結束的工作從清單拿掉。"""
@@ -681,6 +789,9 @@ class IngestManager:
         if job.remove:
             self._process_removal(job)
             return
+        if job.merge:
+            self._process_merge(job)
+            return
         settings = self._get_settings()
         work_dir = paths.ingest_dir() / "work" / job.id
 
@@ -850,6 +961,173 @@ class IngestManager:
         summary = f"刪除 {len(result.pages_deleted)} 頁、修改 {len(result.pages_modified)} 頁"
         self._progress(job, f"已整理好移除 {job.remove}（{summary}），" + ("正在合併" if job.auto_merge else "等你確認是否合併"), STATE_READY)
 
+    # ---- 合併共享位置的變更 ----
+
+    def _merge_versions_of(self, job: Job, path: str) -> dict[str, str | None]:
+        info = job.merge_info
+        read = lambda ref: (lambda code, text: text if code == 0 else None)(*git(job.worktree, "show", f"{ref}:{path}"))  # noqa: E731
+        return {"base": read(info["baseRef"]), "mine": read(info["mineRef"]), "theirs": read(info["theirsRef"])}
+
+    def _merge_page(self, job: Job, item: dict[str, Any], label: str, instruction: str = "") -> tuple[bool, str]:
+        """請模型把兩邊都改過的一頁合併成一頁。回傳（有沒有寫出合併後的頁面, 模型的說明或沒完成的原因）。"""
+        root, page = job.worktree, item["id"]
+        target = Path(root) / item["path"]
+        before = target.read_text(encoding="utf-8") if target.exists() else ""
+        task = briefs.merge_task(page, self._merge_versions_of(job, item["path"]), self._budget(), instruction)
+        with self._main_work(job, label=label, phase="合併中") as seat:
+            seat.worker["source"] = page
+            reason, report = self._converse(job, seat, task)
+            trouble = self._last_trouble.pop(seat.key, "")
+        self._check_stop(job)
+        if reason != "done":
+            return False, f"沒有完成：{FINISH_REASONS.get(reason, reason)}" + (f"\n{trouble}" if trouble else "")
+        after = target.read_text(encoding="utf-8") if target.exists() else ""
+        if not after or (after == before and not instruction):
+            return False, "模型沒有寫出合併後的頁面"
+        return True, report.strip()
+
+    def _process_merge(self, job: Job) -> None:
+        """只有一邊改過的頁面由 kb 直接採用；兩邊都改過的頁面交給模型合成一頁；一邊刪除、或不是頁面的檔案先保留本機的版本。
+        最後由 kb merge commit 檢查、重新產生索引與對應表並 commit。完成後停在等你確認，確認前可以逐項調整。"""
+        if job.merge_info.get("done"):
+            if job.merge_redo:
+                self._merge_redo(job)
+            else:
+                self._progress(job, "合併好了，等你確認", STATE_READY)
+            return
+        self._progress(job, "準備獨立的工作區", STATE_WORKING)
+        problem = writable_check(job.kb_root)
+        if problem:
+            raise IngestError(problem)
+        if job.worktree and Path(job.worktree).exists():
+            # 重試：上一次合併到一半，先放棄再從頭來。
+            kb(job.worktree, "merge", "abort")
+        job.sources, job.merge_items = [], []
+        self._prepare_worktree(job)
+        root = job.worktree
+        self._locks[job.id] = threading.RLock()
+        mine_ref = self._head(root)
+        self._progress(job, "和共享位置比對")
+        code, output = kb(root, "merge", "start")
+        if code != 0:
+            raise IngestError(output[-TROUBLE_CHARS * 2:])
+        code, raw = kb(root, "merge", "status", "--json")
+        try:
+            status = json.loads(raw.splitlines()[-1]) if code == 0 else {}
+        except (ValueError, IndexError):
+            status = {}
+        if not status.get("active"):
+            # 沒有需要合併的（共享位置沒有新變更，或本機沒有自己的變更）：把 kb 的說明交給使用者。
+            raise IngestError(output.strip()[-TROUBLE_CHARS:])
+        theirs_ref = git(root, "rev-parse", "MERGE_HEAD")[1].strip()
+        job.merge_info = {"mine": status["mineCount"], "theirs": status["theirsCount"], "adopted": len(status["adopted"]),
+                          "adoptedPages": [path[len("wiki/"):-len(".md")] for path in status["adopted"] if path.startswith("wiki/") and path.endswith(".md")],
+                          "baseRef": status["base"], "mineRef": mine_ref, "theirsRef": theirs_ref, "done": False}
+        job.merge_items = [{"path": c["path"], "id": c.get("id"), "kind": c["kind"], "mine": c["mine"], "theirs": c["theirs"],
+                            "theirsBy": c.get("theirsBy", ""), "theirsDate": c.get("theirsDate", ""), "how": "", "note": ""}
+                           for c in status["conflicts"]]
+        both = [item for item in job.merge_items if item["kind"] == "page" and "deleted" not in (item["mine"], item["theirs"])]
+        if both and not self._get_settings().model.is_configured:
+            kb(root, "merge", "abort")
+            raise IngestError(f"有 {len(both)} 頁兩邊都改過，要由模型合併，但還沒設定模型。請先到設定頁填入模型 URL 與模型名稱")
+
+        result = SourceResult(name=MERGE_NAME, kind=KIND_MERGE)
+        problem = ""
+        try:
+            for number, item in enumerate(both, start=1):
+                self._check_stop(job)
+                self._progress(job, f"合併兩邊都改過的頁面 {number}/{len(both)}")
+                written, note = self._merge_page(job, item, f"合併頁面 {number}/{len(both)}")
+                if not written:
+                    problem = f"合併 {item['id']} 時{note}"
+                    break
+                code, output = kb(root, "merge", "resolve", item["id"])
+                if code != 0:
+                    problem = f"合併 {item['id']} 之後檢查沒有通過：\n{output[-TROUBLE_CHARS:]}"
+                    break
+                item["how"], item["note"] = "merged", note
+            for item in job.merge_items:
+                if problem or item["how"]:
+                    continue
+                # 一邊刪除一邊修改、或不是頁面的檔案：不猜，先留著有內容的版本，確認時可以改選另一邊。
+                side = "theirs" if item["mine"] == "deleted" else "mine"
+                code, output = kb(root, "merge", "take", item["path"], side)
+                if code != 0:
+                    problem = output[-TROUBLE_CHARS:]
+                    break
+                kept = "本機" if side == "mine" else "共享位置"
+                item["how"] = side
+                item["note"] = (f"其中一邊刪除了它，先保留{kept}還有內容的版本。" if "deleted" in (item["mine"], item["theirs"])
+                                else f"這不是頁面，沒辦法合併內容，先保留{kept}的版本。")
+
+            output = ""
+            if not problem:
+                self._progress(job, "檢查並重新產生索引")
+                code, output = kb(root, "merge", "commit")
+                for attempt in range(1, FIX_ROUNDS + 1):
+                    if code == 0:
+                        break
+                    log.info("ingest: 合併的檢查沒通過，交給模型修正第 %d 次（最多 %d 次）", attempt, FIX_ROUNDS)
+                    with self._main_work(job, label="修正", phase=f"修正中（第 {attempt}/{FIX_ROUNDS} 次）") as seat:
+                        reason, report = self._converse(job, seat, briefs.merge_fix_task(root, output[-8000:], self._budget()))
+                        self._last_trouble.pop(seat.key, None)
+                    self._check_stop(job)
+                    if report.strip():
+                        result.checker_report += f"**修正第 {attempt} 次**\n\n{report.strip()}\n\n"
+                    if reason != "done":
+                        problem = f"修正時沒有完成：{FINISH_REASONS.get(reason, reason)}"
+                        break
+                    code, output = kb(root, "merge", "commit")
+                if code != 0 and not problem:
+                    problem = f"最後的檢查沒有通過（已經交給模型修正 {FIX_ROUNDS} 次）"
+                if problem and output:
+                    problem += f"\n{output[-TROUBLE_CHARS * 2:]}"
+        except _Stopped:
+            kb(root, "merge", "abort")
+            raise
+        if problem:
+            kb(root, "merge", "abort")
+            raise IngestError(f"沒有合併成功，知識庫沒有變動。{problem}\n可以按「重試」。")
+
+        job.merge_info["done"] = True
+        result.ok = True
+        result.pages_modified = [item["id"] for item in job.merge_items if item["how"] == "merged"]
+        with self._lock:
+            job.sources = [result]
+        self._progress(job, "合併好了，等你確認", STATE_READY)
+
+    def _merge_redo(self, job: Job) -> None:
+        """使用者要求把其中一頁重新合併：照他的指示再合一次，檢查通過就在合併後面加一筆；沒成功就維持原本的結果。"""
+        request, job.merge_redo = job.merge_redo, {}
+        item = next((entry for entry in job.merge_items if entry.get("id") == request.get("page")), None)
+        if item is None:
+            self._progress(job, "合併好了，等你確認", STATE_READY)
+            return
+        root = job.worktree
+        self._locks[job.id] = threading.RLock()
+        self._progress(job, f"重新合併 {item['id']}", STATE_WORKING)
+        try:
+            written, note = self._merge_page(job, item, f"重新合併 {item['id']}", request.get("prompt") or "請重新合併一次。")
+            if written and git(root, "status", "--porcelain")[1].strip() == "":
+                written, note = False, "模型寫出來的內容和目前的一樣"
+            if written:
+                code, output = kb(root, "commit", f"重新合併 {item['id']}")
+                if code != 0:
+                    written, note = False, f"檢查沒有通過：\n{output[-TROUBLE_CHARS:]}"
+        except _Stopped:
+            written, note = False, "已停止"
+        if written:
+            item["how"], item["note"] = "merged", note
+            step = f"已重新合併 {item['id']}，等你確認"
+        else:
+            git(root, "reset", "-q", "--hard", "HEAD")
+            git(root, "clean", "-fdq", "wiki", "assets")
+            item["redoError"] = note
+            step = f"重新合併 {item['id']} 沒有成功，維持原本的結果。等你確認"
+        if written:
+            item.pop("redoError", None)
+        self._progress(job, step, STATE_READY)
+
     # ---- 再加入：和知識庫裡現有的版本比對 ----
 
     def _compare(self, job: Job) -> None:
@@ -993,7 +1271,8 @@ class IngestManager:
                 shutil.rmtree(paths.ingest_dir() / "work" / earlier.id, ignore_errors=True)
                 del self._jobs[earlier.id]
                 return
-        self._sync_before_work(job)
+        if not job.merge:
+            self._sync_before_work(job)
         job.branch = f"deska/ingest-{job.id}"
         job.worktree = str(paths.ingest_dir() / "wt" / job.id)
         Path(job.worktree).parent.mkdir(parents=True, exist_ok=True)

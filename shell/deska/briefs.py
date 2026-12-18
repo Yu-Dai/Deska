@@ -109,6 +109,24 @@ REMOVE_FIX_TASK = (
     "- 只改訊息指出的地方，不要新增內容。不要執行 kb commit，程式會接手。\n"
     "完成後只回報：改了哪些頁面、各改了什麼。"
 )
+SHARED_MERGE_TASK = (
+    "知識庫的頁面 `wiki/{page}.md` 被兩個人各自修改過，請把兩個版本合併成一頁。三個版本附在最後：分開之前的、本機的、共享位置的。\n"
+    "- 兩邊新增的內容都要保留。同一件事兩邊寫法不同時，合成一段，不要重複。\n"
+    "- 兩邊互相矛盾（數值、名稱、步驟順序不同）時，以頁面引用的來源為準；判斷不出來就兩個說法都留著，並在回報裡指出來。\n"
+    "- 其中一邊刪掉的內容：另一邊沒有動到那一段就刪掉；另一邊改過那一段就保留改過的。\n"
+    "- 開頭欄位的 keywords、aliases、sources 取兩邊的聯集；「來源」段落也是。不要補充兩個版本都沒有的內容。\n"
+    "- 用 write_page 把合併後的整頁寫回 `{page}`；寫回時會立刻檢查那一頁，沒過就照訊息修正。不要執行 kb commit，程式會接手。\n"
+    "{extra}"
+    "完成後只回報一兩句話：保留了兩邊各自的什麼、有沒有互相矛盾而你做了取捨的地方。"
+)
+SHARED_MERGE_FIX_TASK = (
+    "正在把共享位置的變更合併進本機的知識庫。頁面都合併好了，但最後的檢查沒有通過，訊息附在下面。請只修正訊息指出的問題。\n"
+    "- 相關頁面的內容附在最後。用 write_page 把修好的整頁寫回；寫回時會立刻檢查那一頁。\n"
+    "- 連到已經不存在的頁面的 [[連結]]：拿掉連結，或改成還存在的相關頁面。\n"
+    "- 檢索測試沒過：在預期頁面的 keywords 或 aliases 補上那些關鍵字。\n"
+    "- 只改訊息指出的地方，不要新增內容。不要執行 kb commit 或 kb merge，程式會接手。\n"
+    "完成後只回報：改了哪些頁面、各改了什麼。"
+)
 CHECK_TASK = (
     "請對照原文檢查頁面 `wiki/{page}.md`（它是整理 {source} 時寫的）。頁面內容和它引用的原文都附在最後，不用再讀一次。\n"
     "找這三種問題：\n"
@@ -442,6 +460,40 @@ def remove_task(kb: Kb, root: str, page: str, source: str, references: list[str]
 def remove_fix_task(root: str, source: str, output: str, budget: int) -> str:
     """移除來源的最後檢查沒通過時，交給一段全新對話的修正任務。"""
     sections = [REMOVE_FIX_TASK.format(source=source), f"== kb source remove 的訊息 ==\n{output.strip()}"]
+    used = 0
+    for path in dict.fromkeys(_ISSUE_PAGE.findall(output)):
+        try:
+            text = (Path(root) / path).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if used + len(text) <= budget:
+            used += len(text)
+            sections.append(f"== 頁面 {path} ==\n{text.strip()}")
+    return "\n\n".join(sections)
+
+
+def merge_task(page: str, versions: dict[str, str | None], budget: int, instruction: str = "") -> str:
+    """把兩邊都改過的一頁合併成一頁。versions：base、mine、theirs 的內容（那個版本沒有這一頁時是 None）。
+    instruction：使用者要求重新合併時給的指示。"""
+    extra = f"- 使用者對這一頁的要求（優先照做）：{instruction.strip()}\n" if instruction.strip() else ""
+    sections = [SHARED_MERGE_TASK.format(page=page, extra=extra)]
+    labels = (("mine", "本機的版本"), ("theirs", "共享位置的版本"), ("base", "分開之前的版本"))
+    used = sum(len(versions.get(key) or "") for key in ("mine", "theirs"))
+    for key, label in labels:
+        text = versions.get(key)
+        if text is None:
+            sections.append(f"== {label} ==\n（這個版本沒有這一頁）")
+        elif key == "base" and used + len(text) > budget:
+            # 兩邊的版本一定要完整附上；放不下時先省略分開之前的版本。
+            sections.append(f"== {label} ==\n（內容太長，沒有附上。請直接比較上面兩個版本）")
+        else:
+            sections.append(f"== {label} ==\n{text.strip()}")
+    return "\n\n".join(sections)
+
+
+def merge_fix_task(root: str, output: str, budget: int) -> str:
+    """合併的最後檢查沒通過時，交給一段全新對話的修正任務。"""
+    sections = [SHARED_MERGE_FIX_TASK, f"== 檢查的訊息 ==\n{output.strip()}"]
     used = 0
     for path in dict.fromkeys(_ISSUE_PAGE.findall(output)):
         try:

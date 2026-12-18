@@ -1751,3 +1751,119 @@ def test_removing_a_source_through_the_shell_asks_for_the_file_name_and_merges_b
     finally:
         core.shutdown()
         fake.close()
+
+
+# ---- 合併共享位置的變更 ----
+
+def kb_run(root, *args):
+    done = subprocess.run([shutil.which("node"), str(WIKI / "src" / "cli" / "kb.js"), "--kb", str(root), *args], capture_output=True, text=True, encoding="utf-8")
+    assert done.returncode == 0, done.stdout + done.stderr
+    return done.stdout
+
+
+def baud_page(body: str) -> str:
+    return PAGE.format(stem="baud").replace("鮑率由 BAUD 暫存器設定，位址 0x0C。\n\n## 相關頁面", body + "\n\n## 相關頁面")
+
+
+def merge_model(body, index):
+    """合併同一頁：第一次把兩邊的內容都留下；使用者給了指示（重新合併）就照指示只留共享位置的說法。"""
+    task, done = first_user_text(body), tool_results(body)
+    if "被兩個人各自修改過" not in task:
+        return good_model(body, index)
+    content = baud_page("乙的時序說明。" if "使用者對這一頁的要求" in task else "甲的腳位表。\n\n乙的時序說明。")
+    script = [{"tool_calls": [{"name": "write_page", "arguments": {"path": "wiki/uart/baud.md", "content": content}}]},
+              {"text": "保留了本機的腳位表與共享位置的時序說明，沒有互相矛盾的地方。"}]
+    return script[min(done, len(script) - 1)]
+
+
+def diverged(lab, tmp_path, responder=merge_model):
+    """甲（kb_root）和乙（other）共用一個知識庫，兩邊都改了 uart/baud，乙另外加了一頁並推送了。"""
+    kb_root, source, make = lab
+    manager, fake, _ = make(responder)
+    job = wait_for(manager, manager.submit([str(source)], str(kb_root), "fast").id)
+    assert job["state"] == STATE_READY, job
+    assert manager.merge(job["id"])[0]
+    remote, other = tmp_path / "share" / "lab.git", tmp_path / "other"
+    key = re.search(r"^維護金鑰：(\S+)$", kb_run(kb_root, "share", str(remote)), re.MULTILINE).group(1)
+    subprocess.run([shutil.which("node"), str(WIKI / "src" / "cli" / "kb.js"), "clone", str(remote), str(other)], check=True, capture_output=True)
+    for name, value in (("user.name", "Other"), ("user.email", "other@example.invalid")):
+        subprocess.run(["git", "-C", str(other), "config", name, value], check=True)
+    kb_run(other, "unlock", key)
+    (other / "wiki" / "uart" / "baud.md").write_text(baud_page("乙的時序說明。"), encoding="utf-8")
+    (other / "wiki" / "uart" / "parity.md").write_text(PAGE.format(stem="baud").replace("鮑率設定", "同位檢查"), encoding="utf-8")
+    kb_run(other, "commit", "乙補時序、加同位檢查")
+    kb_run(other, "push")
+    (kb_root / "wiki" / "uart" / "baud.md").write_text(baud_page("甲的腳位表。"), encoding="utf-8")
+    kb_run(kb_root, "commit", "甲加腳位表")
+    return kb_root, other, manager, fake
+
+
+def test_merge_shared_changes_lets_the_model_combine_pages_and_the_user_adjust(lab, tmp_path):
+    kb_root, other, manager, fake = diverged(lab, tmp_path)
+    before = head(kb_root)
+    # 這時候加檔案：開始前發現兩邊各自有新的變更，停下來說明
+    blocked = wait_for(manager, manager.submit([str(tmp_path / "in" / "baud.md")], str(kb_root), "fast").id)
+    assert blocked["state"] == STATE_FAILED and "各自有新的變更" in blocked["error"], blocked
+    assert manager.discard(blocked["id"])[0]
+
+    job = wait_for(manager, manager.submit_merge(str(kb_root)).id)
+    assert job["state"] == STATE_READY and job["merge"], job
+    assert (job["merge_info"]["mine"], job["merge_info"]["theirs"], job["merge_info"]["adoptedPages"]) == (1, 1, ["uart/parity"])
+    [item] = job["merge_items"]
+    assert (item["id"], item["how"], item["theirsBy"]) == ("uart/baud", "merged", "Other") and "保留了本機的腳位表" in item["note"]
+    assert head(kb_root) == before, "確認之前，知識庫不動"
+    # 有合併在等確認時不收新的工作
+    with pytest.raises(IngestError, match="還沒完成"):
+        manager.submit([str(tmp_path / "in" / "baud.md")], str(kb_root), "fast")
+
+    versions = manager.merge_versions(job["id"], "uart/baud")
+    assert "甲的腳位表。\n\n乙的時序說明。" in versions["merged"] and "乙的時序說明" not in versions["mine"] and "甲的腳位表" not in versions["theirs"]
+
+    # 整個改用共享位置的版本；再選一次同一邊沒有變化
+    manager.merge_pick(job["id"], "uart/baud", "theirs")
+    assert "甲的腳位表" not in manager.merge_versions(job["id"], "uart/baud")["merged"]
+    with pytest.raises(IngestError, match="內容和目前的一樣"):
+        manager.merge_pick(job["id"], "uart/baud", "theirs")
+    # 手動修改：改壞了會還原並說明，改好了記下來
+    page = Path(manager.merge_versions(job["id"], "uart/baud")["file"])
+    good = page.read_text(encoding="utf-8")
+    page.write_text("不是頁面的格式\n", encoding="utf-8")
+    with pytest.raises(IngestError, match="檢查沒有通過，已經還原"):
+        manager.merge_recheck(job["id"], "uart/baud")
+    assert page.read_text(encoding="utf-8") == good
+    page.write_text(good.replace("乙的時序說明。", "乙的時序說明。\n\n我手動補的一句。"), encoding="utf-8")
+    manager.merge_recheck(job["id"], "uart/baud")
+    assert manager.jobs()[-1]["merge_items"][0]["note"] == "你手動修改過。"
+
+    # 照指示重新合併
+    manager.merge_again(job["id"], "uart/baud", "時序以對方的為準，腳位表不要")
+    job = wait_for(manager, job["id"])
+    assert job["state"] == STATE_READY and "已重新合併" in job["step"], job
+    assert any("時序以對方的為準" in json.dumps(body, ensure_ascii=False, default=str) for body in fake.requests)
+    assert "我手動補的一句" not in manager.merge_versions(job["id"], "uart/baud")["merged"]
+
+    ok, message = manager.merge(job["id"])
+    assert ok and "已把共享位置的變更合併進" in message, message
+    assert (kb_root / "wiki" / "uart" / "parity.md").exists()
+    assert "乙的時序說明" in (kb_root / "wiki" / "uart" / "baud.md").read_text(encoding="utf-8")
+    assert "已推送" in kb_run(kb_root, "push")
+    assert "已取得" in kb_run(other, "pull")
+
+
+def test_merge_without_overlap_needs_no_model_and_failed_merge_leaves_nothing(lab, tmp_path):
+    kb_root, other, manager, fake = diverged(lab, tmp_path, responder=lambda body, index: lazy_model(body, index) if "被兩個人各自修改過" in first_user_text(body) else good_model(body, index))
+    before = head(kb_root)
+    # 模型說做完了卻沒有寫出合併後的頁面：整筆不成立，知識庫與工作區都不留東西
+    job = wait_for(manager, manager.submit_merge(str(kb_root)).id)
+    assert job["state"] == STATE_FAILED and "沒有寫出合併後的頁面" in job["error"], job
+    assert head(kb_root) == before and git_out(kb_root, "status", "--porcelain") == ""
+    assert manager.discard(job["id"])[0]
+
+    # 甲把自己那一頁改回和分開前一樣之後，兩邊就沒有改到同一頁：不需要模型
+    (kb_root / "wiki" / "uart" / "baud.md").write_text(PAGE.format(stem="baud"), encoding="utf-8")
+    kb_run(kb_root, "commit", "甲改回來")
+    asked = len(fake.requests)
+    job = wait_for(manager, manager.submit_merge(str(kb_root)).id)
+    assert job["state"] == STATE_READY and job["merge_items"] == [] and len(fake.requests) == asked, job
+    assert manager.merge(job["id"])[0]
+    assert "乙的時序說明" in (kb_root / "wiki" / "uart" / "baud.md").read_text(encoding="utf-8")

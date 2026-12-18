@@ -68,6 +68,15 @@ body.floating{background:transparent;overflow:hidden}
 .diagram.is-pending{color:var(--ink-3);font-size:13px;animation:pending-breathe 1.6s ease-in-out infinite}
 @keyframes pending-breathe{0%,100%{opacity:.45}50%{opacity:1}}
 @media (prefers-reduced-motion:reduce){.diagram.is-pending{animation:none}}
+.merge-review{display:flex;flex-direction:column;gap:8px}
+.merge-items{display:flex;flex-direction:column;gap:10px;margin:0;padding:0;list-style:none}
+.merge-item{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-box)}
+.merge-item .row{flex-wrap:wrap}
+.merge-item .field .row{flex-wrap:nowrap}
+.merge-item .field .input{flex:1;min-width:0}
+.merge-note{margin:0;font-size:13px}
+.merge-text{max-height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.merge-view .btn[aria-pressed="true"]{background:var(--line)}
 .receiving{animation:pending-breathe 1.6s ease-in-out infinite}
 @media (prefers-reduced-motion:reduce){.receiving{animation:none}}
 .diagram.is-zoomable,.md img{cursor:zoom-in}

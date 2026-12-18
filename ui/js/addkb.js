@@ -198,14 +198,15 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
       const panel = node('div', 'panel');
       const head = node('div', 'panel-head');
       const [tone, label] = JOB_STATUS[job.state] || JOB_STATUS.queued;
-      head.append(node('h3', '', job.remove ? `從「${job.kb_title}」移除來源` : `加入「${job.kb_title}」`), node('span', 'status ' + tone, label));
+      head.append(node('h3', '', job.merge ? `合併「${job.kb_title}」與共享位置的變更` : job.remove ? `從「${job.kb_title}」移除來源` : `加入「${job.kb_title}」`), node('span', 'status ' + tone, label));
       const body = node('div', 'panel-body job');
       const working = ['converting', 'working'].includes(job.state);
       const step = node('div', 'row');
       if (working) step.appendChild(node('span', 'spinner'));
       // 排隊中說明在等什麼；被停止的說明原因與還剩幾份。
       const done = job.sources.filter((source) => source.ok && source.kind === 'source').length;
-      const stoppedText = job.remove ? `${job.stop_reason || '已停止'}。還沒有移除 ${job.remove}，知識庫沒有變動。`
+      const stoppedText = job.merge ? `${job.stop_reason || '已停止'}。` + (job.merge_info && job.merge_info.done ? '合併的結果還在，可以確認合併或放棄。' : '還沒有合併，知識庫沒有變動。')
+        : job.remove ? `${job.stop_reason || '已停止'}。還沒有移除 ${job.remove}，知識庫沒有變動。`
         : `${job.stop_reason || '已停止'}。已完成 ${done} 份，還有 ${job.pending.length} 份沒處理。`;
       const text = job.state === 'queued' ? (job.queue_note || '排隊中，馬上開始')
         : job.state === 'stopped' ? stoppedText : (job.error || job.step);
@@ -260,7 +261,9 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
         body.appendChild(fold);
       }
 
-      if (job.sources.length > 0) {
+      // 合併共享位置的變更：確認之前可以逐項檢視與調整。
+      if (job.merge && job.merge_info && job.merge_info.mineRef) body.appendChild(DeskaMergeReview.render(job, (next) => { panelCache.delete(job.id); render(next || lastState); }));
+      if (job.sources.length > 0 && !job.merge) {
         const sources = node('ul', 'job-sources');
         for (const source of job.sources) {
           const row = node('li');
@@ -292,7 +295,7 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
 
       const reports = job.sources.flatMap((source) => [
         source.author_report ? [source.kind === 'map' ? '整包規劃的回報' : source.kind === 'remove' ? `移除 ${source.name} 時修改頁面的回報` : `寫入 ${source.name} 的回報`, source.author_report] : null,
-        source.checker_report ? [source.kind === 'review' ? '總檢查的回報' : `檢查 ${source.name} 的回報`, source.checker_report] : null,
+        source.checker_report ? [source.kind === 'review' ? '總檢查的回報' : source.kind === 'merge' ? '合併後修正的回報' : `檢查 ${source.name} 的回報`, source.checker_report] : null,
       ]).filter(Boolean);
       if (job.messages.length + reports.length > 0) {
         const log = node('div', 'details');
@@ -330,17 +333,19 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
       const actions = node('div', 'row');
       const failedSources = job.sources.filter((source) => !source.ok).length;
       const mergeable = job.sources.some((source) => source.ok);
-      const discardLabel = job.remove ? '放棄這次移除' : '放棄這次入庫';
+      const discardLabel = job.merge ? '放棄這次合併' : job.remove ? '放棄這次移除' : '放棄這次入庫';
       if (['queued', 'converting', 'working'].includes(job.state)) {
         actions.appendChild(button('btn btn-secondary btn-sm', '停止', act('stop')));
       } else if (job.state === 'ready' && job.auto_merge) {
         // 只動到程式能確定的部分（沒有交給模型改頁面）：使用者已經輸入檔名確認過，直接合併，不再問一次。
         body.appendChild(node('p', 'muted', '正在合併進知識庫…'));
       } else if (job.state === 'ready') {
-        body.appendChild(node('p', 'muted', job.remove
+        body.appendChild(node('p', 'muted', job.merge
+          ? '確認之前，你的知識庫沒有任何變動。每個項目不調整就是同意；確認後再到設定頁按「推送變更」，其他人才看得到。'
+          : job.remove
           ? '合併後這份來源的內容才會從知識庫與問答裡消失。合併前可以放棄，知識庫不會變動。合併不會中斷進行中的問答。'
           : '合併後這些頁面才會出現在問答裡。合併不會中斷進行中的問答。'));
-        actions.appendChild(button('btn btn-secondary', failedSources ? '合併已完成的' : '合併到知識庫', act('merge')));
+        actions.appendChild(button('btn btn-secondary', job.merge ? '同意，合併進我的知識庫' : failedSources ? '合併已完成的' : '合併到知識庫', act('merge')));
         if (failedSources) actions.appendChild(button('btn btn-secondary', `重試沒完成的 ${failedSources} 項`, act('retry')));
         actions.appendChild(button('btn btn-danger', discardLabel, act('discard')));
       } else if (job.state === 'stopped') {

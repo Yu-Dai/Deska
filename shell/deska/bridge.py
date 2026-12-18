@@ -168,6 +168,12 @@ class Api:
     def kb_key_new(self, target: str) -> dict[str, Any]:
         return self._guard("kb_key_new", "更換金鑰", lambda: self._core.kb_key_new(target))
 
+    def merge_versions(self, job_id: str, name: str) -> dict[str, Any]:
+        return self._guard("merge_versions", "讀取內容", lambda: self._core.merge_versions(job_id, name))
+
+    def merge_adjust(self, job_id: str, name: str, action: str, text: str = "") -> dict[str, Any]:
+        return self._guard("merge_adjust", "調整", lambda: self._core.merge_adjust(job_id, name, str(action), text))
+
     @staticmethod
     def _guard(name: str, label: str, work: Any) -> dict[str, Any]:
         try:

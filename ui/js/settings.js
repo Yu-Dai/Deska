@@ -163,7 +163,8 @@
         actions.appendChild(action('btn-secondary', 'i-lock', kb.keyed ? '輸入金鑰來編輯' : '取得可編輯的複本', '', () => openUnlock(kb)));
       }
       if (link && link.behind > 0) {
-        const pull = action('btn-primary', 'i-download', '更新', link.busy || `取得共享位置的 ${link.behind} 筆新變更`, () => pullChanges(kb, pull));
+        const both = link.ahead > 0;
+        const pull = action('btn-primary', 'i-download', both ? '更新並合併' : '更新', link.busy || (both ? '兩邊各自有新的變更：會開一筆合併，完成後等你確認' : `取得共享位置的 ${link.behind} 筆新變更`), () => pullChanges(kb, pull));
         if (link.busy) pull.setAttribute('aria-disabled', 'true');
         actions.appendChild(pull);
       }

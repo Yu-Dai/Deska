@@ -712,10 +712,55 @@ class ShellCore:
         blocked = self._kb_busy(str(target))
         if blocked:
             return {"ok": False, "message": blocked}
+        seen = kbmanager.check_remote(str(target))
+        if seen and seen["reachable"] and seen["ahead"] > 0 and seen["behind"] > 0:
+            # 兩邊各自有新的變更：不能只用取得的方式接上，開一筆合併的工作，在整理進度裡進行，完成後等使用者確認。
+            try:
+                self.ingest.submit_merge(str(target))
+            except ingest.IngestError as err:
+                return {"ok": False, "message": str(err)}
+            self.ui.show(WINDOW_ADD)
+            self.ui.emit(WINDOW_ADD, "add-state", self.add_state())
+            return {"ok": True, "merging": True,
+                    "message": f"本機與共享位置各自有新的變更（本機 {seen['ahead']} 筆、共享位置 {seen['behind']} 筆），已開始合併。進度在「整理進度」視窗，完成後等你確認。"}
         result = kbmanager.pull(str(target))
         self._forget_remote(str(target))
         # 內容換了：重啟知識庫服務，問答才讀得到新的頁面。
         return self._kb_change(result)
+
+    def merge_versions(self, job_id: str, name: str) -> dict[str, Any]:
+        """合併確認畫面展開一個項目：合併後的、本機的、共享位置的三份內容。"""
+        try:
+            return {"ok": True, **self.ingest.merge_versions(str(job_id), str(name))}
+        except ingest.IngestError as err:
+            return {"ok": False, "message": str(err)}
+
+    def merge_adjust(self, job_id: str, name: str, action: str, text: str = "") -> dict[str, Any]:
+        """確認合併之前調整其中一個項目：again 請模型照指示重新合併、mine 或 theirs 整個改用一邊、recheck 手動改完後檢查、open 開啟檔案。"""
+        job_id, name = str(job_id), str(name)
+        try:
+            if action == "again":
+                self.ingest.merge_again(job_id, name, str(text or ""))
+                message = "已開始重新合併這一頁。"
+            elif action in ("mine", "theirs"):
+                self.ingest.merge_pick(job_id, name, action)
+                message = f"已改用{'本機' if action == 'mine' else '共享位置'}的版本。"
+            elif action == "recheck":
+                self.ingest.merge_recheck(job_id, name)
+                message = "檢查通過，已記下你的修改。"
+            elif action == "open":
+                file = self.ingest.merge_versions(job_id, name)["file"]
+                if not os.path.exists(file):
+                    return {"ok": False, "message": "合併後沒有這個檔案（其中一邊把它刪掉了）", "state": self.add_state()}
+                if not hasattr(os, "startfile"):
+                    return {"ok": False, "message": f"這台電腦沒辦法直接開啟檔案，請自己開啟：{file}", "state": self.add_state()}
+                os.startfile(file)  # noqa: S606 - 路徑是這筆合併工作的工作區裡、清單上的項目
+                message = "已開啟檔案。改完存檔後，按「重新檢查」。"
+            else:
+                return {"ok": False, "message": f"不認得的動作：{action}", "state": self.add_state()}
+        except ingest.IngestError as err:
+            return {"ok": False, "message": str(err), "state": self.add_state()}
+        return {"ok": True, "message": message, "state": self.add_state()}
 
     def kb_unlock(self, target: str, key: str, folder: str = "", trust: bool = False) -> dict[str, Any]:
         """輸入維護金鑰。本機複本：解鎖。共享知識庫：金鑰對了就取回可編輯的複本並解鎖。"""

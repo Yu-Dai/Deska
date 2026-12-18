@@ -87,6 +87,23 @@
       compare_note: '和知識庫裡現有的內容比對：2 份沒有變，跳過；1 份有更新，只改受影響的頁面。', skipped: ['uart.md', 'spi.md'], missing: ['old-notes.md'], updated: ['gpio.md'],
     }],
   };
+  // 加上 ?merge：整理進度只放一筆「合併共享位置的變更」，用來看確認畫面。
+  const MERGE_TEXT = {
+    merged: '---\ntitle: 鮑率設定\n---\n\n## 內容\n\n鮑率由 BAUD 暫存器設定。\n\n腳位表：TX=PA9、RX=PA10。\n\n時序：起始位元後取樣 16 次。\n',
+    mine: '---\ntitle: 鮑率設定\n---\n\n## 內容\n\n鮑率由 BAUD 暫存器設定。\n\n腳位表：TX=PA9、RX=PA10。\n',
+    theirs: '---\ntitle: 鮑率設定\n---\n\n## 內容\n\n鮑率由 BAUD 暫存器設定。\n\n時序：起始位元後取樣 16 次。\n',
+  };
+  if (new URLSearchParams(location.search).has('merge')) {
+    addState.jobs = [{
+      id: 'j-merge', kb_title: 'DB1 UART 範例知識庫', state: 'ready', step: '合併好了，等你確認', error: '', pending: [], stop_reason: '', queue_note: '', workers: [], messages: [],
+      merge: true, sources: [{ name: '合併共享位置的變更', kind: 'merge', ok: true, pages_added: [], pages_modified: ['uart/baud'], merged: [], author_report: '', checker_report: '' }],
+      merge_info: { mine: 2, theirs: 3, adopted: 5, adoptedPages: ['uart/parity', 'uart/flow-control'], mineRef: 'a', theirsRef: 'b', done: true },
+      merge_items: [
+        { path: 'wiki/uart/baud.md', id: 'uart/baud', kind: 'page', mine: 'modified', theirs: 'modified', theirsBy: '王小明', theirsDate: '2026-12-17', how: 'merged', note: '保留你新增的腳位表，加入對方補的時序說明，沒有互相矛盾的地方。' },
+        { path: 'wiki/uart/legacy.md', id: 'uart/legacy', kind: 'page', mine: 'modified', theirs: 'deleted', theirsBy: '王小明', theirsDate: '2026-12-16', how: 'mine', note: '其中一邊刪除了它，先保留本機還有內容的版本。' },
+      ],
+    }];
+  }
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   async function play(sessionId, question) {
@@ -176,7 +193,7 @@
       return { ok: true, message: `已分享到：${path}`, path, key: 'ABCD-EFGH-JKMN-PQRS' };
     },
     kb_push: async (target) => { const kb = knowledgeBases.find((item) => item.target === target); if (kb.link.behind > 0) return { ok: false, message: `[錯誤] 共享位置有 ${kb.link.behind} 筆別人推送的新變更，要先取得才能推送` }; const count = kb.link.ahead; kb.link.ahead = 0; return { ok: true, message: `已推送 ${count} 筆變更到：${kb.link.origin}` }; },
-    kb_pull: async (target) => { const kb = knowledgeBases.find((item) => item.target === target); const count = kb.link.behind; kb.link.behind = 0; return { ok: true, message: `已取得 ${count} 筆新變更，現在與共享位置一致。` }; },
+    kb_pull: async (target) => { const kb = knowledgeBases.find((item) => item.target === target); const count = kb.link.behind; if (kb.link.ahead > 0) { kb.link.behind = 0; return { ok: true, merging: true, message: `本機與共享位置各自有新的變更（本機 ${kb.link.ahead} 筆、共享位置 ${count} 筆），已開始合併。進度在「整理進度」視窗，完成後等你確認。` }; } kb.link.behind = 0; return { ok: true, message: `已取得 ${count} 筆新變更，現在與共享位置一致。` }; },
     kb_key_new: async () => ({ ok: true, message: '', key: 'WXYZ-2345-6789-ABCD' }),
     open_path: async () => true,
     source_remove_info: async (target, name) => ({ ok: true, name, confirm: name.split('/').pop(), title: 'DB1 UART 範例知識庫', sole: ['gpio/pin-mux', 'gpio/summary'], shared: ['guide/bringup'] }),
@@ -194,6 +211,15 @@
     add_remove_path: async (path) => { addState.paths = addState.paths.filter((p) => p !== path); addState.items = addState.items.filter((i) => i.path !== path); return addState; },
     add_clear: async () => { addState.paths = []; addState.items = []; return addState; },
     add_submit: async () => { addState.paths = []; addState.items = []; addState.jobs.push({ id: 'j-new', kb_title: 'DB1 UART 範例知識庫', state: 'working', step: '寫入與檢查中：已處理 0/3 份', step_started_at: Date.now() / 1000 - 95, activity: '', error: '', messages: [], sources: [], pending: ['uart-timing.md', 'notes/bringup.md', 'notes/pinout.md'], stop_reason: '', queue_note: '', workers: [{ label: 'uart-timing.md', phase: '寫入中', source: 'uart-timing.md', activity: '第 4 步：寫入頁面 wiki/uart/timing.md', started_at: Date.now() / 1000 - 95, model_state: 'thinking', model_since: Date.now() / 1000 - 42, model_chars: 3260, model_last_at: Date.now() / 1000, model_tail: '這一段講的是鮑率誤差的容許範圍，應該放在 timing 頁而不是另開一頁', model_note: '' }, { label: 'notes/bringup.md', phase: '檢查中', source: 'notes/bringup.md', activity: '第 2 步：執行 kb resolve raw/notes/bringup.md#2', started_at: Date.now() / 1000 - 20, model_state: 'waiting', model_since: Date.now() / 1000 - 8, model_chars: 0, model_last_at: 0, model_tail: '', model_note: '' }] }); return { ok: true, state: addState }; },
+    merge_versions: async (jobId, name) => (name === 'uart/legacy' ? { ok: true, merged: MERGE_TEXT.mine, mine: MERGE_TEXT.mine, theirs: null, file: 'x' } : { ok: true, ...MERGE_TEXT, file: 'x' }),
+    merge_adjust: async (jobId, name, action, text) => {
+      const item = addState.jobs[0].merge_items.find((entry) => entry.id === name);
+      if (action === 'open') return { ok: true, message: '已開啟檔案。改完存檔後，按「重新檢查」。', state: addState };
+      if (action === 'again') Object.assign(item, { how: 'merged', note: `照你的指示重新合併：${text}` });
+      else if (action === 'recheck') Object.assign(item, { how: 'merged', note: '你手動修改過。' });
+      else Object.assign(item, { how: action, note: `你選擇整個採用${action === 'mine' ? '本機' : '共享位置'}的版本。` });
+      return { ok: true, message: '已更新。', state: addState };
+    },
     ingest_action: async (action, id) => { const job = addState.jobs.find((j) => j.id === id);
       if (action === 'stop') { Object.assign(job, { state: 'stopped', step: '已停止', stop_reason: '你按了停止' }); return { ok: true, message: '已停止。', state: addState }; }
       if (action === 'resume' || action === 'retry') { Object.assign(job, { state: 'queued', step: '排隊中', queue_note: '同時整理的數量已達上限（5），下一個就輪到' }); return { ok: true, message: '', state: addState }; }

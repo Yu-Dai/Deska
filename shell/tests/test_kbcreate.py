@@ -288,3 +288,48 @@ def test_ingest_pulls_shared_changes_before_starting(tmp_path):
     commit(mine, "甲也改了")
     with pytest.raises(ingest.IngestError, match="各自有新的變更"):
         manager._sync_before_work(job)
+
+
+def test_update_with_changes_on_both_sides_opens_a_merge_job(tmp_path):
+    import time
+
+    from test_shellcore import FakeUi
+
+    from deska.bridge import Api
+    from deska.shellcore import WINDOW_ADD, ShellCore
+
+    kbmanager.set_git_identity("Sam", "sam@example.invalid")
+    mine = Path(kbmanager.create(**form(folder=str(tmp_path / "mine"))).message)
+    result, key = kbmanager.share(str(mine), str(tmp_path / "share"))
+    assert result.ok
+    other = tmp_path / "other"
+    subprocess.run([shutil.which("node"), str(WIKI / "src" / "cli" / "kb.js"), "clone", result.message, str(other)], check=True, capture_output=True)
+    assert kbmanager.unlock(str(other), key).ok
+    commit(other, "乙的修改")
+    assert kbmanager.push(str(other)).ok
+    (mine / "notes.txt").write_text("甲的筆記\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(mine), "add", "notes.txt"], check=True)
+    subprocess.run(["git", "-C", str(mine), "commit", "-qm", "甲的筆記"], check=True)
+
+    ui = FakeUi()
+    core = ShellCore(ui)
+    api = Api(core)
+    try:
+        started = api.kb_pull(str(mine))
+        assert started["ok"] and started["merging"] and "已開始合併" in started["message"], started
+        assert WINDOW_ADD in ui.visible, "合併在整理進度視窗裡進行"
+        again = api.kb_pull(str(mine))
+        assert not again["ok"] and "整理中或等待確認" in again["message"]
+        for _ in range(300):
+            job = core.ingest.jobs()[-1]
+            if job["state"] in ("ready", "failed"):
+                break
+            time.sleep(0.1)
+        assert job["state"] == "ready" and job["merge"] and job["merge_items"] == [], job
+        assert (mine / "SCHEMA.md").read_text(encoding="utf-8") != "乙的修改\n", "確認之前不動"
+        done = api.ingest_action("merge", job["id"])
+        assert done["ok"] and "已把共享位置的變更合併進" in done["message"] and "推送變更" in done["message"], done
+        assert (mine / "SCHEMA.md").read_text(encoding="utf-8") == "乙的修改\n" and (mine / "notes.txt").exists()
+        assert api.kb_push(str(mine))["ok"]
+    finally:
+        core.shutdown()
