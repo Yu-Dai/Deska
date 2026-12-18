@@ -1503,7 +1503,8 @@ def test_output_cut_off_while_thinking_is_recognised_and_the_model_is_told_to_wr
             return good_model(body, index)
         if len(users) > 1 and users[-1] not in told:
             told.append(users[-1])
-        return {"reasoning": "這份文件很長，我先想想要怎麼寫……", "finish": "length"}
+        # 思考的字數是邊收邊數的即時片段，不會重播；真的模型要幾秒才吐第一個字，這裡也慢一點，等殼層接上事件串流。
+        return {"reasoning": "這份文件很長，我先想想要怎麼寫……", "finish": "length", "delay": 0.5}
 
     manager, fake, _ = make(model)
     job = wait_for(manager, manager.submit([str(source)], str(kb_root), "fast").id)
