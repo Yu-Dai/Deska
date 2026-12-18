@@ -41,6 +41,38 @@ def exe_icon():
         return None
 
 
+def exe_version():
+    """Deska.exe 的版本資訊（檔案內容 > 詳細資料看到的產品名稱、版本、說明）。
+
+    沒有任何版本資訊、也沒有簽章的 exe，防毒比較容易當成來路不明的程式。版本號取自 shell/deska/__init__.py。
+    只有 Windows 的 exe 有這種資源，其他系統不需要。
+    """
+    if os.name != "nt":
+        return None
+    import re
+
+    from PyInstaller.utils.win32.versioninfo import (FixedFileInfo, StringFileInfo, StringStruct, StringTable,
+                                                     VarFileInfo, VarStruct, VSVersionInfo)
+
+    with open(os.path.join(ROOT, "shell", "deska", "__init__.py"), encoding="utf-8") as source:
+        text = re.search(r'__version__\s*=\s*"([^"]+)"', source.read()).group(1)
+    numbers = tuple(([int(part) for part in re.findall(r"\d+", text)] + [0, 0, 0, 0])[:4])
+    strings = [
+        StringStruct("CompanyName", "Deska"),
+        StringStruct("FileDescription", "Deska 知識庫助理"),
+        StringStruct("FileVersion", text),
+        StringStruct("InternalName", "Deska"),
+        StringStruct("OriginalFilename", "Deska.exe"),
+        StringStruct("ProductName", "Deska"),
+        StringStruct("ProductVersion", text),
+    ]
+    # 0404 = 繁體中文（台灣），04B0 = Unicode。
+    return VSVersionInfo(
+        ffi=FixedFileInfo(filevers=numbers, prodvers=numbers, mask=0x3F, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
+        kids=[StringFileInfo([StringTable("040404B0", strings)]), VarFileInfo([VarStruct("Translation", [0x0404, 0x04B0])])],
+    )
+
+
 analysis = Analysis(
     [os.path.join(ROOT, "shell", "run_deska.py")],
     pathex=[os.path.join(ROOT, "shell")],
@@ -57,5 +89,6 @@ exe = EXE(
     exclude_binaries=True, name="Deska",
     console=False,  # 常駐系統匣的程式不需要主控台視窗
     icon=exe_icon(),
+    version=exe_version(),
 )
 COLLECT(exe, analysis.binaries, analysis.datas, name="Deska")
