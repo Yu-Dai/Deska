@@ -89,6 +89,8 @@ _PROVENANCE_FILE = ".kb/provenance.json"
 CHANGE_UPDATED = "updated"
 # kb ingest start 說「內容沒有變」時輸出裡會有這句（llm-wiki 的 src/core/ingest.js）。
 _KB_SAME_MARK = "內容沒有變"
+# kb ingest commit 說一頁都沒寫時的訊息（llm-wiki 的 src/core/ingest.js finalize）。
+_NO_PAGE_MARK = "wiki/ 沒有任何變更"
 _CREATE_NO_WINDOW = 0x08000000
 
 FINISH_REASONS = {
@@ -239,6 +241,8 @@ class IngestManager:
         self._main: dict[str, _Seat] = {}
         self._slots = threading.BoundedSemaphore(TOTAL_WORKER_LIMIT)
         self._last_trouble: dict[str, str] = {}
+        # 每個座位上，模型最後一步是怎麼結束的（結束原因、輸出多少）。模型沒做完時用來說明原因。
+        self._last_step: dict[str, dict[str, Any]] = {}
         # 工作還在進行時按了「重試」的來源：有空位的那一項做完手上的就接著做它，不用等整筆工作結束。
         self._requeued: dict[str, collections.deque[str]] = {}
         self._retry_counter = 0
@@ -1122,14 +1126,27 @@ class IngestManager:
             # 程式先執行一次 commit（驗證照常進行）；沒通過就把訊息交回同一段對話，讓模型當場修一次。
             code, output = kb(seat.root, "ingest", "commit")
             if code != 0:
-                log.info("ingest: [%s] 模型回報完成但 commit 沒通過，交回同一段對話修正一次", seat.worker.get("label", ""))
+                # 交回去的話依模型上一步是怎麼停的來寫：被截斷就要它縮短輸出；沒寫頁面就明講要用工具寫；其餘照 kb 的訊息修。
+                cut, ending = self._ending(seat)
+                log.info("ingest: [%s] 模型回報完成但 commit 沒通過（%s），交回同一段對話修正一次", seat.worker.get("label", ""), ending)
                 self._phase(job, seat.worker, "修正中", result.name)
-                reason, report = self._converse(job, seat, briefs.UNFINISHED_TASK.format(output=output[-TROUBLE_CHARS * 2:]), follow_up=True)
+                if cut:
+                    fix = briefs.TRUNCATED_TASK
+                elif _NO_PAGE_MARK in output:
+                    fix = briefs.NO_PAGE_TASK
+                else:
+                    fix = briefs.UNFINISHED_TASK.format(output=output[-TROUBLE_CHARS * 2:])
+                reason, report = self._converse(job, seat, fix, follow_up=True)
                 result.author_report = report or result.author_report
                 trouble = self._last_trouble.pop(seat.key, "") or trouble or f"kb ingest commit\n{output[-TROUBLE_CHARS:]}"
                 self._check_stop(job)
                 if reason == "done" and self._in_progress(seat.root) and kb(seat.root, "ingest", "commit")[0] == 0:
                     trouble = ""
+                else:
+                    again_cut, again = self._ending(seat)
+                    ending = again if reason == "done" else ending
+                    advice = "。可以到設定頁把模型的「最大輸出長度」調高，或把思考程度調低，再按重試" if cut or again_cut else ""
+                    trouble = f"{ending}{advice}\n{trouble}"
         after = self._head(seat.root)
         if self._in_progress(seat.root) or after == before:
             # 沒寫完：把草稿還原成乾淨的狀態，這份來源算失敗，同一組的其他來源照常進行。
@@ -1177,6 +1194,20 @@ class IngestManager:
             fields = {key: (re.search(rf"^{key}:\s*(.+)$", text, re.M) or [None, ""])[1].strip() for key in ("title", "type", "summary")}
             lines.append(f"- {path[len('wiki/'):-len('.md')]}｜{fields['title']}｜{fields['type']}｜{fields['summary']}")
         return "\n".join(sorted(lines))
+
+    def _ending(self, seat: "_Seat") -> tuple[bool, str]:
+        """模型最後一步是怎麼停下來的：（是不是被輸出上限截斷, 給人看的說明）。
+
+        入庫服務只要模型這一步沒有呼叫工具就當成「做完了」，分不出是它自己停的還是輸出被截斷，所以在這裡分辨。
+        """
+        step = self._last_step.get(seat.key) or {}
+        cut = step.get("finish") == "length"
+        output = step.get("output")
+        sizes = f"思考 {step.get('thinking', 0)} 字、回覆 {step.get('writing', 0)} 字、工具內容 {step.get('calling', 0)} 字"
+        used = f"輸出 {output} token，" if output is not None else ""
+        if cut:
+            return True, f"模型最後一步的輸出被輸出長度上限截斷了（{used}{sizes}）"
+        return False, f"模型最後一步沒有呼叫任何工具就停了（結束原因：{step.get('finish') or '不明'}；{used}{sizes}）"
 
     def _check_pages(self, job: Job, seat: "_Seat", source: str, pages: list[str], shown: str = "") -> str:
         """對照原文檢查剛寫好的頁面。一頁一段全新的對話，頁面與它引用的原文由程式先取好附上，每段對話都很短。回傳檢查的回報。"""
@@ -1581,6 +1612,9 @@ class IngestManager:
                         log.info("ingest: [%s %s] 第 %d 步：送出 %s token，%.1f 秒後收到第一個字，思考 %d 字、回覆 %d 字、工具內容 %d 字，共 %.1f 秒",
                                  worker.get("label", ""), worker.get("phase", ""), steps, sent if sent is not None else "?",
                                  (ask["first"] or now) - ask["at"], ask["thinking"], ask["writing"], ask["calling"], now - ask["at"])
+                        self._last_step[seat.key] = {"finish": str(event.get("finishReason") or ""), "calls": len(calls),
+                                                     "output": (event.get("usage") or {}).get("outputTokens"),
+                                                     "thinking": ask["thinking"], "writing": ask["writing"], "calling": ask["calling"]}
                         worker["activity"] = f"第 {steps} 步：" + (self._describe(calls[-1]) if calls else "撰寫回報")
                         running_tools = len(calls)
                         if calls:

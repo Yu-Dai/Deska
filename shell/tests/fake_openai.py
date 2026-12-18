@@ -25,7 +25,8 @@ class FakeOpenAI:
                 if reply.get("delay"):
                     threading.Event().wait(reply["delay"])
                 calls = reply.get("tool_calls", [])
-                finish = "tool_calls" if calls else "stop"
+                # "finish" 可以指定結束原因（例如 "length"：輸出被上限截斷）；"cut_call" 模擬寫到一半被截斷的工具呼叫。
+                finish = reply.get("finish") or ("tool_calls" if calls else "stop")
                 if body.get("stream") is not True:
                     message = {"role": "assistant", "content": reply.get("text", "")}
                     data = json.dumps({"id": "fake", "object": "chat.completion", "choices": [{"index": 0, "message": message, "finish_reason": finish}]}).encode()
@@ -55,6 +56,10 @@ class FakeOpenAI:
                 for index, call in enumerate(calls):
                     chunk({"tool_calls": [{"index": index, "id": f"call_{len(outer.requests)}_{index}", "type": "function",
                                            "function": {"name": call["name"], "arguments": json.dumps(call.get("arguments", {}))}}]})
+                cut = reply.get("cut_call")
+                if cut:
+                    chunk({"tool_calls": [{"index": 0, "id": f"call_{len(outer.requests)}_cut", "type": "function",
+                                           "function": {"name": cut["name"], "arguments": cut["arguments_text"]}}]})
                 chunk({}, finish)
                 usage = {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
                 self.wfile.write(f"data: {json.dumps({'id': 'fake', 'object': 'chat.completion.chunk', 'created': 0, 'model': 'fake', 'choices': [], 'usage': usage})}\n\n".encode())

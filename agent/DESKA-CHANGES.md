@@ -49,3 +49,8 @@
 
 - `subagents.separateBudget`（預設 false，維持原本行為）：true 時主 session 的時間上限不計入等 subagent 的時間（同時進行的只算一次），subagent 的 token 也不計入主 session 這一輪的額度。
 - `subagents.modelRetries`：subagent 的模型請求失敗時重試幾次。沒設定就沿用 `limits.modelRetries`。主 session 的重試交給外層做時要另外設，因為外層看不到 subagent。
+
+## 工具呼叫被輸出上限截斷
+
+`src/core/loop.ts`、`src/core/events.ts`：模型的輸出達到長度上限（finishReason 是 `length`）而工具呼叫的參數沒寫完時，
+工具紀錄多一個 `truncated`，回給模型的訊息改成「輸出被截斷，請縮短後再呼叫」。原本只說「工具參數格式錯誤」，模型會原樣重寫、再被截斷，直到用完步數。

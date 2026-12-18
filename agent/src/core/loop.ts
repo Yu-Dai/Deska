@@ -142,6 +142,11 @@ async function settleToolCall(deps: LoopDeps, pending: PendingCall): Promise<voi
     emitResult(deps, pending, false, '執行中斷，結果未知。這個工具可能已經生效也可能沒有，請先檢查實際狀態再決定是否重做。', now, { unknownOutcome: true });
     return;
   }
+  if (call.invalid && call.truncated) {
+    // 參數寫到一半就被輸出上限截斷：告訴模型真正的原因。只說「格式錯誤」的話，它會原樣再寫一次、再被截斷。
+    emitResult(deps, pending, false, '這次工具呼叫沒有寫完：你的輸出達到長度上限被截斷了，參數不完整，所以沒有執行。請把內容縮短後再呼叫一次：不要先寫說明，內容多就拆成幾次較小的呼叫。', now);
+    return;
+  }
   if (call.invalid) {
     emitResult(deps, pending, false, `工具參數格式錯誤：${call.invalid}。請依照工具的參數定義修正後再呼叫一次。`, now);
     return;
@@ -299,6 +304,7 @@ async function callModel(deps: LoopDeps): Promise<void> {
     }
   }
   if (deps.signal.aborted) return;
+  if (finishReason === 'length') for (const call of toolCalls) if (call.invalid) call.truncated = true;
   deps.emit({ type: 'assistant.message', text, ...(reasoning ? { reasoning } : {}), toolCalls, usage, finishReason, contextLimit: deps.config.context.maxContextTokens });
 }
 

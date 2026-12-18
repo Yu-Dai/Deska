@@ -5,6 +5,8 @@ export type ToolCallRecord = {
   name: string;
   input: unknown;
   invalid?: string;
+  /** 這次呼叫的參數沒有寫完：模型的輸出達到長度上限被截斷。 */
+  truncated?: boolean;
 };
 
 export type Usage = { inputTokens: number | null; outputTokens: number | null };

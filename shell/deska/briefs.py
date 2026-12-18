@@ -71,6 +71,20 @@ UNFINISHED_TASK = (
     "修不好就執行 kb ingest abort，回報最後一次的錯誤訊息。\n\n"
     "== kb ingest commit 的訊息 ==\n{output}"
 )
+TRUNCATED_TASK = (
+    "這份來源還沒有完成：你上一步的輸出太長，被輸出長度上限截斷了，所以沒有寫進任何東西。\n"
+    "這次請照下面的方式做，每一步的輸出都要短：\n"
+    "- 不要先寫說明，也不要長篇思考，直接呼叫 write_page。\n"
+    "- 一次呼叫只寫一頁，一頁寫不完的主題拆成幾頁（各自有標題與 sources），不要把所有內容塞進同一頁。\n"
+    "- 來源裡很長的表格或清單不要整份照抄：寫出它的用途與重點項目，其餘用 sources 引用位置讓人回去查。\n"
+    "頁面都寫好後執行 kb ingest commit，直到顯示「ingest 完成」。修不好就執行 kb ingest abort，回報最後一次的錯誤訊息。"
+)
+NO_PAGE_TASK = (
+    "這份來源還沒有完成：wiki/ 裡沒有任何變更，你還沒有寫任何頁面。\n"
+    "頁面要用 write_page 工具寫進檔案才算數，寫在回覆文字裡不會被存下來。\n"
+    "現在請直接呼叫 write_page 寫頁面（照任務裡的頁面範本），寫完後執行 kb ingest commit，直到顯示「ingest 完成」。\n"
+    "做不到就執行 kb ingest abort，回報原因。"
+)
 CHECK_TASK = (
     "請對照原文檢查頁面 `wiki/{page}.md`（它是整理 {source} 時寫的）。頁面內容和它引用的原文都附在最後，不用再讀一次。\n"
     "找這三種問題：\n"

@@ -1478,3 +1478,63 @@ def test_source_list_shows_merged_sources_with_their_pages_and_original_files(la
     assert manager.merge(job["id"])[0]
     assert {item["path"]: item["times"] for item in sourcelist.of_target(str(kb_root))["sources"]}["docs/d.md"] == 2
     assert sourcelist.of_target(str(tmp_path / "nowhere")) == {"ok": False, "error": "找不到這個知識庫"}
+
+
+# ---- 模型沒寫完就停：分辨原因 ----
+
+def test_output_cut_off_while_thinking_is_recognised_and_the_model_is_told_to_write_shorter(lab):
+    """思考太久、還沒呼叫工具就被輸出上限截斷：不是「模型說做完了」。交回去時要它縮短輸出；仍然失敗時把原因講清楚。"""
+    kb_root, source, make = lab
+    told: list[str] = []
+
+    def model(body, index):
+        task, users = first_user_text(body), _user_texts(body)
+        if not is_author(task):
+            return good_model(body, index)
+        if len(users) > 1 and users[-1] not in told:
+            told.append(users[-1])
+        return {"reasoning": "這份文件很長，我先想想要怎麼寫……", "finish": "length"}
+
+    manager, fake, _ = make(model)
+    job = wait_for(manager, manager.submit([str(source)], str(kb_root), "fast").id)
+    assert len(told) == 1 and told[0].startswith("這份來源還沒有完成：你上一步的輸出太長，被輸出長度上限截斷了") and "一次呼叫只寫一頁" in told[0]
+    error = job["sources"][0]["error"]
+    assert job["state"] == STATE_FAILED and "輸出被輸出長度上限截斷了" in error and "最大輸出長度" in error and "思考 1" in error, error
+
+
+def test_tool_call_cut_off_by_the_length_limit_tells_the_model_the_real_reason(lab):
+    """寫頁面寫到一半被截斷：回給模型的是「被截斷，請縮短」，不是「參數格式錯誤」。模型縮短後就能完成。"""
+    kb_root, source, make = lab
+
+    def model(body, index):
+        task, done = first_user_text(body), tool_results(body)
+        if not is_author(task):
+            return good_model(body, index)
+        if done == 0:
+            return {"cut_call": {"name": "write_page", "arguments_text": '{"path": "wiki/uart/baud.md", "content": "---\\ntitle: 鮑率'}, "finish": "length"}
+        script = [{"tool_calls": [{"name": "write_page", "arguments": {"path": "wiki/uart/baud.md", "content": PAGE.format(stem="baud")}}]},
+                  {"tool_calls": [{"name": "kb", "arguments": {"args": "kb ingest commit"}}]}, {"text": "新增 uart/baud，成功。"}]
+        return script[min(done - 1, len(script) - 1)]
+
+    manager, fake, _ = make(model)
+    job = wait_for(manager, manager.submit([str(source)], str(kb_root), "fast").id)
+    assert job["state"] == STATE_READY and job["sources"][0]["ok"], job
+    replies = [str(m["content"]) for r in fake.requests for m in r["body"]["messages"] if m["role"] == "tool"]
+    assert any("達到長度上限被截斷了" in reply and "縮短後再呼叫一次" in reply for reply in replies) and not any("工具參數格式錯誤" in reply for reply in replies)
+
+
+def test_model_that_stops_without_writing_is_told_to_use_the_tool(lab):
+    kb_root, source, make = lab
+
+    def model(body, index):
+        task, users, done = first_user_text(body), _user_texts(body), tool_results(body)
+        if not is_author(task):
+            return good_model(body, index)
+        if len(users) == 1:
+            return {"text": ""}
+        assert users[-1].startswith("這份來源還沒有完成：wiki/ 裡沒有任何變更") and "寫在回覆文字裡不會被存下來" in users[-1]
+        return good_model(body, index)
+
+    manager, fake, _ = make(model)
+    job = wait_for(manager, manager.submit([str(source)], str(kb_root), "fast").id)
+    assert job["state"] == STATE_READY and job["sources"][0]["ok"], job
