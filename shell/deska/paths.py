@@ -41,10 +41,16 @@ def node_exe() -> str | None:
     return shutil.which("node")
 
 
+def _package(name: str) -> Path:
+    """隨 Deska 一起帶的套件。開發時直接用倉庫裡 packages/ 的那一份；打包後沒有 packages/，用 runtime/ 裡帶進來的。"""
+    source = resource_root() / "packages" / name
+    return source if source.exists() else resource_root() / "runtime" / name
+
+
 def wiki_dir() -> Path:
     """llm-wiki（kb CLI 與 wiki MCP）的位置。"""
     override = os.environ.get("DESKA_LLM_WIKI")
-    return Path(override) if override else resource_root() / "runtime" / "llm-wiki"
+    return Path(override) if override else _package("llm-wiki")
 
 
 def wiki_mcp_script() -> Path:
@@ -56,9 +62,9 @@ def kb_cli_script() -> Path:
 
 
 def tomd_dir() -> Path:
-    """to-markdown 轉檔技能的位置（MySkill_Repo 的 to-markdown 資料夾）。"""
+    """to-markdown 轉檔工具的位置。"""
     override = os.environ.get("DESKA_TOMD")
-    return Path(override) if override else resource_root() / "runtime" / "to-markdown"
+    return Path(override) if override else _package("to-markdown")
 
 
 def knowledge_home() -> Path:

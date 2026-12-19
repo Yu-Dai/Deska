@@ -1,6 +1,6 @@
 # 相對於 AgentCreator 骨幹的修改
 
-來源：MySkill_Repo 的 `claude/agentcreator-skill-design-2jm4sc` 分支（commit 9ec731a），用 `scripts/new.js` 建立。
+來源：AgentCreator 骨幹（commit 9ec731a），用 `scripts/new.js` 建立。
 倉庫的第一筆 commit 是未修改的副本，`git diff d0127d3 -- agent/src agent/test` 可以看到全部差異。
 
 用骨幹的檢查腳本時要加 `--allow-core-changes`。

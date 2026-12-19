@@ -2,8 +2,8 @@
 
 常駐在 Windows 系統匣的知識庫助理。按熱鍵叫出輸入框提問，它在背景查知識庫、寫出答案；工作中螢幕角落有一顆緩慢起伏的圖示，完成後停下並顯示未讀數。
 
-知識庫的建立與檢索沿用 [llm-wiki](https://github.com/Yu-Dai/my_test)（`kb` 指令與 wiki MCP），
-Agent 本體沿用 MySkill_Repo 的 AgentCreator 骨幹，介面風格依 sam-brand。
+知識庫的建立與檢索用 llm-wiki（`kb` 指令與 wiki MCP），檔案轉成 Markdown 用 to-markdown，兩個都放在 `packages/` 裡跟著 Deska 走。
+Agent 本體沿用 AgentCreator 骨幹，介面風格依 sam-brand。
 
 ## 目前進度
 
@@ -57,14 +57,14 @@ tools/ui-check 介面的自動化檢查
 
 ## 第一次在 Windows 上執行
 
-需要：Python 3.11 以上、Node.js 22.18 以上、git、llm-wiki 倉庫（已執行過 `npm install`）、MySkill_Repo 的 to-markdown 資料夾（要轉 PDF 與 Office 檔才需要）。
+需要：Python 3.11 以上、Node.js 22.18 以上、git。llm-wiki 與 to-markdown 已經在 `packages/` 裡，不用另外下載或設定位置。
 
 ```
-cd shell
+cd packages\llm-wiki
+npm install --omit=dev
+cd ..\..\shell
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
-set DESKA_LLM_WIKI=D:\src\my_test
-set DESKA_TOMD=D:\src\MySkill_Repo\to-markdown
 .venv\Scripts\python -m deska.envcheck
 .venv\Scripts\python -m deska
 ```
@@ -72,7 +72,9 @@ set DESKA_TOMD=D:\src\MySkill_Repo\to-markdown
 `envcheck` 會逐項寫出通過或未通過，並在最後列出要用眼睛確認的項目（透明視窗、系統匣、熱鍵、螢幕縮放）。
 報告存在 `%LOCALAPPDATA%\Deska\check-report.txt`。
 
-公司網路會替換 HTTPS 憑證時，`pip install` 要加 `--trusted-host pypi.org --trusted-host files.pythonhosted.org`，或改用公司內部的套件來源。
+公司網路會替換 HTTPS 憑證時，`pip install` 要加 `--trusted-host pypi.org --trusted-host files.pythonhosted.org`，`npm install` 要加 `--strict-ssl=false`，或改用公司內部的套件來源。
+
+想改用別處的 llm-wiki 或 to-markdown 時，用環境變數 `DESKA_LLM_WIKI`、`DESKA_TOMD` 指過去。
 
 第一次啟動會開啟設定頁：先在「模型」填 URL、名稱、API Key、API Key Header，按「測試連線」再「儲存設定」；
 然後在「知識庫」加入知識庫。之後按 `Ctrl+Alt+Space` 提問。
@@ -210,7 +212,7 @@ agent: [model #13] 模型端點超過 120 秒沒有回應（送出請求後沒�
 - 只引用這份來源的頁面由程式直接刪除；還引用其他來源的頁面，每頁開一段短對話，附上頁面與它引用這份來源的原文，請模型只拿掉出自這份來源的內容與引用。
 - 其他頁面連到被刪頁面的連結由程式換成文字；最後由 `kb source remove` 檢查、刪除來源檔、清掉處理紀錄與不再適用的檢索測試題，一筆 commit。
 - 和入庫一樣在獨立的工作區進行，進度在「整理進度」視窗。有交給模型改頁面時，整理好會先問要不要合併；只有程式刪頁時直接合併。
-- 一次移除一份。需要 llm-wiki 有 `kb source remove` 指令（`my_test` 的 `claude/source-remove` 分支或之後的版本）。
+- 一次移除一份。用的是 llm-wiki 的 `kb source remove` 指令。
 
 ### 單獨重試一份
 
@@ -290,7 +292,6 @@ python -m deska.devserver
 cd agent && npm test                                   Agent 服務，不需要模型與網路
 
 cd shell
-set DESKA_LLM_WIKI=D:\src\my_test                      沒設定時，需要真實服務的測試會略過
 python -m pytest tests
 
 node ..\sam-brand\scripts\check.js ui                  介面的品牌檢查（sam-brand skill 的腳本）
@@ -301,10 +302,11 @@ node tools\ui-check\mock-check.js ui 輸出資料夾        介面檢查，需�
 
 在可以連網路的 Windows 電腦上，對 `packaging\build.bat` 按兩下即可。視窗會停在最後，成功或失敗都看得到訊息。需要先裝好 Python 3.11 以上、Node.js 22.18 以上、git。
 
-- 第一次會問兩個資料夾的位置：llm-wiki（my_test 倉庫）與 to-markdown（MySkill_Repo 裡的資料夾）。
-  如果它們和 Deska 放在同一層資料夾，或已經設了 `DESKA_LLM_WIKI`、`DESKA_TOMD`，會自動找到。答案會記在 `packaging\build.local.json`。
-- 腳本會把這台電腦的 `node.exe`、llm-wiki（含相依套件）、轉檔腳本帶進來，建立獨立的 Python 環境（`build\venv`）並用 PyInstaller 打包。
-- `pip` 因為公司網路替換憑證而失敗時，腳本會自動改用 `--trusted-host` 重試，並在畫面上說明。
+- 不用指定任何資料夾：要帶走的 llm-wiki 與 to-markdown 就是 `packages\` 裡的那兩份。
+- 腳本會先檢查它們的相依套件，缺了才裝：llm-wiki 用 `npm install`（裝在 `packages\llm-wiki\node_modules`），
+  to-markdown 的 PDF 套件和 Deska 自己的 Python 套件一起用 `pip` 裝進獨立的環境（`build\venv`）。
+- 公司網路替換憑證讓安裝失敗時，腳本會自動改用不驗證憑證的方式重試（`pip` 加 `--trusted-host`、`npm` 加 `--strict-ssl=false`），並在畫面上說明。
+- 接著把這台電腦的 `node.exe`、llm-wiki（含相依套件）、轉檔腳本帶進來，用 PyInstaller 打包。
 - 產物是 `dist\Deska\`（約 250 MB）與 `dist\Deska-<版本>.zip`。
 
 使用的人只要解壓、執行 `Deska.exe`，不需要安裝 Python、Node 或設定環境變數；只有 git 要自行安裝。第一次建議先執行 `Deska.exe --check`。

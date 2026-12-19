@@ -2,26 +2,21 @@
 Deska 打包腳本。在可以連網路的 Windows 電腦上執行，產生可以直接帶走使用的 dist\Deska 資料夾與 zip。
 
 最簡單的用法：在檔案總管對 packaging\build.bat 按兩下（視窗會停在最後，不會自己關掉）。
-第一次會問兩個資料夾的位置（llm-wiki 與 to-markdown），之後會記住。
+要帶走的兩個套件已經放在 packages\ 裡（llm-wiki 與 to-markdown），不用另外指定位置。
+它們需要的相依套件，腳本會先檢查，缺了才安裝。
 
 也可以自己下指令：
-  powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -LlmWikiPath D:\src\my_test -ToMarkdownPath D:\src\MySkill_Repo\to-markdown
-  （wiki-maintain skill 不在 llm-wiki 的 skills 資料夾裡時，再加 -WikiSkillPath 指到它）
+  powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 
 需要先裝好：Python 3.11 以上、Node.js 22.18 以上、git。
-這支腳本尚未在 Windows 上實際執行過，第一次執行時請留意每一步的輸出，出錯時把訊息原文回報。
 #>
 param(
-    [string]$LlmWikiPath = "",
-    [string]$ToMarkdownPath = "",
-    [string]$WikiSkillPath = "",
     [string]$Python = "python"
 )
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
 $MinNode = [version]"22.18.0"
-$RememberFile = Join-Path $PSScriptRoot "build.local.json"
 $TrustedHosts = @("--trusted-host", "pypi.org", "--trusted-host", "files.pythonhosted.org")
 
 function Step($text) { Write-Host "`n== $text ==" -ForegroundColor Cyan }
@@ -37,7 +32,7 @@ function Copy-Tree($from, $to, $excludeDirs) {
     }
 }
 
-# 公司網路會替換 HTTPS 憑證時 pip 會失敗。先照正常方式裝；失敗才改成不驗證 pypi 的憑證，並明白說出來。
+# 公司網路會替換 HTTPS 憑證時 pip 與 npm 都會失敗。先照正常方式裝；失敗才改成不驗證憑證，並明白說出來。
 function Pip-Install($py, $pipArgs) {
     & $py -m pip install --disable-pip-version-check @pipArgs
     if ($LASTEXITCODE -eq 0) { return }
@@ -46,37 +41,53 @@ function Pip-Install($py, $pipArgs) {
     if ($LASTEXITCODE -ne 0) { Fail "安裝 Python 套件失敗。請確認這台電腦連得到 pypi.org，或公司有沒有內部的套件來源" }
 }
 
-# ---- 0. 找到兩個來源資料夾 ----
-Step "0/5 確認來源資料夾"
-$Remembered = @{}
-if (Test-Path $RememberFile) {
-    try { (Get-Content $RememberFile -Raw -Encoding UTF8 | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $Remembered[$_.Name] = $_.Value } } catch { }
+# package.json 列的相依套件是不是都裝好了。用 cmd 執行是為了把 npm 的輸出整個丟掉，只看結束碼。
+function Npm-Ready($folder) {
+    if (-not (Test-Path (Join-Path $folder "node_modules"))) { return $false }
+    Push-Location $folder
+    cmd /c "npm ls --omit=dev --depth=0 >nul 2>&1"
+    $ready = ($LASTEXITCODE -eq 0)
+    Pop-Location
+    return $ready
 }
 
-function Resolve-Source($given, $key, $label, $marker, $guesses) {
-    $candidates = @($given, $Remembered[$key]) + $guesses
-    foreach ($candidate in $candidates) {
-        if ($candidate -and (Test-Path (Join-Path $candidate $marker))) { return (Resolve-Path $candidate).Path }
+function Npm-Install($folder) {
+    $npmArgs = @("install", "--omit=dev", "--no-audit", "--no-fund")
+    Push-Location $folder
+    & npm @npmArgs
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "npm 安裝失敗，可能是公司網路替換了 HTTPS 憑證。改用 --strict-ssl=false 再試一次（不驗證 npm 套件來源的憑證）。" -ForegroundColor Yellow
+        & npm @npmArgs --strict-ssl=false
     }
-    while ($true) {
-        $answer = (Read-Host "請輸入 $label 的資料夾路徑（裡面要有 $marker）").Trim('"', ' ')
-        if ($answer -and (Test-Path (Join-Path $answer $marker))) { return (Resolve-Path $answer).Path }
-        Write-Host "在那個資料夾找不到 $marker，請再確認一次。" -ForegroundColor Yellow
-    }
+    $exit = $LASTEXITCODE
+    Pop-Location
+    if ($exit -ne 0) { Fail "在 $folder 執行 npm install 失敗。請確認這台電腦連得到 registry.npmjs.org，或公司有沒有內部的套件來源" }
 }
 
-$Parent = Split-Path -Parent $Root
-$LlmWikiPath = Resolve-Source $LlmWikiPath "LlmWikiPath" "llm-wiki（my_test 倉庫）" "src\mcp\server.js" @(
-    (Join-Path $Parent "my_test"), (Join-Path $Parent "my_test-main"), $env:DESKA_LLM_WIKI)
-$ToMarkdownPath = Resolve-Source $ToMarkdownPath "ToMarkdownPath" "to-markdown（MySkill_Repo 裡的 to-markdown 資料夾）" "scripts\to_markdown.py" @(
-    (Join-Path $Parent "MySkill_Repo\to-markdown"), (Join-Path $Parent "MySkill_Repo-main\to-markdown"), $env:DESKA_TOMD)
-# 入庫時模型要照 wiki-maintain 這個 skill 的規則做。它通常在 llm-wiki 的 skills 資料夾裡；不在的話另外問。
-$WikiSkillPath = Resolve-Source $WikiSkillPath "WikiSkillPath" "wiki-maintain skill（裡面有 SKILL.md 的那個資料夾）" "SKILL.md" @(
-    (Join-Path $LlmWikiPath "skills\wiki-maintain"))
-@{ LlmWikiPath = $LlmWikiPath; ToMarkdownPath = $ToMarkdownPath; WikiSkillPath = $WikiSkillPath } | ConvertTo-Json | Set-Content $RememberFile -Encoding UTF8
-Write-Host "llm-wiki     ：$LlmWikiPath"
-Write-Host "to-markdown  ：$ToMarkdownPath"
-Write-Host "wiki-maintain：$WikiSkillPath"
+# ---- 0. 兩個套件與它們的相依套件 ----
+Step "0/5 確認套件與相依套件"
+$LlmWikiPath = Join-Path $Root "packages\llm-wiki"
+$ToMarkdownPath = Join-Path $Root "packages\to-markdown"
+$WikiSkillPath = Join-Path $LlmWikiPath "skills\wiki-maintain"
+$Needed = @(
+    @((Join-Path $LlmWikiPath "src\mcp\server.js"), "packages\llm-wiki"),
+    @((Join-Path $WikiSkillPath "SKILL.md"), "packages\llm-wiki\skills\wiki-maintain"),
+    @((Join-Path $ToMarkdownPath "scripts\to_markdown.py"), "packages\to-markdown"),
+    @((Join-Path $ToMarkdownPath "requirements-pdf.txt"), "packages\to-markdown")
+)
+foreach ($Item in $Needed) {
+    if (-not (Test-Path $Item[0])) { Fail "$($Item[1]) 不完整，找不到 $($Item[0])。請重新下載整個 Deska 資料夾" }
+}
+if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { Fail "找不到 npm。請先安裝 Node.js $MinNode 以上（npm 會一起裝好）" }
+if (Npm-Ready $LlmWikiPath) {
+    Write-Host "llm-wiki 的相依套件已經裝好"
+} else {
+    Write-Host "llm-wiki 的相依套件還沒裝好，執行 npm install ..."
+    Npm-Install $LlmWikiPath
+    if (-not (Npm-Ready $LlmWikiPath)) { Fail "npm install 結束了，但 llm-wiki 的相依套件還是不完整" }
+    Write-Host "llm-wiki 的相依套件安裝完成"
+}
+Write-Host "to-markdown 的相依套件（PDF 轉檔用）在第 4 步和其他 Python 套件一起檢查與安裝"
 
 # ---- 1. Node.js ----
 Step "1/5 準備 Node.js"
@@ -94,14 +105,6 @@ Write-Host "已帶入 node.exe（版本 $NodeVersion）"
 Step "2/5 準備 llm-wiki"
 $WikiDir = Join-Path $Root "runtime\llm-wiki"
 if (Test-Path $WikiDir) { Remove-Item $WikiDir -Recurse -Force }
-if (-not (Test-Path (Join-Path $LlmWikiPath "node_modules"))) {
-    Write-Host "llm-wiki 還沒安裝相依套件，執行 npm install ..."
-    Push-Location $LlmWikiPath
-    & npm install --omit=dev --no-audit --no-fund
-    $NpmExit = $LASTEXITCODE
-    Pop-Location
-    if ($NpmExit -ne 0) { Fail "在 $LlmWikiPath 執行 npm install 失敗" }
-}
 New-Item -ItemType Directory -Force $WikiDir | Out-Null
 foreach ($Name in @("src", "node_modules")) {
     Copy-Tree (Join-Path $LlmWikiPath $Name) (Join-Path $WikiDir $Name) @(".git")
@@ -128,7 +131,8 @@ if (-not (Test-Path (Join-Path $Venv "Scripts\python.exe"))) {
     if ($LASTEXITCODE -ne 0) { Fail "建立 Python 虛擬環境失敗。請確認已安裝 Python 3.11 以上，而且 python 指令可以用" }
 }
 $Py = Join-Path $Venv "Scripts\python.exe"
-Pip-Install $Py @("-r", "shell\requirements-dev.txt")
+# pip 會自己比對：已經裝好而且版本符合的套件不會重裝。
+Pip-Install $Py @("-r", "shell\requirements-dev.txt", "-r", "packages\to-markdown\requirements-pdf.txt")
 & $Py -m PyInstaller packaging\deska.spec --noconfirm --distpath dist --workpath build\pyinstaller
 if ($LASTEXITCODE -ne 0) { Fail "PyInstaller 打包失敗，請把上面的錯誤訊息回報" }
 if (-not (Test-Path (Join-Path $Root "dist\Deska\Deska.exe"))) { Fail "打包結束了，但找不到 dist\Deska\Deska.exe" }

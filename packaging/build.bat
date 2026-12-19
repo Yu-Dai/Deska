@@ -20,8 +20,7 @@ rem An old copy of build.ps1 has no "0/5" step and fails with garbled text.
 findstr /c:"0/5" "%~dp0build.ps1" >nul 2>&1
 if errorlevel 1 (
     echo [ERROR] This Deska folder is an OLD download.
-    echo         Download the ZIP again from GitHub ^(branch
-    echo         claude/windows-floating-agent-design-o4q0if^), extract it
+    echo         Download the Deska folder again, extract it
     echo         to a NEW folder, and run build.bat from there.
     goto :end
 )

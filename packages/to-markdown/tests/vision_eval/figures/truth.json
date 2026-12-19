@@ -1,0 +1,237 @@
+{
+ "packet": {
+  "expect": "封包格式",
+  "facts": [
+   "SOF",
+   "0xA5",
+   "LEN",
+   "CMD",
+   "PAYLOAD",
+   "0\\s*[-–~至到]\\s*255",
+   "CRC16",
+   "LSB",
+   "3\\s*\\+\\s*LEN",
+   "CRC16[^\\n]*2|2\\s*(bytes?|位元組)"
+  ]
+ },
+ "timing": {
+  "expect": "時序圖",
+  "facts": [
+   "CS#?",
+   "SCLK",
+   "MOSI",
+   "MISO",
+   "tCSS",
+   "50\\s*\\|?\\s*ns",
+   "tCSH",
+   "100\\s*\\|?\\s*ns",
+   "D7",
+   "D0",
+   "上升|rising",
+   "MSB",
+   "10\\s*MHz",
+   "Hi-?Z|高阻"
+  ]
+ },
+ "flow": {
+  "expect": "流程圖",
+  "facts": [
+   "Power On",
+   "Load FW",
+   "CRC OK",
+   "Normal Mode",
+   "Retry\\s*<\\s*3",
+   "Safe Mode"
+  ],
+  "edges": [
+   [
+    "Power On",
+    "Load FW"
+   ],
+   [
+    "Load FW",
+    "CRC OK"
+   ],
+   [
+    "CRC OK",
+    "Normal Mode"
+   ],
+   [
+    "CRC OK",
+    "Retry"
+   ],
+   [
+    "Retry",
+    "Load FW"
+   ],
+   [
+    "Retry",
+    "Safe Mode"
+   ]
+  ]
+ },
+ "block": {
+  "expect": "方塊圖",
+  "facts": [
+   "Host MCU",
+   "Sensor Hub",
+   "IMU",
+   "Temp Sensor",
+   "PMIC",
+   "I2C",
+   "400\\s*kHz",
+   "INT",
+   "SPI",
+   "ADC_IN",
+   "3V3"
+  ],
+  "edges": [
+   [
+    "Host MCU",
+    "Sensor Hub"
+   ],
+   [
+    "Sensor Hub",
+    "IMU"
+   ],
+   [
+    "Temp Sensor",
+    "Sensor Hub"
+   ],
+   [
+    "PMIC",
+    "Sensor Hub"
+   ]
+  ],
+  "wrong": [
+   "<-->[^\\n]*INT",
+   "<-->[^\\n]*ADC_IN"
+  ]
+ },
+ "schematic": {
+  "expect": "電路圖",
+  "facts": [
+   "U1",
+   "R1",
+   "R2",
+   "4\\.7\\s*k",
+   "C1",
+   "100\\s*nF",
+   "J1",
+   "SDA",
+   "SCL",
+   "PA9",
+   "PA10",
+   "3V3",
+   "GND",
+   "上拉|pull-?up"
+  ],
+  "wrong": [
+   "C1[^\\n]*(SDA|SCL)",
+   "(SDA|SCL)[^\\n]*C1"
+  ]
+ },
+ "chart": {
+  "expect": "數據圖表",
+  "facts": [
+   "Temperature",
+   "°C|℃",
+   "Current",
+   "µA|uA|μA",
+   "Active",
+   "Sleep",
+   "3\\.3\\s*V",
+   "\\b1[12]\\d\\b",
+   "\\b1[78]\\d\\b",
+   "-40",
+   "85"
+  ]
+ },
+ "table_img": {
+  "expect": "表格",
+  "facts": [
+   "0x00",
+   "CTRL",
+   "0x01",
+   "0x04",
+   "STATUS",
+   "0x80",
+   "RO",
+   "0x08",
+   "INT_EN",
+   "0x0C",
+   "FIFO_CFG",
+   "0x1F",
+   "\\|.*\\|.*\\|"
+  ]
+ },
+ "seq": {
+  "expect": "訊息往來",
+  "facts": [
+   "Host",
+   "Device",
+   "GET_STATUS",
+   "0xA0",
+   "ACK",
+   "0x01",
+   "READY",
+   "SET_CFG",
+   "0xA1",
+   "16",
+   "NAK",
+   "0x15"
+  ],
+  "edges": [
+   [
+    "Host",
+    "Device"
+   ],
+   [
+    "Device",
+    "Host"
+   ]
+  ]
+ },
+ "ui": {
+  "expect": "畫面截圖",
+  "facts": [
+   "FW Update Tool",
+   "1\\.2\\.0",
+   "COM3",
+   "115200",
+   "demo_v2\\.3\\.bin",
+   "62\\s*%",
+   "0x17",
+   "CRC mismatch",
+   "124",
+   "3\\s*/\\s*3",
+   "紅"
+  ]
+ },
+ "board": {
+  "expect": "標註照片",
+  "facts": [
+   "J5",
+   "J6",
+   "U3",
+   "SW1",
+   "D1",
+   "REV B",
+   "紅",
+   "J5[^\\n。]*(2[^\\n。]*3)",
+   "D1[^\\n]*(圈|框|標)|(圈|框|標)[^\\n]*D1"
+  ]
+ },
+ "logo": {
+  "expect": "裝飾",
+  "facts": []
+ },
+ "icon": {
+  "expect": "裝飾",
+  "facts": []
+ },
+ "watermark": {
+  "expect": "裝飾",
+  "facts": []
+ }
+}

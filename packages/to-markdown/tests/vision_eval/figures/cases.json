@@ -1,0 +1,61 @@
+[
+ {
+  "name": "ppt_board_image",
+  "prompt": "baseline",
+  "image": "board_plain.png",
+  "context": "## Slide 1: 進入 Boot mode 的跳線方式\n上電前先用跳線帽短接這兩腳\n進入後這顆燈會恆亮\n量產板不會上 J5，改用 SW1 長按 3 秒\n**版面配置**：\n- 第 1 列：圖 1 ｜ 〔上→下：文字「上電前先用跳線帽短接這兩腳」；文字「進入後這顆燈會恆亮」〕\n- 第 2 列：文字「量產板不會上 J5，改用 SW1 長按 3 秒」\n圖 1（位置：左側，寬 60%、高 50%）",
+  "facts": [
+   "J5[^\\n。；]*2[^\\n。；]*3",
+   "短接",
+   "D1[^\\n]*(恆亮|燈)|(恆亮|燈)[^\\n]*D1",
+   "SW1",
+   "REV B"
+  ]
+ },
+ {
+  "name": "ppt_board_slide",
+  "prompt": "slide",
+  "image": "slide-01.png",
+  "context": "## Slide 1: 進入 Boot mode 的跳線方式\n上電前先用跳線帽短接這兩腳\n進入後這顆燈會恆亮\n量產板不會上 J5，改用 SW1 長按 3 秒\n**版面配置**：\n- 第 1 列：圖 1 ｜ 〔上→下：文字「上電前先用跳線帽短接這兩腳」；文字「進入後這顆燈會恆亮」〕\n- 第 2 列：文字「量產板不會上 J5，改用 SW1 長按 3 秒」\n圖 1（位置：左側，寬 60%、高 50%）",
+  "facts": [
+   "J5[^\\n。；]*2[^\\n。；]*3",
+   "短接",
+   "D1[^\\n]*(恆亮|燈)|(恆亮|燈)[^\\n]*D1",
+   "SW1",
+   "REV B"
+  ]
+ },
+ {
+  "name": "ppt_wave_image",
+  "prompt": "baseline",
+  "image": "wave_before.png",
+  "context": "## Slide 2: SCL glitch 修正前後\n修正前：pull-up 10k\n修正後：pull-up 改 2.2k\n第 3 個 clock 後多一根 glitch，被當成第 4 個 clock\n**版面配置**：\n- 第 1 列：文字「修正前：pull-up 10k」 ｜ 文字「修正後：pull-up 改 2.2k」\n- 第 2 列：圖 1 ｜ 圖 2\n- 第 3 列：文字「第 3 個 clock 後多一根 glitch…」\n圖 1（位置：左側，寬 45%）\n圖 2（位置：右側，寬 45%）",
+  "facts": [
+   "glitch|突波",
+   "圖 1[^\\n]*(glitch|突波|圈)|(紅|圈)[^\\n]*圖 1",
+   "10\\s*k",
+   "2\\.2\\s*k",
+   "SCL",
+   "1\\s*V/div",
+   "2\\s*[µuμ]s/div"
+  ]
+ },
+ {
+  "name": "ppt_wave_slide",
+  "prompt": "slide",
+  "image": "slide-02.png",
+  "context": "## Slide 2: SCL glitch 修正前後\n修正前：pull-up 10k\n修正後：pull-up 改 2.2k\n第 3 個 clock 後多一根 glitch，被當成第 4 個 clock\n**版面配置**：\n- 第 1 列：文字「修正前：pull-up 10k」 ｜ 文字「修正後：pull-up 改 2.2k」\n- 第 2 列：圖 1 ｜ 圖 2\n- 第 3 列：文字「第 3 個 clock 後多一根 glitch…」\n圖 1（位置：左側，寬 45%）\n圖 2（位置：右側，寬 45%）",
+  "facts": [
+   "glitch|突波",
+   "圖 1[^\\n]*(glitch|突波|圈)|(紅|圈)[^\\n]*圖 1",
+   "10\\s*k",
+   "2\\.2\\s*k",
+   "SCL",
+   "1\\s*V/div",
+   "2\\s*[µuμ]s/div"
+  ],
+  "wrong": [
+   "向下|低電位脈衝|負脈衝"
+  ]
+ }
+]

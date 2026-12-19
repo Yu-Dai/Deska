@@ -17,9 +17,7 @@ def isolated_data_dir(tmp_path, monkeypatch):
 
 
 def llm_wiki_dir() -> Path | None:
-    """端到端測試需要 llm-wiki（含已安裝的相依套件）。用環境變數 DESKA_LLM_WIKI 指定位置。"""
+    """端到端測試需要 llm-wiki（含已安裝的相依套件）。預設用倉庫裡的 packages/llm-wiki，也可以用環境變數 DESKA_LLM_WIKI 指到別處。"""
     value = os.environ.get("DESKA_LLM_WIKI")
-    if not value:
-        return None
-    root = Path(value)
+    root = Path(value) if value else Path(__file__).resolve().parents[2] / "packages" / "llm-wiki"
     return root if (root / "node_modules").exists() and (root / "src" / "mcp" / "server.js").exists() else None

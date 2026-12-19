@@ -119,7 +119,7 @@ def tomd_available() -> tuple[bool, str]:
     script = paths.tomd_dir() / "scripts" / "to_markdown.py"
     if script.exists():
         return True, ""
-    return False, f"找不到轉檔工具（to-markdown）。預期位置：{paths.tomd_dir()}。開發環境請用環境變數 DESKA_TOMD 指到 MySkill_Repo 的 to-markdown 資料夾"
+    return False, f"找不到轉檔工具（to-markdown）。預期位置：{paths.tomd_dir()}。開發環境請確認倉庫裡的 packages/to-markdown 資料夾還在"
 
 
 def _run_tomd(arguments: list[str], api_key: str) -> tuple[int, str]:

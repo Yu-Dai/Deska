@@ -1,0 +1,7 @@
+{
+  "max_confidentiality": "internal",
+  "knowledge_bases": [
+    { "path": "D:/kb/my-notes" },
+    { "remote": "//fileserver/share/kb/uart-driver.git" }
+  ]
+}

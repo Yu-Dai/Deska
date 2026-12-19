@@ -15,4 +15,3 @@ venv/
 /dist/
 /runtime/
 node_modules/
-packaging/build.local.json
