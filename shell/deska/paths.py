@@ -74,6 +74,12 @@ def knowledge_home() -> Path:
     return Path(override) if override else Path.home() / APP_NAME / "知識庫"
 
 
+def default_notes_dir() -> Path:
+    """筆記預設放這裡，和知識庫同一層：看得到、可以直接用其他軟體開。"""
+    override = os.environ.get("DESKA_NOTES_HOME")
+    return Path(override) if override else Path.home() / APP_NAME / "筆記"
+
+
 def data_dir() -> Path:
     override = os.environ.get("DESKA_DATA_DIR")
     if override:

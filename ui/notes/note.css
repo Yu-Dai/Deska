@@ -1,0 +1,73 @@
+/* 筆記內容的外觀。編輯器（Milkdown）的顏色與字體全部對應到 sam-brand.css 的代號，深色模式會自動跟著變。 */
+.note { font-family: var(--font-sans); color: var(--ink); }
+.note h1 { font-size: 26px; line-height: 1.3; font-weight: 600; margin: 0 0 18px; text-wrap: balance; overflow-wrap: anywhere; }
+
+.milkdown {
+  --crepe-color-background: var(--surface);
+  --crepe-color-on-background: var(--ink);
+  --crepe-color-surface: var(--surface);
+  --crepe-color-surface-low: var(--sunken);
+  --crepe-color-on-surface: var(--ink);
+  --crepe-color-on-surface-variant: var(--ink-2);
+  --crepe-color-outline: var(--ink-3);
+  --crepe-color-primary: var(--blue-solid);
+  --crepe-color-secondary: var(--blue-tint);
+  --crepe-color-on-secondary: var(--ink);
+  --crepe-color-inverse: var(--ink);
+  --crepe-color-on-inverse: var(--on-ink);
+  --crepe-color-inline-code: var(--ink);
+  --crepe-color-error: var(--bad);
+  --crepe-color-hover: var(--sunken);
+  --crepe-color-selected: var(--blue-tint);
+  --crepe-color-inline-area: var(--sunken);
+  --crepe-base-font-size: 15px;
+  --crepe-font-title: var(--font-sans);
+  --crepe-font-default: var(--font-sans);
+  --crepe-font-code: var(--font-mono);
+  --crepe-shadow-1: var(--shadow);
+  --crepe-shadow-2: var(--shadow);
+  font-family: var(--font-sans);
+  color: var(--ink);
+  background: transparent;
+}
+
+/* 內文：留白交給外面的版面（筆記本的紙張、隨手記的視窗）決定 */
+.milkdown .ProseMirror { padding: 0; min-height: 40vh; line-height: 1.8; overflow-wrap: anywhere; outline: none; }
+.milkdown .ProseMirror > :first-child { margin-top: 0; }
+.milkdown .ProseMirror :is(h1, h2, h3, h4, h5, h6) { font-weight: 600; line-height: 1.4; padding: 0; }
+.milkdown .ProseMirror h1 { font-size: 22px; margin: 30px 0 12px; }
+.milkdown .ProseMirror h2 { font-size: 18px; margin: 28px 0 10px; padding-left: 12px; border-left: 4px solid var(--blue); }
+.milkdown .ProseMirror h3 { font-size: 15.5px; margin: 20px 0 8px; }
+.milkdown .ProseMirror :is(h4, h5, h6) { font-size: 15px; margin: 16px 0 6px; }
+.milkdown .ProseMirror p { font-size: 15px; line-height: 1.8; padding: 3px 0; }
+.milkdown .ProseMirror a { color: var(--blue-strong); }
+.milkdown .ProseMirror mark { background: color-mix(in srgb, var(--warn) 28%, var(--surface)); color: inherit; padding: 0 2px; border-radius: 2px; }
+.milkdown .ProseMirror code { font-size: .9em; border-radius: 4px; }
+.milkdown .ProseMirror blockquote { margin: 10px 0; padding: 8px 14px; border-radius: 0 8px 8px 0; background: var(--blue-tint); border-left: 4px solid var(--blue); }
+.milkdown .ProseMirror blockquote::before { display: none; }
+.milkdown .ProseMirror hr { border: 0; border-top: 1px solid var(--line-strong); margin: 18px 0; }
+.milkdown .ProseMirror th { background: var(--sunken); font-weight: 600; }
+.milkdown .ProseMirror :is(th, td) { border-color: var(--line); font-variant-numeric: tabular-nums; }
+.milkdown .ProseMirror img { border-radius: 6px; }
+.milkdown .milkdown-image-block { margin: 10px 0; }
+
+/* 這次整理新增或改過的段落：左邊一條綠線 */
+.milkdown .ProseMirror > .is-new { box-shadow: -14px 0 0 -10px var(--ok); background: color-mix(in srgb, var(--ok-tint) 55%, transparent); border-radius: 3px; }
+
+/* 上方的工具列：黏在捲動區的頂端 */
+.milkdown .milkdown-top-bar { position: sticky; top: 0; z-index: 5; background: var(--surface); border-bottom: 1px solid var(--line); padding: 4px 0; margin-bottom: 16px; flex-wrap: nowrap; }
+/* 固定一行，放不下的往右捲；捲軸不顯示，改用兩端的箭頭提示 */
+.milkdown .milkdown-top-bar .top-bar-inner { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; min-width: 0; }
+.milkdown .milkdown-top-bar .top-bar-inner::-webkit-scrollbar { display: none; }
+.milkdown .milkdown-top-bar .top-bar-heading-dropdown { position: fixed; }
+.milkdown .milkdown-top-bar .top-bar-more { position: absolute; top: 0; bottom: 0; width: 44px; display: flex; align-items: center; border: 0; padding: 0 4px; color: var(--ink-2); cursor: pointer; }
+.milkdown .milkdown-top-bar .top-bar-more[hidden] { display: none; }
+.milkdown .milkdown-top-bar .top-bar-more.prev { left: 0; justify-content: flex-start; background: linear-gradient(to left, transparent, var(--surface) 45%); }
+.milkdown .milkdown-top-bar .top-bar-more.next { right: 0; justify-content: flex-end; background: linear-gradient(to right, transparent, var(--surface) 45%); }
+.milkdown .milkdown-top-bar .top-bar-more:hover { color: var(--ink); }
+.milkdown .milkdown-top-bar .top-bar-more svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* 唯讀顯示（待整理清單裡的隨手記） */
+.note-view .milkdown .ProseMirror { min-height: 0; }
+.note-view .milkdown .ProseMirror p { font-size: 14px; line-height: 1.65; padding: 1px 0; }
+.note-view .milkdown img { max-height: 220px; width: auto; }

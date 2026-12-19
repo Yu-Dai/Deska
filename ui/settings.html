@@ -93,6 +93,7 @@ body{overflow-y:auto}
     <div class="tabs" role="tablist" id="tabs">
       <button role="tab" aria-selected="true" data-panel="tab-kb" id="tabbtn-kb">知識庫</button>
       <button role="tab" aria-selected="false" data-panel="tab-model" id="tabbtn-model">模型</button>
+      <button role="tab" aria-selected="false" data-panel="tab-notes" id="tabbtn-notes">筆記</button>
       <button role="tab" aria-selected="false" data-panel="tab-window" id="tabbtn-window">對話視窗</button>
     </div>
 
@@ -155,6 +156,28 @@ body{overflow-y:auto}
       <div class="row"><button type="button" class="btn btn-secondary" id="m-test">測試連線</button><span class="status" id="m-test-result" hidden></span></div>
     </div>
 
+    <div id="tab-notes" class="section" hidden>
+      <div class="stack"><p class="hint">工作時按熱鍵叫出隨手記，想到什麼就寫；之後按「整理」，AI 會把內容歸到主題筆記裡。筆記本從系統匣的「筆記本」或隨手記裡打開。</p></div>
+      <div class="grid">
+        <div class="field"><label class="label" for="n-hotkey">叫出隨手記的熱鍵</label><input class="input mono" id="n-hotkey" placeholder="Alt+`" autocomplete="off" spellcheck="false"><span class="hint">在任何程式裡都有效，不能和輸入框的熱鍵相同。留空表示不用熱鍵，從系統匣開。</span></div>
+        <div class="field"><label class="label" for="n-dir">筆記存放位置</label><div class="row"><input class="input mono" id="n-dir" autocomplete="off" spellcheck="false"><button type="button" class="btn btn-secondary" id="n-pick">選擇資料夾</button></div><span class="hint">筆記是 notes 資料夾裡的 Markdown 檔，一個分類一個資料夾，可以直接用其他軟體開啟。換位置不會搬動原本的檔案。</span></div>
+      </div>
+      <div class="field">
+        <span class="label">預設的整理程度</span>
+        <div class="segmented" id="n-level" role="group" aria-label="預設的整理程度">
+          <button type="button" aria-pressed="false" data-value="1">只排版歸類</button>
+          <button type="button" aria-pressed="true" data-value="2">修正語句</button>
+          <button type="button" aria-pressed="false" data-value="3">濃縮改寫</button>
+          <button type="button" aria-pressed="false" data-value="4">可自行補充</button>
+          <button type="button" aria-pressed="false" data-value="5">自訂 Prompt</button>
+        </div>
+        <span class="hint" id="n-level-hint"></span>
+      </div>
+      <div class="field" id="f-n-prompt" hidden><label class="label" for="n-prompt">自訂的整理要求</label><textarea class="textarea" id="n-prompt" placeholder="例如：整理成會議紀錄，先列結論，再列待辦與負責人。"></textarea><span class="hint">選「自訂 Prompt」時使用。輸出格式仍由 Deska 控制。</span></div>
+      <label class="switch"><input type="checkbox" id="n-skip"><span class="track"></span>整理完直接存檔，不先預覽</label>
+      <div class="stack"><p class="hint">整理筆記用的是「模型」分頁的那一份設定。隨手記裡寫到有日期的事，整理時會列成提醒；提醒要 Deska 開著才會跳，建議到「對話視窗」分頁打開開機自動啟動。</p></div>
+    </div>
+
     <div id="tab-window" class="section" hidden>
       <div class="grid">
         <div class="field" id="f-hotkey"><label class="label" for="w-hotkey">開啟輸入框的熱鍵</label><input class="input mono" id="w-hotkey" placeholder="Ctrl+Alt+Space" autocomplete="off" spellcheck="false"><span class="hint" id="w-hotkey-hint">用 + 連接，至少要有 Ctrl、Alt、Shift、Win 其中一個，例如 Ctrl+Alt+Space。</span></div>
@@ -172,6 +195,7 @@ body{overflow-y:auto}
         <p class="hint">輸入框和呼吸圖示都可以按住拖曳到喜歡的位置（包含另一個螢幕），位置會記住。</p>
         <div class="row"><button type="button" class="btn btn-secondary btn-sm" id="w-reset">放回預設位置</button></div>
       </div>
+      <label class="switch"><input type="checkbox" id="w-autostart"><span class="track"></span>登入 Windows 時自動啟動 Deska</label>
     </div>
 
   </div>

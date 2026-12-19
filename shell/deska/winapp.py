@@ -15,12 +15,19 @@ import webview
 from . import appicon, paths
 from .bridge import Api
 from .hotkey import HotkeyListener
+from .notes.bridge import NotesApi
+from .notes.core import WINDOW_ALERT, WINDOW_NOTEBOOK, WINDOW_STICKY, WINDOWS as NOTE_WINDOWS
 from .shellcore import WINDOW_ADD, WINDOW_CHAT, WINDOW_INPUT, WINDOW_ORB, WINDOW_SETTINGS, WINDOW_VIEWER, ShellCore
 
 log = logging.getLogger("deska")
 
 INPUT_WIDTH, INPUT_MIN_HEIGHT, INPUT_MAX_HEIGHT = 720, 110, 360
 ORB_SIZE = 96
+STICKY_WIDTH, STICKY_HEIGHT = 360, 320
+STICKY_MIN_WIDTH, STICKY_MIN_HEIGHT = 280, 200
+STICKY_MAX_WIDTH, STICKY_MAX_HEIGHT = 1200, 1200
+ALERT_WIDTH, ALERT_HEIGHT = 380, 300
+NOTE_MARGIN = 24
 SCREEN_MARGIN = 16
 INPUT_BOTTOM_GAP = 40
 FALLBACK_TASKBAR_HEIGHT = 48
@@ -170,12 +177,15 @@ class WinUi:
         self._loaded: dict[str, threading.Event] = {}
         self._input_height = INPUT_MIN_HEIGHT
         self._hotkey = HotkeyListener(self._on_hotkey)
+        self._note_hotkey = HotkeyListener(self._on_note_hotkey)
+        # 筆記的頁面還沒載入完就送來的事件先記著，載入完再送（例如一啟動就要求整理）。
+        self._pending: dict[str, list[tuple[str, Any]]] = {name: [] for name in NOTE_WINDOWS}
         self._tray: Any = None
         self._quitting = False
 
     # ---- 建立 ----
 
-    def create_windows(self, api: Api) -> None:
+    def create_windows(self, api: Api, notes_api: NotesApi) -> None:
         ui = paths.ui_dir()
         x, y, width, height = _work_area()
         right = x + width - SCREEN_MARGIN
@@ -205,8 +215,37 @@ class WinUi:
         make(WINDOW_ADD, "addkb.html", width=680, height=min(780, height - 2 * SCREEN_MARGIN), min_size=(520, 480), text_select=True)
         make(WINDOW_VIEWER, "viewer.html", width=min(1200, width - 2 * SCREEN_MARGIN), height=min(860, height - 2 * SCREEN_MARGIN), min_size=(480, 360), text_select=True)
 
+        def make_note(name: str, title: str, page: str, **options: Any) -> None:
+            # 筆記的頁面用 file:// 網址載入。只給檔案路徑的話 pywebview 會改用它內建的 HTTP 伺服器，
+            # 那樣頁面就不能顯示筆記資料夾裡的圖片（瀏覽器不讓 http 頁面讀本機檔案）。
+            window = webview.create_window(title, (ui / "notes" / page).as_uri(), js_api=notes_api, hidden=True, **options)
+            self._windows[name] = window
+            self._loaded[name] = threading.Event()
+            window.events.loaded += lambda: self._on_loaded(name)
+            window.events.closing += lambda: self._on_closing(name)
+
+        notes = self.core.settings.notes if self.core is not None else None
+        sticky_width = min(max((notes.sticky_width if notes else None) or STICKY_WIDTH, STICKY_MIN_WIDTH), STICKY_MAX_WIDTH)
+        sticky_height = min(max((notes.sticky_height if notes else None) or STICKY_HEIGHT, STICKY_MIN_HEIGHT), STICKY_MAX_HEIGHT)
+        sticky_x, sticky_y = x + width - sticky_width - NOTE_MARGIN, y + height - sticky_height - NOTE_MARGIN
+        if notes is not None and notes.sticky_x is not None and notes.sticky_y is not None:
+            # 用視窗中心判斷還在不在螢幕上。
+            side = min(sticky_width, sticky_height)
+            if _on_any_screen(notes.sticky_x + (sticky_width - side) // 2, notes.sticky_y + (sticky_height - side) // 2, side):
+                sticky_x, sticky_y = notes.sticky_x, notes.sticky_y
+        make_note(WINDOW_STICKY, "Deska 隨手記", "sticky.html", width=sticky_width, height=sticky_height, x=sticky_x, y=sticky_y,
+                  min_size=(STICKY_MIN_WIDTH, STICKY_MIN_HEIGHT), frameless=True, on_top=True, easy_drag=False, text_select=True)
+        make_note(WINDOW_NOTEBOOK, "Deska 筆記本", "notebook.html", width=min(1120, width - 2 * NOTE_MARGIN),
+                  height=min(760, height - 2 * NOTE_MARGIN), min_size=(760, 480), text_select=True)
+        # 提醒視窗：固定出現在主螢幕右下角，蓋在其他視窗上面。
+        make_note(WINDOW_ALERT, "Deska 提醒", "alert.html", width=ALERT_WIDTH, height=ALERT_HEIGHT,
+                  x=x + width - ALERT_WIDTH - NOTE_MARGIN, y=y + height - ALERT_HEIGHT - NOTE_MARGIN,
+                  frameless=True, on_top=True, easy_drag=False, resizable=False)
+
     def _on_loaded(self, name: str) -> None:
         self._loaded[name].set()
+        for event, payload in self._pending.pop(name, []):
+            self.emit(name, event, payload)
         # pywebview 會在透明視窗的頁面開始載入時把它顯示出來。不是我們要它顯示的就收回去。
         if not self._visible.get(name):
             try:
@@ -228,6 +267,8 @@ class WinUi:
         """GUI 迴圈開始後執行（在背景執行緒）。"""
         _hide_from_taskbar(self._windows[WINDOW_INPUT])
         _hide_from_taskbar(self._windows[WINDOW_ORB], no_activate=True)
+        _hide_from_taskbar(self._windows[WINDOW_STICKY])
+        _hide_from_taskbar(self._windows[WINDOW_ALERT])
         self._start_tray()
         assert self.core is not None
         self.core.start()
@@ -259,21 +300,37 @@ class WinUi:
             self._place_input()
         self._visible[name] = True
         window.show()
+        if name == WINDOW_NOTEBOOK:
+            try:
+                window.restore()  # 被縮到工作列時要還原才看得到
+            except Exception:  # noqa: BLE001 - 不是每個版本都支援，失敗就維持原狀
+                pass
 
     def hide(self, name: str) -> None:
         window = self._windows.get(name)
         if window is not None:
             if name == WINDOW_INPUT:
                 self._remember_input()
+            if name == WINDOW_STICKY:
+                self._remember_sticky()
             self._visible[name] = False
             window.hide()
 
+    def is_visible(self, name: str) -> bool:
+        return bool(self._visible.get(name))
+
     def emit(self, name: str, event: str, payload: Any) -> None:
         window = self._windows.get(name)
-        if window is None or not self._loaded[name].is_set():
+        if window is None:
             return
+        if not self._loaded[name].is_set():
+            if name in self._pending:
+                self._pending[name].append((event, payload))
+            return
+        # 筆記的頁面有自己的橋接（ui/notes/bridge.js），接事件的物件名稱不同。
+        target = "window.__notes" if name in NOTE_WINDOWS else "window.Deska"
         try:
-            window.evaluate_js(f"window.Deska && window.Deska.emit({json.dumps(event)}, {json.dumps(payload, ensure_ascii=False)})")
+            window.evaluate_js(f"{target} && {target}.emit({json.dumps(event)}, {json.dumps(payload, ensure_ascii=False)})")
         except Exception:  # noqa: BLE001 - 視窗正在關閉或頁面還沒準備好時會失敗，下一次事件再送
             log.debug("emit 失敗：%s %s", name, event, exc_info=True)
 
@@ -346,6 +403,28 @@ class WinUi:
     def set_hotkey(self, hotkey: str) -> str | None:
         return self._hotkey.start(hotkey)
 
+    def set_note_hotkey(self, hotkey: str) -> str | None:
+        if not hotkey:
+            self._note_hotkey.stop()
+            return None
+        return self._note_hotkey.start(hotkey)
+
+    def resize_sticky(self, width: int, height: int) -> None:
+        """隨手記沒有標題列與邊框，大小由頁面右下角的把手拖曳決定。"""
+        width = min(max(width, STICKY_MIN_WIDTH), STICKY_MAX_WIDTH)
+        height = min(max(height, STICKY_MIN_HEIGHT), STICKY_MAX_HEIGHT)
+        self._windows[WINDOW_STICKY].resize(width, height)
+
+    def _remember_sticky(self) -> None:
+        """收起隨手記之前記下它的位置與大小，下次在同一個地方出現。"""
+        if not self._visible.get(WINDOW_STICKY) or self.core is None:
+            return
+        try:
+            window = self._windows[WINDOW_STICKY]
+            self.core.notes.remember_sticky(int(window.x), int(window.y), int(window.width), int(window.height))
+        except Exception:  # noqa: BLE001 - 讀不到位置就不記
+            log.debug("無法記下隨手記的位置", exc_info=True)
+
     def set_tray_state(self, running: int, unread: int) -> None:
         if self._tray is None:
             return
@@ -362,6 +441,10 @@ class WinUi:
         if self.core is not None:
             self.core.show_input()
 
+    def _on_note_hotkey(self) -> None:
+        if self.core is not None:
+            self.core.notes.toggle_sticky()
+
     def _start_tray(self) -> None:
         import pystray
         from PIL import Image
@@ -372,6 +455,11 @@ class WinUi:
             pystray.MenuItem("提問", lambda: core.show_input(), default=True),
             pystray.MenuItem("開啟對話", lambda: core.open_chat(None)),
             pystray.MenuItem("加入我的知識庫／整理進度", lambda: core.open_add([])),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("隨手記", lambda: core.notes.toggle_sticky()),
+            pystray.MenuItem("筆記本", lambda: core.notes.open_notebook()),
+            pystray.MenuItem("提醒", lambda: core.notes.open_notebook({"type": "reminders"})),
+            pystray.Menu.SEPARATOR,
             pystray.MenuItem("設定", lambda: core.open_settings(None)),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("結束 Deska", lambda: self.quit()),
@@ -380,8 +468,10 @@ class WinUi:
         self._tray.run_detached()
 
     def quit(self) -> None:
+        self._remember_sticky()
         self._quitting = True
         self._hotkey.stop()
+        self._note_hotkey.stop()
         if self.core is not None:
             self.core.shutdown()
         if self._tray is not None:
@@ -402,7 +492,7 @@ def run_with_commands(pending: list[dict]) -> None:
     ui = WinUi()
     core = ShellCore(ui)
     ui.core = core
-    ui.create_windows(Api(core))
+    ui.create_windows(Api(core), NotesApi(core.notes))
 
     def handle(command: dict) -> None:
         action = command.get("action")
@@ -413,6 +503,10 @@ def run_with_commands(pending: list[dict]) -> None:
             core.open_add([str(item) for item in paths_to_add] if isinstance(paths_to_add, list) else [])
         elif action == "ask":
             core.show_input()
+        elif action == "note":
+            core.notes.show_sticky()
+        elif action == "notebook":
+            core.notes.open_notebook()
 
     def after_start() -> None:
         ui.after_start()

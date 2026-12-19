@@ -23,6 +23,11 @@ REASONING_EFFORTS = ("", "none", "minimal", "low", "medium", "high")
 MAX_PARALLEL_INGEST = 5
 DEFAULT_PARALLEL_PER_KB = 3
 DEFAULT_HOTKEY = "Ctrl+Alt+Space"
+DEFAULT_NOTE_HOTKEY = "Alt+`"
+# 整理筆記的程度：1 只排版歸類、2 修正語句、3 濃縮改寫、4 可自行補充、5 自訂 Prompt。
+NOTE_LEVEL_DEFAULT = 2
+NOTE_LEVEL_CUSTOM = 5
+NOTE_LEVELS = (1, 2, 3, 4, NOTE_LEVEL_CUSTOM)
 
 
 @dataclass
@@ -64,12 +69,38 @@ class WindowSettings:
     # 輸入框被拖到的位置：左邊界與下邊界（輸入框變高時往上長，所以記下邊界）。
     input_x: int | None = None
     input_bottom: int | None = None
+    # 登入 Windows 時自動啟動 Deska（提醒要 Deska 開著才會跳）。
+    auto_launch: bool = False
+
+
+@dataclass
+class NoteSettings:
+    # 叫出隨手記的熱鍵。留空表示不用熱鍵，從系統匣開。
+    hotkey: str = DEFAULT_NOTE_HOTKEY
+    # 筆記資料夾。留空用預設位置（paths.default_notes_dir()）。
+    notes_dir: str = ""
+    level: int = NOTE_LEVEL_DEFAULT
+    custom_prompt: str = ""
+    skip_preview: bool = False
+    # 隨手記上次停在哪一頁。
+    last_page: str = ""
+    # 隨手記視窗的位置與大小。None 表示還沒動過，用預設的右下角。
+    sticky_x: int | None = None
+    sticky_y: int | None = None
+    sticky_width: int | None = None
+    sticky_height: int | None = None
+
+    def notes_path(self) -> Path:
+        from . import paths  # 延後匯入，避免循環
+
+        return Path(self.notes_dir) if self.notes_dir.strip() else paths.default_notes_dir()
 
 
 @dataclass
 class Settings:
     model: ModelSettings = field(default_factory=ModelSettings)
     window: WindowSettings = field(default_factory=WindowSettings)
+    notes: NoteSettings = field(default_factory=NoteSettings)
 
     def public_dict(self) -> dict[str, Any]:
         """給介面用：不含金鑰，只說有沒有設定過。"""
@@ -77,6 +108,7 @@ class Settings:
         data["model"].pop("api_key")
         data["model"]["api_key_set"] = bool(self.model.api_key)
         data["key_storage_encrypted"] = secretstore.IS_ENCRYPTED
+        data["notes"]["notes_dir"] = str(self.notes.notes_path())
         return data
 
 
@@ -90,8 +122,9 @@ def _positive_int(value: Any) -> int | None:
     return number if number > 0 else None
 
 
-_COORDINATE_FIELDS = ("orb_x", "orb_y", "input_x", "input_bottom")
-_INT_FIELDS = ("context_length", "max_output_tokens", "max_turn_minutes", "max_steps", "request_timeout_seconds", "max_parallel_ingest", "parallel_per_kb")
+_COORDINATE_FIELDS = ("orb_x", "orb_y", "input_x", "input_bottom", "sticky_x", "sticky_y")
+_INT_FIELDS = ("context_length", "max_output_tokens", "max_turn_minutes", "max_steps", "request_timeout_seconds", "max_parallel_ingest", "parallel_per_kb",
+               "sticky_width", "sticky_height")
 
 
 def _fill(target: Any, source: dict[str, Any]) -> None:
@@ -108,6 +141,9 @@ def _fill(target: Any, source: dict[str, Any]) -> None:
             setattr(target, item.name, value if isinstance(value, int) and not isinstance(value, bool) else None)
         elif isinstance(current, bool):
             if isinstance(value, bool):
+                setattr(target, item.name, value)
+        elif isinstance(current, int):
+            if isinstance(value, int) and not isinstance(value, bool):
                 setattr(target, item.name, value)
         elif isinstance(current, str):
             if isinstance(value, str):
@@ -136,10 +172,18 @@ def validate(settings: Settings) -> list[str]:
         problems.append(f"同時整理的知識庫數量要填 1 到 {MAX_PARALLEL_INGEST}")
     if not settings.model.parallel_per_kb or settings.model.parallel_per_kb > MAX_PARALLEL_INGEST:
         problems.append(f"每個知識庫同時整理的文件數量要填 1 到 {MAX_PARALLEL_INGEST}")
-    try:
-        parse_hotkey(settings.window.hotkey)
-    except ValueError as err:
-        problems.append(str(err))
+    keys = []
+    for hotkey in (settings.window.hotkey, settings.notes.hotkey):
+        if hotkey is settings.notes.hotkey and not hotkey:
+            continue  # 隨手記可以不設熱鍵
+        try:
+            keys.append(parse_hotkey(hotkey))
+        except ValueError as err:
+            problems.append(str(err))
+    if len(keys) == 2 and keys[0] == keys[1]:
+        problems.append("輸入框和隨手記不能用同一組熱鍵，請改掉其中一組")
+    if settings.notes.level not in NOTE_LEVELS:
+        problems.append("整理程度不在可選的範圍內")
     limit, output = settings.model.context_length, settings.model.max_output_tokens
     if limit and output and output >= limit:
         problems.append("max output tokens 要小於 context length")
@@ -154,7 +198,7 @@ def load(path: Path) -> Settings:
         return settings
     if not isinstance(raw, dict):
         return settings
-    for name in ("model", "window"):
+    for name in ("model", "window", "notes"):
         if isinstance(raw.get(name), dict):
             _fill(getattr(settings, name), raw[name])
     settings.model.api_key = secretstore.unprotect(str(raw.get("model", {}).get("api_key_protected", "")))
@@ -175,8 +219,9 @@ def apply_update(settings: Settings, update: dict[str, Any]) -> Settings:
     merged = Settings(
         model=ModelSettings(**asdict(settings.model)),
         window=WindowSettings(**asdict(settings.window)),
+        notes=NoteSettings(**asdict(settings.notes)),
     )
-    for name in ("model", "window"):
+    for name in ("model", "window", "notes"):
         section = update.get(name)
         if not isinstance(section, dict):
             continue
@@ -193,4 +238,8 @@ def apply_update(settings: Settings, update: dict[str, Any]) -> Settings:
     merged.model.model = merged.model.model.strip()
     merged.model.api_key_header = merged.model.api_key_header.strip()
     merged.window.hotkey = merged.window.hotkey.strip()
+    merged.notes.hotkey = merged.notes.hotkey.strip()
+    merged.notes.notes_dir = merged.notes.notes_dir.strip()
+    if merged.notes.notes_dir and Path(merged.notes.notes_dir) == NoteSettings().notes_path():
+        merged.notes.notes_dir = ""  # 介面送回來的是預設位置：不記成固定路徑，預設位置之後改了才會跟著走
     return merged

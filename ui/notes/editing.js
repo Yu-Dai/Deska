@@ -1,0 +1,83 @@
+// 把編輯器接上筆記：圖片存進筆記資料夾、右鍵選單、連結交給系統瀏覽器。筆記本與隨手記共用。
+// 編輯器本身（Milkdown，內容是 Markdown）在 editor/index.js。
+
+const IMG = '../../assets/'; // 筆記檔（notes/<分類>/<主題>.md）裡圖片的寫法
+const ASSET = /^(?:\.\.\/)*assets\/[\w.-]+$/;
+
+const readAsDataUrl = (file) =>
+  new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(file);
+  });
+
+// 圖片存進筆記資料夾的 assets/，回傳要寫進筆記的路徑；存不了回傳空字串
+async function saveImage(file) {
+  const url = await readAsDataUrl(file);
+  const name = url && (await api.addAsset(url).catch(() => null));
+  if (!name) toast('這張圖片沒辦法加入。支援 PNG、JPG、GIF、WebP。', { kind: 'error' });
+  return name ? IMG + name : '';
+}
+
+// 右鍵選單的貼上：瀏覽器不讓頁面自己觸發貼上，所以請殼層讀剪貼簿。圖片請用 Ctrl+V。
+async function pasteInto(ed, plain) {
+  let clip = null;
+  try {
+    clip = await api.readClipboard();
+    if (!clip) clip = { text: await navigator.clipboard.readText(), html: '' };
+  } catch {
+    clip = null;
+  }
+  if (!clip || (!clip.text && !clip.html)) return toast('剪貼簿裡沒有文字。要貼圖片請按 Ctrl+V。');
+  ed.paste(clip, plain);
+}
+
+function contextItems(ed) {
+  const items = [];
+  const clip = (cmd) => () => {
+    ed.focus();
+    document.execCommand(cmd);
+  };
+  if (ed.hasSelection()) items.push({ label: '剪下', hint: 'Ctrl+X', onPick: clip('cut') }, { label: '複製', hint: 'Ctrl+C', onPick: clip('copy') });
+  items.push({ label: '貼上', hint: 'Ctrl+V', onPick: () => pasteInto(ed, false) }, { label: '貼成純文字', hint: 'Ctrl+Shift+V', onPick: () => pasteInto(ed, true) });
+  if (ed.hasSelection()) items.push({ separator: true }, { label: '畫重點', hint: 'Ctrl+Shift+H', onPick: () => ed.toggleHighlight() });
+  items.push({ separator: true }, { label: '復原', hint: 'Ctrl+Z', disabled: !ed.canUndo(), onPick: () => ed.undo() }, { label: '重做', hint: 'Ctrl+Y', disabled: !ed.canRedo(), onPick: () => ed.redo() });
+  return items;
+}
+
+// dataDir：回傳筆記資料夾位置的函式（圖片要靠它找到實際檔案）。回傳 Promise。
+async function mountNoteEditor(host, { md, oldMd, placeholder, onUpdate, dataDir, topBar, blocks, readonly }) {
+  const ed = await QNEditor.create({
+    element: host,
+    markdown: md || '',
+    oldMarkdown: oldMd || '',
+    placeholder,
+    topBar,
+    blocks,
+    readonly,
+    resolveImage: (src) => (ASSET.test(src) ? api.assetUrl(dataDir(), src) : src),
+    uploadImage: saveImage,
+    onUpdate,
+    onLink: (href) => /^https?:\/\//i.test(href) && api.openExternal(href),
+  });
+  if (!readonly) {
+    host.addEventListener('contextmenu', (e) => {
+      if (e.target.closest('.cm-editor')) return; // 程式碼區塊裡用它自己的
+      e.preventDefault();
+      showMenu({ x: e.clientX, y: e.clientY }, contextItems(ed), { focusBack: () => ed.focus() });
+    });
+  }
+  return ed;
+}
+
+// 只顯示、不能編輯的內容（例如待整理清單裡的隨手記）
+function renderNoteMd(md, dataDir) {
+  const box = el('div', { class: 'note-view' });
+  const ready = mountNoteEditor(box, { md, dataDir: () => dataDir, readonly: true }).catch(() => {
+    box.textContent = md; // 顯示不出來就給原文
+    return null;
+  });
+  box.dispose = () => ready.then((ed) => ed?.destroy());
+  return box;
+}

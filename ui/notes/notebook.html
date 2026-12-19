@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data: blob:; font-src 'self'; connect-src 'self'">
+<title>Deska 筆記本</title>
+<link rel="stylesheet" href="../assets/sam-brand.css">
+<link rel="stylesheet" href="vendor/editor.css">
+<link rel="stylesheet" href="note.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="notebook">
+  <aside class="side">
+    <div class="side-head"><img class="logo" src="../assets/logo.png" alt=""><span class="grow">筆記本</span><button class="iconbtn" id="btnCollapse" aria-label="收起側邊欄" data-tip="收起側邊欄 Ctrl+\" data-icon="sidebar"></button></div>
+    <div class="side-search"><span data-icon="search"></span><input type="text" id="search" placeholder="搜尋筆記" aria-label="搜尋筆記" spellcheck="false"></div>
+    <nav class="side-nav" id="nav" aria-label="筆記清單"></nav>
+    <div class="side-foot">
+      <button class="nav-item" id="btnNew"><span data-icon="plus"></span>新增主題</button>
+      <button class="nav-item" id="btnSettings"><span data-icon="gear"></span>設定</button>
+    </div>
+  </aside>
+  <section class="main" id="main"></section>
+  <script src="vendor/editor.js"></script>
+  <script src="bridge.js"></script>
+  <script src="common.js"></script>
+  <script src="editing.js"></script>
+  <script src="notebook.js"></script>
+</body>
+</html>

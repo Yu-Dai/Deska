@@ -62,7 +62,8 @@
     version: '0.1.0（示範資料）', serviceError: null, warnings: [], hotkeyError: null, initialTab: new URLSearchParams(location.search).get('tab'),
     settings: {
       model: { base_url: 'https://gateway.example/v1', model: 'demo-model', api_key_set: true, api_key_header: 'api-key', context_length: 32000, max_output_tokens: 4000, custom_prompt: '', supports_images: true, max_turn_minutes: 30, max_steps: 60, request_timeout_seconds: 300, reasoning_effort: 'low', use_subagents: false, max_parallel_ingest: 5, parallel_per_kb: 3 },
-      window: { hotkey: 'Ctrl+Alt+Space', after_send: 'orb' }, key_storage_encrypted: true,
+      window: { hotkey: 'Ctrl+Alt+Space', after_send: 'orb', auto_launch: false }, key_storage_encrypted: true,
+      notes: { hotkey: 'Alt+`', notes_dir: 'C:\\Users\\you\\Deska\\筆記', level: 2, custom_prompt: '', skip_preview: false },
     },
   };
   const addState = {

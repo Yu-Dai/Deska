@@ -1,0 +1,262 @@
+"""筆記的行為：什麼時候顯示哪個視窗、資料變了要通知誰、提醒什麼時候跳。
+
+這裡不直接碰視窗（由 Ui 的實作負責：Windows 上是 winapp.WinUi，開發與測試時是 devserver.BrowserUi），
+也不自己存設定：設定是 Deska 設定檔裡的「筆記」那一段，模型用的是「模型」那一段，都由 ShellCore 交進來。
+"""
+from __future__ import annotations
+
+import logging
+import threading
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Callable, Protocol
+
+from ..settings import NOTE_LEVEL_DEFAULT as LEVEL_DEFAULT, NoteSettings, Settings
+from . import osutil
+from .organizer import Organizer
+from .store import DUE_FORMAT, Store
+
+log = logging.getLogger("deska")
+
+WINDOW_STICKY = "sticky"
+WINDOW_NOTEBOOK = "notebook"
+WINDOW_ALERT = "alert"  # 提醒時間到了跳出來的小視窗
+WINDOWS = (WINDOW_STICKY, WINDOW_NOTEBOOK, WINDOW_ALERT)
+
+EVENT_PROGRESS = "organize:progress"
+EVENT_DATA_CHANGED = "data:changed"
+EVENT_STICKY_SHOWN = "sticky:shown"
+EVENT_COMMAND = "notebook:command"
+LOG_ROWS_FOR_UI = 60
+REMINDER_CHECK_SECONDS = 20
+SNOOZE_MAX_MINUTES = 7 * 24 * 60
+
+
+class Ui(Protocol):
+    def show(self, name: str, focus: bool = True) -> None: ...
+    def hide(self, name: str) -> None: ...
+    def is_visible(self, name: str) -> bool: ...
+    def emit(self, name: str, event: str, payload: Any) -> None: ...
+    def set_note_hotkey(self, hotkey: str) -> str | None: ...
+    def resize_sticky(self, width: int, height: int) -> None: ...
+
+
+class NotesCore:
+    def __init__(self, ui: Ui, get_settings: Callable[[], Settings], persist: Callable[[], None],
+                 open_settings: Callable[[str], None]) -> None:
+        self.ui = ui
+        self.lock = threading.RLock()  # 介面的每個呼叫都在各自的執行緒，讀寫檔案要排隊
+        self._get_settings = get_settings
+        self._persist = persist
+        self._open_settings = open_settings
+        self._store: Store | None = None
+        self.hotkey_error: str | None = None
+        self._organizing = False
+        self._sticky_focused = False
+        self._stop = threading.Event()
+
+    @property
+    def settings(self) -> NoteSettings:
+        return self._get_settings().notes
+
+    @property
+    def store(self) -> Store:
+        """筆記資料夾。設定裡換了位置就換一個。"""
+        with self.lock:
+            root = self.settings.notes_path()
+            if self._store is None or self._store.root != root.resolve():
+                try:
+                    self._store = Store(root)
+                except OSError as err:
+                    raise ValueError(f"筆記資料夾無法使用：{root}（{err}）。請到設定頁的「筆記」換一個位置。") from err
+            return self._store
+
+    def start(self) -> None:
+        """視窗都建立好之後呼叫。"""
+        self.apply_hotkey()
+        threading.Thread(target=self._background, name="deska-reminders", daemon=True).start()
+
+    def apply_hotkey(self) -> None:
+        self.hotkey_error = self.ui.set_note_hotkey(self.settings.hotkey)
+        if self.hotkey_error:
+            log.warning("隨手記的熱鍵沒有生效：%s", self.hotkey_error)
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _background(self) -> None:
+        """常駐的背景工作：啟動時清一次沒用到的圖片，之後定時看有沒有提醒到期。"""
+        try:
+            with self.lock:
+                removed = self.store.sweep_assets()
+            if removed:
+                log.info("清掉 %d 個沒有用到的圖片", removed)
+        except Exception:  # noqa: BLE001 - 清不掉只是多佔一點空間
+            log.warning("清理圖片時出錯", exc_info=True)
+        while True:
+            try:
+                self.check_reminders()
+            except Exception:  # noqa: BLE001 - 這一輪失敗，下一輪再試
+                log.warning("檢查提醒時出錯", exc_info=True)
+            if self._stop.wait(REMINDER_CHECK_SECONDS):
+                return
+
+    def save_settings(self) -> None:
+        self._persist()
+
+    # ---------- 通知 ----------
+
+    def broadcast(self, event: str, payload: Any = None, skip: str | None = None) -> None:
+        for name in WINDOWS:
+            if name != skip:
+                self.ui.emit(name, event, payload)
+
+    def changed(self, skip: str | None = None) -> None:
+        self.broadcast(EVENT_DATA_CHANGED, None, skip)
+
+    # ---------- 視窗 ----------
+
+    def show_sticky(self) -> None:
+        self.ui.show(WINDOW_STICKY)
+        self.ui.emit(WINDOW_STICKY, EVENT_STICKY_SHOWN, None)
+
+    def toggle_sticky(self) -> None:
+        """熱鍵與系統匣：隨手記正在使用中就收起，否則叫出來。"""
+        if self.ui.is_visible(WINDOW_STICKY) and self._sticky_focused:
+            self.ui.hide(WINDOW_STICKY)
+        else:
+            self.show_sticky()
+
+    def set_sticky_focused(self, focused: bool) -> None:
+        self._sticky_focused = bool(focused)
+
+    def remember_sticky(self, x: int, y: int, width: int, height: int) -> None:
+        current = (self.settings.sticky_x, self.settings.sticky_y, self.settings.sticky_width, self.settings.sticky_height)
+        if current == (x, y, width, height):
+            return
+        self.settings.sticky_x, self.settings.sticky_y, self.settings.sticky_width, self.settings.sticky_height = x, y, width, height
+        self.save_settings()
+
+    def open_notebook(self, command: dict[str, Any] | None = None) -> None:
+        self.ui.show(WINDOW_NOTEBOOK)
+        if command:
+            self.ui.emit(WINDOW_NOTEBOOK, EVENT_COMMAND, command)
+        else:
+            self.ui.emit(WINDOW_NOTEBOOK, EVENT_DATA_CHANGED, None)
+
+    def open_settings(self) -> None:
+        self._open_settings("notes")
+
+    def open_notes_folder(self) -> None:
+        osutil.open_folder(self.store.root)
+
+    # ---------- 提醒 ----------
+
+    def check_reminders(self, now: datetime | None = None) -> None:
+        """有新到期的提醒就跳出提醒視窗；都處理完了就把視窗收起來。
+        使用者關掉視窗而沒有處理的提醒不會再跳，但會留在提醒清單裡（顯示為過期）。"""
+        with self.lock:
+            due = self.store.alerts(now)
+            fresh = [item["id"] for item in due if not item.get("shown")]
+            if fresh:
+                self.store.mark_alerts_shown(fresh)
+        if fresh:
+            self.ui.show(WINDOW_ALERT, focus=False)  # 使用者可能正在別的程式裡打字，不搶鍵盤焦點
+            self.broadcast(EVENT_DATA_CHANGED)
+        elif not due and self.ui.is_visible(WINDOW_ALERT):
+            self.ui.hide(WINDOW_ALERT)
+
+    def reminders_changed(self) -> None:
+        self.changed()
+        self.check_reminders()
+
+    def snooze_reminder(self, reminder_id: str, minutes: int) -> None:
+        minutes = min(max(int(minutes), 1), SNOOZE_MAX_MINUTES)
+        self.store.snooze_reminder(reminder_id, datetime.now() + timedelta(minutes=minutes))
+        self.reminders_changed()
+
+    def open_reminder(self, reminder_id: str) -> None:
+        """打開提醒對應的筆記；筆記已經不在了就打開提醒清單。"""
+        item = next((entry for entry in self.store.list_reminders() if entry["id"] == reminder_id), None)
+        rel = item.get("rel") if item else ""
+        try:
+            exists = bool(rel) and self.store.resolve_note(rel).exists()
+        except ValueError:
+            exists = False
+        self.open_notebook({"type": "open", "rel": rel} if exists else {"type": "reminders"})
+
+    # ---------- 整理 ----------
+
+    def _guarded(self, work: Any) -> Any:
+        with self.lock:
+            if self._organizing:
+                raise ValueError("上一次整理還在進行，請等它完成。")
+            self._organizing = True
+        try:
+            return work()
+        finally:
+            self._organizing = False
+            self.broadcast(EVENT_PROGRESS, {"message": ""})
+
+    def _organizer(self) -> Organizer:
+        return Organizer(self.store, self._get_settings().model)
+
+    @staticmethod
+    def _options(options: Any) -> tuple[int, str]:
+        options = options if isinstance(options, dict) else {}
+        level = options.get("level")
+        return (level if isinstance(level, int) else LEVEL_DEFAULT), str(options.get("custom") or "")
+
+    def organize(self, page_ids: list[str] | None, options: Any) -> dict[str, Any]:
+        level, custom = self._options(options)
+
+        def work() -> dict[str, Any]:
+            with self.lock:
+                pages = [page for page in self.store.list_pages() if page_ids is None or page["id"] in set(page_ids)]
+            return self._organizer().run(pages, level, custom, lambda payload: self.broadcast(EVENT_PROGRESS, payload))
+
+        return self._guarded(work)
+
+    def remerge(self, group: dict[str, Any], options: Any) -> dict[str, Any]:
+        level, custom = self._options(options)
+
+        def work() -> dict[str, Any]:
+            self.broadcast(EVENT_PROGRESS, {"message": f"正在重新整理：{group.get('title', '')}"})
+            return self._organizer().merge(group, level, custom)
+
+        return self._guarded(work)
+
+    def refine(self, rel: str, options: Any) -> dict[str, Any]:
+        level, custom = self._options(options)
+
+        def work() -> dict[str, Any]:
+            with self.lock:
+                note = self.store.read_note(rel)
+            self.broadcast(EVENT_PROGRESS, {"message": f"正在重新整理：{note['meta']['title']}"})
+            return self._organizer().refine(note, level, custom)
+
+        return self._guarded(work)
+
+    # ---------- 設定 ----------
+
+    def public_settings(self) -> dict[str, Any]:
+        """筆記的頁面需要知道的設定。"""
+        notes = self.settings
+        return {"level": notes.level, "customPrompt": notes.custom_prompt, "skipPreview": notes.skip_preview,
+                "hotkey": notes.hotkey if not self.hotkey_error else "", "dataDir": str(self.store.root)}
+
+    def settings_changed(self, before: NoteSettings) -> None:
+        """設定頁存檔之後由 ShellCore 呼叫。"""
+        if self.settings.hotkey != before.hotkey or self.hotkey_error:
+            self.apply_hotkey()
+        self.changed()
+
+    def notes_state(self) -> dict[str, Any]:
+        return {
+            "notes": self.store.list_notes(), "pages": self.store.list_pages(), "log": self.store.list_log()[:LOG_ROWS_FOR_UI],
+            "trash": self.store.list_trash(), "canUndo": self.store.can_undo(), "dataDir": str(self.store.root),
+            "reminders": self.store.list_reminders(), "now": datetime.now().strftime(DUE_FORMAT),
+        }
+
+    def category_folder(self, name: str) -> Path:
+        return self.store.path("notes", Path(str(name)).name)

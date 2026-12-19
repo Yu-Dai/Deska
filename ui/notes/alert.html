@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data: blob:; font-src 'self'; connect-src 'self'">
+<title>Deska 提醒</title>
+<link rel="stylesheet" href="../assets/sam-brand.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="alert">
+  <header class="sticky-bar pywebview-drag-region">
+    <img class="logo pywebview-drag-region" src="../assets/logo.png" alt="" draggable="false">
+    <b class="grow pywebview-drag-region" id="heading">提醒</b>
+    <button class="iconbtn" id="btnList" aria-label="開啟提醒清單" data-tip="提醒清單" data-icon="bell"></button>
+    <button class="iconbtn" id="btnClose" aria-label="關閉" data-icon="close"></button>
+  </header>
+  <main class="alert-list" id="list" aria-live="polite"></main>
+  <script src="bridge.js"></script>
+  <script src="common.js"></script>
+  <script src="alert.js"></script>
+</body>
+</html>

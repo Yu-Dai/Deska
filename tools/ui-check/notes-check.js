@@ -1,0 +1,106 @@
+/*
+ * 筆記的頁面走一遍：寫隨手記、整理、預覽、存檔、提醒、設定頁的筆記分頁。殼層是真的，模型用假端點。
+ *   DESKA_DATA_DIR=暫存資料夾 DESKA_NOTES_HOME=暫存資料夾 node tools/ui-check/notes-check.js python執行檔 輸出資料夾
+ * 另外用 file:// 直接開頁面確認樣式載得到：正式執行時筆記的視窗就是這樣載入的。
+ */
+const { chromium } = require('playwright');
+const { spawn } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+const [py, out] = process.argv.slice(2);
+const ROOT = path.join(__dirname, '..', '..');
+
+(async () => {
+  const child = spawn(py, [path.join(__dirname, 'notes_backend.py')], { env: { ...process.env }, stdio: ['pipe', 'pipe', 'inherit'] });
+  const info = await new Promise((resolve) => child.stdout.once('data', (d) => resolve(JSON.parse(String(d).split('\n')[0]))));
+  const problems = [];
+  const browser = await chromium.launch();
+  const open = async (name, url, viewport) => {
+    const page = await browser.newPage({ viewport });
+    page.on('pageerror', (e) => problems.push(`${name}: ${e.message}`));
+    page.on('console', (m) => { if (m.type() === 'error') problems.push(`${name} console: ${m.text()}`); });
+    await page.goto(url);
+    return page;
+  };
+  const shot = (page, name) => page.screenshot({ path: path.join(out, name) });
+  try {
+    // 筆記本先開著：隨手記按「整理」時，殼層會把指令送給它。
+    const notebook = await open('notebook', info.base + '/notes/notebook.html', { width: 1120, height: 760 });
+    const sticky = await open('sticky', info.base + '/notes/sticky.html', { width: 360, height: 320 });
+    await sticky.waitForSelector('.ProseMirror', { timeout: 15000 });
+    await sticky.click('.ProseMirror');
+    await sticky.keyboard.type('vpn 連不上，重開 GlobalProtect 就好了');
+    await sticky.keyboard.press('Enter');
+    await sticky.keyboard.type('下週一 15:00 跟 Amy 確認 VPN 帳號');
+    await sticky.waitForTimeout(1500);
+    await shot(sticky, 'notes-sticky.png');
+    const pages = JSON.parse(fs.readFileSync(path.join(info.notes, 'pages.json'), 'utf8'));
+    if (!pages[0].md.includes('GlobalProtect')) problems.push('隨手記的內容沒有自動儲存');
+    if (await sticky.locator('text=QuickNote').count()) problems.push('隨手記還出現 QuickNote 字樣');
+
+    await sticky.click('#btnOrganize');
+    await sticky.click('text=整理這一頁');
+    await notebook.waitForSelector('text=取消，先不整理', { timeout: 20000 }).catch(() => problems.push('筆記本沒有出現整理結果的預覽'));
+    await notebook.waitForTimeout(600);
+    const preview = await notebook.locator('#main').innerText();
+    if (!preview.includes('VPN 連線')) problems.push('預覽沒有顯示主題：' + preview.slice(0, 120));
+    if (!preview.includes('跟 Amy 確認 VPN 帳號')) problems.push('預覽沒有列出要加入的提醒');
+    await shot(notebook, 'notes-preview.png');
+    await notebook.locator('#main button.btn-primary').last().click();
+    await notebook.waitForTimeout(1500);
+    const file = path.join(info.notes, 'notes', 'IT', 'VPN 連線.md');
+    if (!fs.existsSync(file)) problems.push('存檔後沒有產生筆記檔');
+    else if (!fs.readFileSync(file, 'utf8').includes('## 現象')) problems.push('筆記檔的內容不對');
+    if (!(await notebook.locator('#nav').innerText()).includes('VPN 連線')) problems.push('側邊欄沒有列出新的筆記');
+    if (await notebook.locator('text=QuickNote').count()) problems.push('筆記本還出現 QuickNote 字樣');
+    await shot(notebook, 'notes-notebook.png');
+    const reminders = JSON.parse(fs.readFileSync(path.join(info.notes, 'reminders.json'), 'utf8'));
+    if (reminders.length !== 1 || reminders[0].due !== info.due) problems.push('提醒沒有照預覽加入：' + JSON.stringify(reminders));
+
+    // 提醒視窗：加一筆已經到期的。
+    const alert = await open('alert', info.base + '/notes/alert.html', { width: 380, height: 300 });
+    await alert.evaluate(() => window.api.addReminder({ title: '交週報', due: '2020-01-01T09:00' }));
+    await alert.waitForSelector('text=交週報', { timeout: 8000 }).catch(() => problems.push('提醒視窗沒有顯示到期的提醒'));
+    await shot(alert, 'notes-alert.png');
+
+    // 設定頁的筆記分頁。
+    const settings = await open('settings', info.base + '/settings.html?dev', { width: 920, height: 760 });
+    await settings.waitForTimeout(800);
+    await settings.click('#tabbtn-notes');
+    if (await settings.inputValue('#n-hotkey') !== 'Alt+`') problems.push('筆記分頁沒有顯示預設熱鍵');
+    if (await settings.inputValue('#n-dir') !== info.notes) problems.push('筆記分頁顯示的資料夾不對：' + await settings.inputValue('#n-dir'));
+    await settings.click('#n-level button[data-value="5"]');
+    if (!(await settings.locator('#f-n-prompt').isVisible())) problems.push('選自訂 Prompt 後沒有出現輸入欄');
+    await settings.fill('#n-prompt', '先列結論');
+    await settings.fill('#n-hotkey', 'Ctrl+Alt+Space');
+    await settings.click('#save');
+    await settings.waitForSelector('.toast', { timeout: 5000 });
+    if (!(await settings.locator('.toast').last().innerText()).includes('同一組熱鍵')) problems.push('兩組熱鍵相同時沒有被擋下');
+    await settings.fill('#n-hotkey', 'Ctrl+Alt+N');
+    await settings.click('#save');
+    await settings.waitForTimeout(800);
+    await shot(settings, 'settings-notes.png');
+    const config = await alert.evaluate(() => window.api.getConfig());
+    if (config.level !== 5 || config.customPrompt !== '先列結論' || config.hotkey !== 'Ctrl+Alt+N') problems.push('設定頁存的筆記設定沒有生效：' + JSON.stringify(config));
+
+    // file:// 載入：樣式與字型用的是上一層的 assets/，頁面的安全性設定不能把它們擋掉。
+    for (const name of ['sticky', 'notebook', 'alert']) {
+      const page = await browser.newPage();
+      const blocked = [];
+      page.on('console', (m) => { if (/Content Security Policy|Not allowed to load/i.test(m.text())) blocked.push(m.text()); });
+      await page.goto('file://' + path.join(ROOT, 'ui', 'notes', name + '.html'));
+      await page.waitForTimeout(600);
+      const styled = await page.evaluate(() => getComputedStyle(document.body).fontFamily.includes('IBM Plex') && !!document.querySelector('.logo') && document.querySelector('.logo').naturalWidth > 0);
+      if (!styled) problems.push(`${name}.html 用 file:// 開啟時樣式或 Logo 沒有載入`);
+      if (blocked.length) problems.push(`${name}.html 用 file:// 開啟時有資源被擋：${blocked[0]}`);
+      await page.close();
+    }
+  } catch (err) {
+    problems.push('檢查中斷：' + err.message);
+  } finally {
+    await browser.close();
+    child.stdin.write('\n');
+  }
+  console.log(problems.length ? '發現問題：\n- ' + problems.join('\n- ') : '沒有發現問題');
+  process.exit(problems.length ? 1 : 0);
+})();

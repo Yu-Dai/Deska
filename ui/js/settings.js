@@ -15,6 +15,15 @@
     el('w-after-hint').textContent = AFTER_HINTS[afterSend] || '';
   }
 
+  // 整理筆記的程度。說明文字和筆記本裡選程度時看到的一致（ui/notes/common.js）。
+  const NOTE_LEVEL_HINTS = { 1: '原字不改，只分小節。', 2: '修錯字，讓句子通順，不刪減。', 3: '合併重複，精簡內容，事實全部保留。', 4: '同上，另外可以補充背景說明；AI 補充的內容會另外標示。', 5: '用你自己寫的整理要求。' };
+  let noteLevel = 2;
+  function showNoteLevel() {
+    el('n-level').querySelectorAll('button').forEach((button) => button.setAttribute('aria-pressed', String(Number(button.dataset.value) === noteLevel)));
+    el('n-level-hint').textContent = NOTE_LEVEL_HINTS[noteLevel] || '';
+    el('f-n-prompt').hidden = noteLevel !== 5;
+  }
+
   function node(tag, className, text) {
     const created = document.createElement(tag);
     if (className) created.className = className;
@@ -25,7 +34,7 @@
   // ---- 載入與儲存 ----
 
   function fill(state) {
-    const { model, window: win } = state.settings;
+    const { model, window: win, notes } = state.settings;
     el('m-base-url').value = model.base_url;
     el('m-model').value = model.model;
     el('m-api-key').value = '';
@@ -48,12 +57,19 @@
     el('m-per-kb').value = model.parallel_per_kb || '';
     afterSend = win.after_send;
     showAfterSend();
+    el('w-autostart').checked = win.auto_launch === true;
+    el('n-hotkey').value = notes.hotkey;
+    el('n-dir').value = notes.notes_dir;
+    el('n-prompt').value = notes.custom_prompt;
+    el('n-skip').checked = notes.skip_preview === true;
+    noteLevel = notes.level;
+    showNoteLevel();
     el('version').textContent = `知識庫助理 ${state.version || ''}`;
     showServiceProblems(state);
   }
 
   function showServiceProblems(state) {
-    const problems = [].concat(state.serviceError || [], state.warnings || [], state.hotkeyError || []);
+    const problems = [].concat(state.serviceError || [], state.warnings || [], state.hotkeyError || [], state.noteHotkeyError || []);
     el('service-alert').hidden = problems.length === 0;
     el('service-alert-text').textContent = problems.join('；');
   }
@@ -66,7 +82,8 @@
         max_output_tokens: el('m-output').value, supports_images: el('m-images').checked, use_subagents: el('m-subagents').checked, custom_prompt: el('m-prompt').value,
         max_turn_minutes: el('m-minutes').value, max_steps: el('m-steps').value, request_timeout_seconds: el('m-timeout').value, reasoning_effort: el('m-effort').value.trim().toLowerCase(), max_parallel_ingest: el('m-parallel').value, parallel_per_kb: el('m-per-kb').value,
       },
-      window: { hotkey: el('w-hotkey').value, after_send: afterSend },
+      window: { hotkey: el('w-hotkey').value, after_send: afterSend, auto_launch: el('w-autostart').checked },
+      notes: { hotkey: el('n-hotkey').value, notes_dir: el('n-dir').value, level: noteLevel, custom_prompt: el('n-prompt').value, skip_preview: el('n-skip').checked },
     };
   }
 
@@ -80,7 +97,7 @@
     const result = await Deska.call('save_settings', collect());
     if (!result.ok) { SAM.toast(result.problems.join('；'), 9000); return; }
     fill(result.state);
-    SAM.toast('已儲存設定');
+    SAM.toast(result.warning ? `已儲存設定。${result.warning}` : '已儲存設定', result.warning ? 9000 : undefined);
   }));
 
   el('m-test').addEventListener('click', () => busy(el('m-test'), async () => {
@@ -96,6 +113,11 @@
 
   el('w-reset').addEventListener('click', async () => { await Deska.call('reset_positions'); SAM.toast('已放回預設位置'); });
   el('w-after').addEventListener('change', (event) => { afterSend = event.detail; showAfterSend(); });
+  el('n-level').addEventListener('change', (event) => { noteLevel = Number(event.detail); showNoteLevel(); });
+  el('n-pick').addEventListener('click', async () => {
+    const picked = await Deska.call('kb_browse');
+    if (picked) el('n-dir').value = picked;
+  });
 
   // ---- 知識庫 ----
 

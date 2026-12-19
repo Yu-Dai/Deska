@@ -1,0 +1,13 @@
+{
+  "name": "deska-note-editor",
+  "private": true,
+  "description": "筆記編輯器的打包工具。只有修改 index.js 時才需要；成品 ui/notes/vendor/editor.js、editor.css 已經在倉庫裡",
+  "scripts": {
+    "build": "node build.js"
+  },
+  "devDependencies": {
+    "@milkdown/crepe": "^7.25.0",
+    "@milkdown/kit": "^7.25.0",
+    "esbuild": "^0.28.2"
+  }
+}

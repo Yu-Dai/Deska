@@ -19,10 +19,13 @@ from typing import Any
 
 from . import paths
 from .bridge import Api
+from .notes.bridge import NotesApi
 from .shellcore import ShellCore
 
 DEFAULT_PORT = 8765
 HEARTBEAT_SECONDS = 15
+NOTES_API_PREFIX = "/notes-api/"
+NOTE_ASSET_PREFIX = "/data-assets/"
 
 
 class BrowserUi:
@@ -46,6 +49,15 @@ class BrowserUi:
 
     def show(self, name: str, focus: bool = True) -> None:
         self.visible.add(name)
+
+    def is_visible(self, name: str) -> bool:
+        return name in self.visible
+
+    def set_note_hotkey(self, hotkey: str) -> str | None:
+        return None
+
+    def resize_sticky(self, width: int, height: int) -> None:
+        return
 
     def hide(self, name: str) -> None:
         self.visible.discard(name)
@@ -82,6 +94,7 @@ def make_server(port: int) -> tuple[ThreadingHTTPServer, ShellCore, BrowserUi]:
     ui = BrowserUi()
     core = ShellCore(ui)
     api = Api(core)
+    notes_api = NotesApi(core.notes)
     root = paths.ui_dir().resolve()
 
     class Handler(BaseHTTPRequestHandler):
@@ -97,8 +110,10 @@ def make_server(port: int) -> tuple[ThreadingHTTPServer, ShellCore, BrowserUi]:
             self.wfile.write(data)
 
         def do_POST(self) -> None:  # noqa: N802
-            name = urllib.parse.urlparse(self.path).path.removeprefix("/api/")
-            method = getattr(api, name, None) if name and not name.startswith("_") else None
+            path = urllib.parse.urlparse(self.path).path
+            # 筆記的頁面有自己的一組方法（notes/bridge.py），走 /notes-api/。
+            target, name = (notes_api, path.removeprefix(NOTES_API_PREFIX)) if path.startswith(NOTES_API_PREFIX) else (api, path.removeprefix("/api/"))
+            method = getattr(target, name, None) if name and not name.startswith("_") else None
             if not callable(method):
                 self._json(404, {"error": f"沒有這個方法：{name}"})
                 return
@@ -113,8 +128,16 @@ def make_server(port: int) -> tuple[ThreadingHTTPServer, ShellCore, BrowserUi]:
             if parsed.path == "/events":
                 self._events(urllib.parse.parse_qs(parsed.query).get("window", [""])[0])
                 return
-            target = (root / urllib.parse.unquote(parsed.path).lstrip("/")).resolve()
-            if root not in target.parents or not target.is_file():
+            path = urllib.parse.unquote(parsed.path)
+            if path.startswith(NOTE_ASSET_PREFIX):
+                # 筆記資料夾裡的圖片。瀏覽器分頁不能直接讀本機檔案，所以由這裡轉送。
+                target = core.notes.store.asset_path(path[len(NOTE_ASSET_PREFIX):])
+            else:
+                target = (root / path.lstrip("/")).resolve()
+                if root not in target.parents:
+                    self.send_error(404)
+                    return
+            if not target.is_file():
                 self.send_error(404)
                 return
             data = target.read_bytes()
@@ -156,7 +179,7 @@ def main() -> int:
     server, core, _ = make_server(args.port)
     core.start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
-    print(f"Deska 開發伺服器已啟動\n  對話：{base}/chat.html?dev\n  設定：{base}/settings.html?dev\n按 Ctrl+C 結束")
+    print(f"Deska 開發伺服器已啟動\n  對話：{base}/chat.html?dev\n  設定：{base}/settings.html?dev\n  隨手記：{base}/notes/sticky.html\n  筆記本：{base}/notes/notebook.html\n按 Ctrl+C 結束")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

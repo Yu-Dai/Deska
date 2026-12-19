@@ -14,6 +14,8 @@ LOG_MAX_BYTES = 1_000_000
 def main() -> int:
     parser = argparse.ArgumentParser(prog="deska", description="Deska 知識庫助理")
     parser.add_argument("--ask", action="store_true", help="啟動後（或對已在執行的 Deska）叫出輸入框")
+    parser.add_argument("--note", action="store_true", help="叫出隨手記")
+    parser.add_argument("--notebook", action="store_true", help="開啟筆記本")
     parser.add_argument("--settings", action="store_true", help="開啟設定頁")
     parser.add_argument("--add", nargs="+", metavar="路徑", help="把檔案或資料夾加入知識庫（會開啟選擇知識庫的視窗）")
     parser.add_argument("--install-menu", action="store_true", help="在檔案總管的右鍵選單加入「加入我的知識庫」")
@@ -40,6 +42,8 @@ def main() -> int:
         command = {"action": "settings"}
     elif args.ask:
         command = {"action": "ask"}
+    elif args.note or args.notebook:
+        command = {"action": "note" if args.note else "notebook"}
     else:
         command = {"action": "show"}
 

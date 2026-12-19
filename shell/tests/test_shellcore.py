@@ -46,6 +46,16 @@ class FakeUi:
         self.hotkeys.append(hotkey)
         return self.hotkey_error
 
+    def set_note_hotkey(self, hotkey):
+        self.note_hotkeys = getattr(self, "note_hotkeys", []) + [hotkey]
+        return getattr(self, "note_hotkey_error", None)
+
+    def is_visible(self, name):
+        return name in self.visible
+
+    def resize_sticky(self, width, height):
+        self.sticky_size = (width, height)
+
     def move_orb(self, dx, dy):
         self.orb = (getattr(self, "orb", (100, 100))[0] + dx, getattr(self, "orb", (100, 100))[1] + dy)
         return self.orb

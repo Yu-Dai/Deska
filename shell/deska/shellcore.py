@@ -11,10 +11,11 @@ import time
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import __version__, catalog, contextmenu, converter, ingest, kbmanager, links, packmap, paths, removal, sourcelist
+from . import __version__, autostart, catalog, contextmenu, converter, ingest, kbmanager, links, packmap, paths, removal, sourcelist
 from . import settings as settings_module
 from .client import ApiError
 from .modeltest import test_model
+from .notes.core import WINDOWS as NOTE_WINDOWS, NotesCore
 from .service import AgentService, ServiceError
 from .settings import AFTER_SEND_ORB, AFTER_SEND_STAY, Settings
 from .outbox import Outbox
@@ -42,6 +43,9 @@ class Ui(Protocol):
     def set_input_height(self, height: int) -> None: ...
     def pick_folder(self) -> str | None: ...
     def set_hotkey(self, hotkey: str) -> str | None: ...
+    def set_note_hotkey(self, hotkey: str) -> str | None: ...
+    def is_visible(self, name: str) -> bool: ...
+    def resize_sticky(self, width: int, height: int) -> None: ...
     def set_tray_state(self, running: int, unread: int) -> None: ...
     def pick_files(self) -> list[str]: ...
     def move_orb(self, dx: int, dy: int) -> tuple[int, int] | None: ...
@@ -96,6 +100,8 @@ class ShellCore:
         self._remote_lock = threading.Lock()
         self._ingest_step: tuple[str, str] = ("", "")
         self._stop = threading.Event()
+        self.notes = NotesCore(ui, lambda: self.settings, lambda: settings_module.save(paths.settings_file(), self.settings),
+                               lambda tab: self.open_settings(tab))
         self.catalog_check_seconds = CATALOG_CHECK_SECONDS
 
     # ---- 啟動與結束 ----
@@ -104,6 +110,9 @@ class ShellCore:
         kbmanager.ensure_config()
         contextmenu.refresh()
         self._hotkey_error = self.ui.set_hotkey(self.settings.window.hotkey)
+        self.notes.start()
+        if self.settings.window.auto_launch:
+            autostart.apply(True)  # 資料夾搬過位置的話，把登錄檔裡的路徑更新成現在的
         if self.settings.model.is_configured:
             # 先把服務開起來，第一次提問就不用等。失敗不擋啟動，問題會顯示在設定頁。
             threading.Thread(target=self._start_service_quietly, name="deska-service-start", daemon=True).start()
@@ -133,6 +142,7 @@ class ShellCore:
 
     def shutdown(self) -> None:
         self._stop.set()
+        self.notes.stop()
         self.outbox.stop()
         self.ingest.stop_all()
         self.coordinator.stop()
@@ -144,7 +154,7 @@ class ShellCore:
         self.ui.emit(WINDOW_INPUT, "shown", {})
 
     def hide_window(self, name: str) -> None:
-        if name not in (WINDOW_INPUT, WINDOW_ORB, WINDOW_VIEWER, WINDOW_CHAT, WINDOW_SETTINGS, WINDOW_ADD):
+        if name not in (WINDOW_INPUT, WINDOW_ORB, WINDOW_VIEWER, WINDOW_CHAT, WINDOW_SETTINGS, WINDOW_ADD, *NOTE_WINDOWS):
             return
         self.ui.hide(name)
         if name == WINDOW_CHAT:
@@ -528,11 +538,13 @@ class ShellCore:
         return {
             "version": __version__, "settings": self.settings.public_dict(), "initialTab": tab,
             "serviceError": self._service_error, "warnings": list(self.service.warnings), "hotkeyError": self._hotkey_error,
+            "noteHotkeyError": self.notes.hotkey_error,
         }
 
     def _publish_state(self) -> None:
         self.ui.emit(WINDOW_SETTINGS, "state", {
             "serviceError": self._service_error, "warnings": list(self.service.warnings), "hotkeyError": self._hotkey_error,
+            "noteHotkeyError": self.notes.hotkey_error,
         })
 
     def save_settings(self, update: dict[str, Any]) -> dict[str, Any]:
@@ -540,16 +552,24 @@ class ShellCore:
         problems = settings_module.validate(merged)
         if problems:
             return {"ok": False, "problems": problems}
-        model_changed = merged.model != self.settings.model
-        hotkey_changed = merged.window.hotkey != self.settings.window.hotkey
+        if merged.notes.notes_path() != self.settings.notes.notes_path():
+            try:
+                merged.notes.notes_path().mkdir(parents=True, exist_ok=True)
+            except OSError as err:
+                return {"ok": False, "problems": [f"筆記資料夾無法使用：{err}。請換一個位置"]}
+        before = self.settings
+        model_changed = merged.model != before.model
+        hotkey_changed = merged.window.hotkey != before.window.hotkey
         self.settings = merged
         settings_module.save(paths.settings_file(), merged)
         if hotkey_changed:
             self._hotkey_error = self.ui.set_hotkey(merged.window.hotkey)
+        self.notes.settings_changed(before.notes)
+        warning = autostart.apply(merged.window.auto_launch) if merged.window.auto_launch != before.window.auto_launch else None
         if model_changed:
             self._restart_service()
         self._refresh_orb()
-        return {"ok": True, "state": self.state()}
+        return {"ok": True, "state": self.state(), "warning": warning or ""}
 
     def test_model(self, update: dict[str, Any]) -> dict[str, Any]:
         candidate = settings_module.apply_update(self.settings, update if isinstance(update, dict) else {})

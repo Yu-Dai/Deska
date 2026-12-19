@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 def isolated_data_dir(tmp_path, monkeypatch):
     """每個測試用自己的資料夾，不碰到真正的使用者設定。"""
     monkeypatch.setenv("DESKA_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("DESKA_NOTES_HOME", str(tmp_path / "筆記"))
     yield
 
 

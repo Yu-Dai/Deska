@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data: blob:; font-src 'self'; connect-src 'self'">
+<title>Deska 隨手記</title>
+<link rel="stylesheet" href="../assets/sam-brand.css">
+<link rel="stylesheet" href="vendor/editor.css">
+<link rel="stylesheet" href="note.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="sticky">
+  <header class="sticky-bar pywebview-drag-region">
+    <img class="logo pywebview-drag-region" src="../assets/logo.png" alt="" draggable="false">
+    <button class="iconbtn" id="btnPrev" aria-label="上一頁" data-icon="left"></button>
+    <span class="pager pywebview-drag-region" id="pager" aria-live="polite"></span>
+    <button class="iconbtn" id="btnNext" aria-label="下一頁" data-icon="right"></button>
+    <button class="iconbtn" id="btnAdd" aria-label="新增一頁" data-icon="plus"></button>
+    <span class="grow pywebview-drag-region"></span>
+    <button class="btn btn-primary" id="btnOrganize" aria-haspopup="menu">整理</button>
+    <button class="iconbtn" id="btnMore" aria-label="更多" aria-haspopup="menu" data-icon="more"></button>
+    <button class="iconbtn" id="btnHide" aria-label="收起" data-icon="close"></button>
+  </header>
+  <main class="sticky-body" id="body"></main>
+  <footer class="sticky-foot" id="foot"><span class="grow" id="status"></span><span class="sticky-grip" id="grip" role="separator" aria-label="拖曳調整大小" data-icon="grip"></span></footer>
+  <script src="vendor/editor.js"></script>
+  <script src="bridge.js"></script>
+  <script src="common.js"></script>
+  <script src="editing.js"></script>
+  <script src="sticky.js"></script>
+</body>
+</html>
