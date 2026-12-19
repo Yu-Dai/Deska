@@ -713,7 +713,7 @@ function renderReminders() {
     title: '提醒',
     meta: todo.length ? `${todo.length} 筆未完成` : '',
     actions: [el('button', { class: 'btn btn-primary', textContent: '新增提醒', onclick: () => editReminder(null) })],
-    body: lib.reminders.length ? box : center(el('h2', { textContent: '還沒有提醒' }), el('p', { textContent: '隨手記裡寫到有日期的日程或待辦，AI 整理時會列出來讓你確認要不要加入。也可以按「新增提醒」自己加。時間到會跳出通知，QuickNote 要開著才會提醒。' })),
+    body: lib.reminders.length ? box : center(el('h2', { textContent: '還沒有提醒' }), el('p', { textContent: '隨手記裡寫到有日期的日程或待辦，AI 整理時會列出來讓你確認要不要加入。也可以按「新增提醒」自己加。時間到會跳出通知，Deska 要開著才會提醒。' })),
   });
 }
 
