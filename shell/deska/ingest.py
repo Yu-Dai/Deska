@@ -168,6 +168,8 @@ class Job:
     updated: list[str] = field(default_factory=list)   # 之前處理過、這次內容有更新
     skipped: list[str] = field(default_factory=list)   # 之前處理過、內容沒有變，這次跳過
     missing: list[str] = field(default_factory=list)   # 知識庫裡有、但這次的資料夾裡已經不存在
+    # 這次送來的資料夾本來就只有其中幾份（從筆記本加入）：資料夾裡沒有的不算「不見了」。
+    partial: bool = False
     compare_note: str = ""       # 給畫面顯示的一句話
     # 這筆工作是把一份來源從知識庫移除（來源在 raw/ 裡的相對路徑），不是加入檔案。
     remove: str = ""
@@ -280,6 +282,11 @@ class IngestManager:
 
     # ---- 查詢 ----
 
+    def job_state(self, job_id: str) -> str | None:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            return job.state if job else None
+
     def jobs(self) -> list[dict[str, Any]]:
         with self._lock:
             return [job.as_dict() for job in sorted(self._jobs.values(), key=lambda j: j.created_at)]
@@ -309,7 +316,7 @@ class IngestManager:
 
     # ---- 使用者的動作 ----
 
-    def submit(self, inputs: list[str], kb_target: str, mode: str, bundle: bool = False, redo: bool = False) -> Job:
+    def submit(self, inputs: list[str], kb_target: str, mode: str, bundle: bool = False, redo: bool = False, partial: bool = False) -> Job:
         choice = next((item for item in targets() if item["target"] == kb_target), None)
         if choice is None:
             raise IngestError("找不到這個知識庫，請重新選擇")
@@ -323,7 +330,8 @@ class IngestManager:
             if not ready:
                 raise IngestError(f"精準方式目前不能用：{reason}")
         job = Job(id=time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2), kb_name=choice["name"], kb_title=choice["title"],
-                  kb_root=kb_target, inputs=[str(item) for item in inputs], mode=mode, bundle=bool(bundle), redo=bool(redo))
+                  kb_root=kb_target, inputs=[str(item) for item in inputs], mode=mode, bundle=bool(bundle), redo=bool(redo),
+                  partial=bool(partial))
         with self._lock:
             self._jobs[job.id] = job
         self._changed(job)
@@ -1167,7 +1175,7 @@ class IngestManager:
         job.skipped = [] if job.redo else same
         with self._lock:
             job.pending = [name for name in job.pending if name not in job.skipped]
-        job.missing = self._missing(job, known, work_raw)
+        job.missing = [] if job.partial else self._missing(job, known, work_raw)
         parts = []
         if same:
             parts.append(f"{len(same)} 份沒有變，{'照你的選擇重新整理' if job.redo else '跳過'}")

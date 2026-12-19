@@ -89,6 +89,10 @@ class NoteSettings:
     sticky_y: int | None = None
     sticky_width: int | None = None
     sticky_height: int | None = None
+    # 筆記本裡「加入知識庫」上次選的知識庫（資料夾路徑），以及整理存檔時要不要順便加入。
+    default_kb: str = ""
+    default_kb_title: str = ""
+    add_after_save: bool = False
 
     def notes_path(self) -> Path:
         from . import paths  # 延後匯入，避免循環

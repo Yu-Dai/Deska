@@ -533,3 +533,192 @@ def test_notes_run_inside_the_shell(tmp_path):
     finally:
         core.shutdown()
         fake.close()
+
+
+# ---------- 加入知識庫 ----------
+
+class KbLinkTest(unittest.TestCase):
+    def setUp(self) -> None:
+        from deska.notes import kblink
+        self.kblink = kblink
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = Store(Path(self.temp.name) / "筆記")
+        self.out = Path(self.temp.name) / "export"
+        self.image = self.store.add_asset(PNG)
+        self.rel = self.store.write_note({"rel": None, "title": "VPN 連線", "category": "IT", "md": f"## 現象\n\n連不上\n\n{image_md(self.image)}"})
+        self.jobs: dict[str, str] = {}
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    def send(self, kb: str = "/kb/a", job: str = "j1") -> Path:
+        folder, sent = self.kblink.export(self.store, [self.rel], self.out)
+        self.kblink.mark_sent(self.store, sent, kb, "A 庫", job)
+        self.jobs[job] = "working"
+        return folder
+
+    def status(self) -> str:
+        self.kblink.settle(self.store, self.jobs.get)
+        return self.kblink.statuses(self.store).get(self.rel, {}).get("status", "none")
+
+    def test_export_has_title_and_carries_images(self) -> None:
+        folder = self.send()
+        self.assertEqual(folder.name, "筆記", "交給入庫流程的是「筆記」這個資料夾，來源才會是 raw/筆記/…")
+        text = (folder / "IT" / "VPN 連線.md").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("# VPN 連線\n\n## 現象"), text)
+        self.assertIn(f"](images/{self.image})", text)
+        self.assertTrue((folder / "IT" / "images" / self.image).is_file(), "圖片要跟著筆記一起帶過去")
+        self.assertNotIn("assets/", text)
+
+    def test_status_follows_the_job_and_later_edits(self) -> None:
+        self.assertEqual(self.status(), "none")
+        self.send()
+        self.assertEqual(self.status(), "queued")
+        self.jobs["j1"] = "ready"
+        self.assertEqual(self.status(), "queued", "等使用者確認的時候還不算加入")
+        self.jobs["j1"] = "merged"
+        self.assertEqual(self.status(), "added")
+        self.store.write_note({"rel": self.rel, "title": "VPN 連線", "category": "IT", "md": "## 現象\n\n改過了"})
+        self.assertEqual(self.status(), "changed")
+        # 更新送出去之後被放棄：回到「加入後又改過」，不是變成沒加入過。
+        self.send(job="j2")
+        self.jobs["j2"] = "discarded"
+        self.assertEqual(self.status(), "changed")
+        # 內容沒變的工作（知識庫說不用處理）也算是已經一致。
+        self.send(job="j3")
+        self.jobs["j3"] = "unchanged"
+        self.assertEqual(self.status(), "added")
+
+    def test_discarded_first_time_and_lost_job_go_back_to_none(self) -> None:
+        self.send()
+        self.jobs["j1"] = "discarded"
+        self.assertEqual(self.status(), "none")
+        self.assertEqual(self.store.kb_links(), {})
+        self.send(job="j2")
+        del self.jobs["j2"]  # 工作不見了（例如清掉了）
+        self.assertEqual(self.status(), "none")
+
+    def test_rename_keeps_the_same_source_and_delete_drops_the_record(self) -> None:
+        self.send()
+        self.jobs["j1"] = "merged"
+        self.assertEqual(self.status(), "added")
+        moved = self.store.relocate(self.rel, title="VPN 問題", category="網路")
+        self.assertNotEqual(moved, self.rel)
+        self.rel = moved
+        self.assertEqual(self.status(), "changed", "標題是內容的一部分，改名後要能更新過去")
+        folder = self.send(job="j2")
+        self.assertTrue((folder / "IT" / "VPN 連線.md").is_file(), "知識庫裡的來源名稱不變，更新的才是同一份")
+        self.assertTrue((folder / "IT" / "VPN 連線.md").read_text(encoding="utf-8").startswith("# VPN 問題"))
+        self.store.delete_note(self.rel)
+        self.assertEqual(self.store.kb_links(), {})
+
+    def test_other_knowledge_base_starts_over_and_empty_note_is_refused(self) -> None:
+        self.send()
+        self.jobs["j1"] = "merged"
+        self.send(kb="/kb/b", job="j2")
+        self.jobs["j2"] = "discarded"
+        self.assertEqual(self.status(), "none", "在新的知識庫裡沒加入過")
+        empty = self.store.write_note({"rel": None, "title": "空的", "category": "IT", "md": ""})
+        with self.assertRaisesRegex(ValueError, "還沒有內容"):
+            self.kblink.export(self.store, [empty], self.out)
+
+
+def test_note_goes_into_a_knowledge_base_and_can_be_updated(tmp_path):
+    """筆記本按「加入知識庫」：走真的入庫流程，停在等確認，合併後筆記顯示已加入；改過再送是更新同一份來源。"""
+    import shutil
+    import subprocess
+
+    import pytest
+    from conftest import llm_wiki_dir
+    from deska import kbmanager
+    from deska.bridge import Api
+    from deska.notes.bridge import NotesApi
+    from deska.shellcore import ShellCore
+    from fake_openai import FakeOpenAI as FakeAgentModel
+    from test_ingest import PAGE, first_user_text, is_checker, tool_results
+    from test_shellcore import FakeUi, wait_until
+
+    wiki = llm_wiki_dir()
+    if not shutil.which("node") or not shutil.which("git") or wiki is None:
+        pytest.skip("需要 node、git 與 llm-wiki")
+    kb_root = tmp_path / "kb"
+    subprocess.run([shutil.which("node"), str(wiki / "src" / "cli" / "kb.js"), "init", str(kb_root), "--name", "lab", "--title", "實驗知識庫", "--description", "測試用",
+                    "--owner", "me", "--category", "test", "--confidentiality", "internal"], check=True, capture_output=True)
+    for key, value in (("user.name", "Tester"), ("user.email", "tester@example.invalid")):
+        subprocess.run(["git", "-C", str(kb_root), "config", key, value], check=True)
+    assert kbmanager.add(str(kb_root)).ok
+
+    def model(body, index):
+        task, done = first_user_text(body), tool_results(body)
+        if task.startswith("這一批來源已經整理完"):
+            return {"text": "總檢查：沒有問題。"}
+        if is_checker(task):
+            return {"text": "沒有需要修正的地方。"}
+        stem = task.split("`raw/")[1].split(".md`")[0]
+        page = "wiki/uart/" + ("baud" if "鮑率" in stem else "other") + ".md"
+        script = [{"tool_calls": [{"name": "write_page", "arguments": {"path": page, "content": PAGE.format(stem=stem)}}]},
+                  {"tool_calls": [{"name": "kb", "arguments": {"args": "kb ingest commit"}}]},
+                  {"text": "完成。"}]
+        return script[min(done, len(script) - 1)]
+
+    fake = FakeAgentModel(model)
+    ui = FakeUi()
+    core = ShellCore(ui)
+    api, notes = Api(core), NotesApi(core.notes)
+
+    def link(rel):
+        return notes.list_notes()["data"]["kbLinks"].get(rel, {}).get("status", "none")
+
+    def finish(expected_jobs=1):
+        wait_until(lambda: core.ingest.ready_count() == 1, seconds=60)
+        job = next(item for item in api.add_state()["jobs"] if item["state"] == "ready")
+        assert job["missing"] == [], "這次沒帶的其他筆記不算不見了"
+        assert api.ingest_action("merge", job["id"])["ok"]
+        return job
+
+    try:
+        assert api.save_settings({"model": {"base_url": fake.base_url, "model": "fake", "api_key": "k", "api_key_header": "api-key"},
+                                   "notes": {"notes_dir": str(tmp_path / "筆記")}})["ok"]
+        store = core.notes.store
+        image = store.add_asset(PNG)
+        rel = store.write_note({"rel": None, "title": "鮑率", "category": "UART", "md": f"## 1. 鮑率\n\n鮑率由 BAUD 暫存器設定，位址 0x0C。\n\n{image_md(image)}"})
+        assert link(rel) == "none"
+        assert notes.add_to_kb([rel], None) == {"ok": False, "error": "請先選擇要加入哪個知識庫。"}
+
+        targets = notes.kb_targets()["data"]
+        assert [(item["title"], item["writable"]) for item in targets["targets"]] == [("實驗知識庫", True)] and targets["defaultKb"] == ""
+        sent = notes.add_to_kb([rel], str(kb_root))
+        assert sent == {"ok": True, "data": {"kb": str(kb_root), "title": "實驗知識庫", "count": 1}}, sent
+        assert link(rel) == "queued"
+        state = notes.list_notes()["data"]
+        assert state["kbDefault"] == {"target": str(kb_root), "title": "實驗知識庫"}, "選過的知識庫會記住"
+        assert "還沒完成" in notes.add_to_kb([rel], None)["error"]
+
+        finish()
+        assert link(rel) == "added"
+        raw = kb_root / "raw" / "筆記" / "UART" / "鮑率.md"
+        assert raw.read_text(encoding="utf-8").startswith("# 鮑率\n"), "來源在 raw/筆記/ 底下，有標題"
+        assert "assets/" in raw.read_text(encoding="utf-8") and list((kb_root / "assets").rglob("*.png")), "圖片跟著進了知識庫"
+        assert (kb_root / "wiki" / "uart" / "baud.md").exists()
+
+        # 改名又改內容：按鈕變成更新，送出去更新的是同一份來源；用的是記住的知識庫。
+        moved = store.relocate(rel, title="鮑率設定")
+        store.write_note({"rel": moved, "title": "鮑率設定", "category": "UART", "md": "## 1. 鮑率\n\n鮑率由 BAUD 暫存器設定，位址 0x0C，預設 115200。"})
+        assert link(moved) == "changed"
+        other = store.write_note({"rel": None, "title": "接線", "category": "UART", "md": "## 1. 鮑率\n\nTX 接 RX。"})
+        assert notes.add_to_kb([moved, other], None)["data"]["count"] == 2
+        finish()
+        assert (link(moved), link(other)) == ("added", "added")
+        assert "115200" in raw.read_text(encoding="utf-8") and not (raw.parent / "鮑率設定.md").exists()
+        assert (raw.parent / "接線.md").exists()
+
+        # 放棄的不算加入。
+        store.write_note({"rel": other, "title": "接線", "category": "UART", "md": "## 1. 鮑率\n\nTX 接 RX，GND 共地。"})
+        assert notes.add_to_kb([other], None)["ok"]
+        wait_until(lambda: core.ingest.ready_count() == 1, seconds=60)
+        job = next(item for item in api.add_state()["jobs"] if item["state"] == "ready")
+        assert api.ingest_action("discard", job["id"])["ok"]
+        assert link(other) == "changed"
+    finally:
+        core.shutdown()
+        fake.close()

@@ -73,6 +73,10 @@
     organize: method('organize'),
     remerge: method('remerge'),
     commit: method('commit'),
+    kbTargets: method('kb_targets'),
+    addToKb: method('add_to_kb'),
+    setAddAfterSave: method('set_add_after_save'),
+    openKbProgress: method('open_kb_progress'),
     undo: method('undo'),
 
     listNotes: method('list_notes'),

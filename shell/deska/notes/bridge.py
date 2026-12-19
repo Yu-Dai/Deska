@@ -96,6 +96,26 @@ class NotesApi:
         self._core.reminders_changed()
         return saved
 
+    # ---------- 加入知識庫 ----------
+
+    @_exposed(locked=False)
+    def kb_targets(self) -> dict[str, Any]:
+        return self._core.kb_targets()
+
+    @_exposed(locked=False)
+    def add_to_kb(self, rels: list[str], target: str | None = None) -> dict[str, Any]:
+        if not isinstance(rels, list) or not rels:
+            raise ValueError("沒有指定要加入哪一份筆記。")
+        return self._core.add_to_kb([str(rel) for rel in rels], str(target) if target else None)
+
+    @_exposed()
+    def set_add_after_save(self, enabled: bool) -> None:
+        self._core.set_add_after_save(enabled is True)
+
+    @_exposed()
+    def open_kb_progress(self) -> None:
+        self._core._kb().open_progress()
+
     @_exposed()
     def undo(self) -> bool:
         done = self._core.store.undo()

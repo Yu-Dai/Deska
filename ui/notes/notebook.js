@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const main = $('main');
 
-let lib = { notes: [], pages: [], log: [], trash: [], reminders: [], now: '', canUndo: false, dataDir: '' };
+let lib = { notes: [], pages: [], log: [], trash: [], reminders: [], now: '', canUndo: false, dataDir: '', kbLinks: {}, kbDefault: { target: '', title: '' }, addAfterSave: false };
 let cfg = {};
 let view = { type: 'pending' };
 let open = null; // 目前開著的筆記：{ rel, meta, ed, dirty, timer, stamp }
@@ -216,7 +216,9 @@ function renderNav() {
       nav.append(head);
     }
     if (closedCats.has(cat)) continue;
+    const kbState = lib.kbLinks[note.rel]?.status;
     const item = navItem(view.type === 'note' && view.rel === note.rel, null, note.title, el('small', { textContent: note.updated.slice(5) }), () => go({ type: 'note', rel: note.rel }));
+    if (kbState) item.querySelector('small').before(el('span', { class: 'kb-mark is-' + kbState, role: 'img', 'aria-label': KB_TIPS[kbState], 'data-tip': KB_TIPS[kbState], html: icon(kbState === 'added' ? 'check' : 'library') }));
     item.draggable = true;
     item.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/deska-note', note.rel));
     item.addEventListener('contextmenu', (e) => {
@@ -225,6 +227,68 @@ function renderNav() {
     });
     nav.append(item);
   }
+}
+
+// ---------- 加入知識庫 ----------
+// 每份筆記的狀態在 lib.kbLinks：queued（整理中或等確認）、added（已加入）、changed（加入後又改過）。沒加入過的不在裡面。
+const KB_TIPS = {
+  queued: '已經送去整理。整理完會停在「等你確認」，確認後才會寫進知識庫',
+  added: '知識庫裡的內容和這份筆記一樣',
+  changed: '加入知識庫之後這份筆記又改過，知識庫裡還是舊的內容',
+};
+
+async function addToKb(rels, target) {
+  await flush(); // 還沒存檔的修改先存，送出去的才是畫面上的內容
+  const done = await api.addToKb(rels, target || null);
+  await reload();
+  if (view.type === 'note' && !P) drawKbActions();
+  toast(`已送去整理，完成後請到整理進度確認，才會寫進「${done.title}」`, { action: { label: '看整理進度', run: () => api.openKbProgress().catch(fail) }, duration: 9000 });
+}
+
+// 選知識庫的選單。清單要檢查每個知識庫，會花一點時間，所以按了才查。
+async function pickKb(anchor, current, onPick) {
+  let found;
+  try {
+    found = await api.kbTargets();
+  } catch (e) {
+    return fail(e);
+  }
+  if (!found.targets.length) return toast('還沒有知識庫。請先到設定頁的「知識庫」建立一個。', { action: { label: '開啟設定', run: () => api.openSettings() } });
+  showMenu(anchor, found.targets.map((t) => ({ label: t.title, hint: t.writable ? '' : t.reason, value: t.target, disabled: !t.writable, selected: t.target === current })), { align: 'right', onPick });
+}
+
+function kbActions(rel) {
+  const link = lib.kbLinks[rel];
+  const kb = link ? { target: link.kb, title: link.title } : lib.kbDefault;
+  const send = (target) => addToKb([rel], target).catch(fail);
+  const arrow = el('button', { class: 'iconbtn kb-pick', 'aria-label': '選擇知識庫', 'aria-haspopup': 'menu', 'data-tip': '加入別的知識庫（會記住這次選的）', html: icon('down') });
+  arrow.addEventListener('click', () => pickKb(arrow, kb.target, send));
+  if (link?.status === 'queued') {
+    return [el('button', { class: 'btn btn-sm', 'data-tip': KB_TIPS.queued, html: icon('library'), onclick: () => api.openKbProgress().catch(fail) }, `正在加入「${link.title}」，看進度`)];
+  }
+  let label = '加入知識庫';
+  let run = () => pickKb(main_, '', send);
+  let tip = '把這份筆記交給 AI 整理進知識庫。整理完會先讓你確認';
+  let main_;
+  if (link?.status === 'added') {
+    label = `已加入「${kb.title}」`;
+    tip = KB_TIPS.added;
+    run = null;
+  } else if (link?.status === 'changed') {
+    label = `更新到「${kb.title}」`;
+    tip = KB_TIPS.changed + '。按這裡把新的內容送過去';
+    run = () => send(kb.target);
+  } else if (kb.target) {
+    label = `加入「${kb.title}」`;
+    run = () => send(kb.target);
+  }
+  main_ = el('button', { class: 'btn btn-sm' + (link?.status === 'changed' ? ' is-due' : ''), 'data-tip': tip, html: icon(link?.status === 'added' ? 'check' : 'library'), disabled: !run, onclick: () => run?.() }, label);
+  return [el('span', { class: 'kb-group' }, main_, arrow)];
+}
+
+function drawKbActions() {
+  const host = $('kbActions');
+  if (host && view.type === 'note') host.replaceChildren(...kbActions(view.rel));
 }
 
 // ---------- 畫面骨架 ----------
@@ -448,7 +512,7 @@ function renderPreview() {
     notice: !r.fallback ? '' : r.refine ? 'AI 整理後的內容比原本少了很多，可能漏掉東西，所以沒有採用。下面是原本的筆記，可以換一種整理方式再試。'
       : 'AI 合併時漏了原本筆記的內容，所以沒有採用它的版本。原本的筆記保持不變，新內容以原文附在最後，你可以自己調整位置。',
     body: el('div', {}, el('div', { class: 'sheet' }, el('div', { class: 'note' }, el('h1', { textContent: r.title })), host), reminderBox(r)),
-    foot: el('div', { class: 'footbar' }, el('span', { class: 'msg', textContent: msg }),
+    foot: el('div', { class: 'footbar' }, el('span', { class: 'msg', textContent: msg }), addAfterToggle(),
       el('button', { class: 'btn', textContent: '取消，先不整理', onclick: () => {
         view = r.refine ? { type: 'note', rel: r.srcRel || r.rel } : { type: 'pending' };
         P = null;
@@ -491,6 +555,17 @@ function reminderBox(r) {
   return box;
 }
 
+// 存檔後順便加入知識庫。用的是上次在筆記上選的知識庫，還沒選過就不顯示。
+function addAfterToggle() {
+  if (!lib.kbDefault.target) return null;
+  const input = el('input', { type: 'checkbox', class: 'switch-input', id: 'addAfter', checked: lib.addAfterSave });
+  input.addEventListener('change', () => {
+    lib.addAfterSave = input.checked;
+    api.setAddAfterSave(input.checked).catch(fail);
+  });
+  return el('label', { class: 'switch', 'data-tip': '存檔後把這次的筆記交給 AI 整理進知識庫。整理完一樣會先讓你確認' }, input, el('span', { class: 'track' }), el('span', { textContent: `存檔後加入「${lib.kbDefault.title}」` }));
+}
+
 async function commit() {
   stash();
   const items = [];
@@ -516,6 +591,7 @@ async function commit() {
   render();
   const what = saved.length > 1 ? `已存檔 ${saved.length} 份筆記` : `已存檔：${saved[0].title}`;
   toast(count ? `${what}，加入 ${count} 筆提醒` : what, { action: { label: '復原', run: undo }, duration: 9000 });
+  if (lib.addAfterSave && lib.kbDefault.target) await addToKb(saved.map((s) => s.rel), lib.kbDefault.target);
 }
 
 async function undo() {
@@ -676,7 +752,7 @@ async function renderNoteView(rel) {
   frame({
     title: meta.category,
     meta: `更新於 ${meta.updated || ''}`,
-    actions: [el('span', { class: 'save-state', id: 'saveState', role: 'status' }), refineBtn, undoBtn, redoBtn, more],
+    actions: [el('span', { class: 'save-state', id: 'saveState', role: 'status' }), el('span', { class: 'kb-actions', id: 'kbActions' }, ...kbActions(rel)), refineBtn, undoBtn, redoBtn, more],
     body: sheet,
   });
   let ed;
@@ -821,6 +897,7 @@ api.onProgress((p) => {
 });
 api.onDataChanged(async () => {
   await reload();
+  drawKbActions(); // 知識庫那邊確認或放棄了：開著的筆記上的按鈕跟著變
   if (busy || P || open) return;
   if (view.type === 'note' && !lib.notes.some((n) => n.rel === view.rel)) view = { type: 'pending' };
   if (view.type !== 'note') render();

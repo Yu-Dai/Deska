@@ -69,6 +69,35 @@ def _subagent_progress(event: dict[str, Any]) -> dict[str, Any] | None:
     return {"type": "subagent.event", "subagentId": event.get("subagentId"), "event": slim}
 
 
+class _NotesKb:
+    """筆記本「加入知識庫」用到的功能（notes.core.KbHost）。"""
+
+    def __init__(self, core: "ShellCore") -> None:
+        self._core = core
+
+    def targets(self) -> list[dict[str, Any]]:
+        try:
+            return ingest.targets()
+        except ingest.IngestError as err:
+            raise ValueError(str(err)) from err
+
+    def submit(self, folder: Path, target: str) -> str:
+        # 筆記是純文字，不用轉檔；一次只帶這幾份，所以知識庫裡其他的筆記不算「不見了」。
+        try:
+            return self._core.ingest.submit([str(folder)], target, converter.MODE_FAST, partial=True).id
+        except ingest.IngestError as err:
+            raise ValueError(str(err)) from err
+
+    def job_state(self, job_id: str) -> str | None:
+        return self._core.ingest.job_state(job_id)
+
+    def open_progress(self) -> None:
+        self._core.open_add([])
+
+    def export_dir(self) -> Path:
+        return paths.ingest_dir() / "notes-export"
+
+
 class ShellCore:
     def __init__(self, ui: Ui) -> None:
         self.ui = ui
@@ -101,7 +130,7 @@ class ShellCore:
         self._ingest_step: tuple[str, str] = ("", "")
         self._stop = threading.Event()
         self.notes = NotesCore(ui, lambda: self.settings, lambda: settings_module.save(paths.settings_file(), self.settings),
-                               lambda tab: self.open_settings(tab))
+                               lambda tab: self.open_settings(tab), kb=_NotesKb(self))
         self.catalog_check_seconds = CATALOG_CHECK_SECONDS
 
     # ---- 啟動與結束 ----
@@ -502,6 +531,8 @@ class ShellCore:
         self.ui.emit(WINDOW_ADD, "add-state", self.add_state())
         self.ui.emit(WINDOW_SETTINGS, "ingest-summary", self.ingest_summary())
         self._publish_activity()
+        if job.state in ingest.FINAL_STATES:
+            self.notes.kb_job_changed()  # 從筆記本加入的：筆記上的狀態跟著更新
         # 入庫完成或失敗時把視窗叫出來：完成要問使用者要不要合併，失敗要讓使用者知道原因。
         # 這是程式自己跳出來的，不是使用者叫出來的，所以不取得鍵盤焦點：使用者可能正在別的視窗打字。
         if job.state == ingest.STATE_READY and job.auto_merge and previous is not None:

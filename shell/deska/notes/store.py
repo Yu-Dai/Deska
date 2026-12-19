@@ -5,6 +5,7 @@
   assets/                    貼上的圖片（筆記裡寫成 ../../assets/檔名）
   pages.json                 隨手記的頁面（還沒整理的）
   reminders.json             提醒
+  kb-links.json              哪些筆記加入過哪個知識庫（notes/kblink.py）
   archive/DATE.json          整理過的隨手記原文（永久留底）
   log.json                   整理紀錄
   undo.json                  最近一次整理的復原資料
@@ -329,6 +330,7 @@ class Store:
         if rel and rel != target:
             self._remove_files(rel)
             self._retarget_reminders(rel, target)
+            self._retarget_kb_link(rel, target)
         return target
 
     def _remove_files(self, rel: str) -> None:
@@ -360,6 +362,7 @@ class Store:
         entry = {"id": trash_id, "deletedAt": _now_iso(), "meta": note["meta"], "md": note["md"]}
         self._write_json(self.path(".trash", f"{trash_id}.json"), entry, indent=None)
         self._remove_files(rel)
+        self.set_kb_link(rel, None)
 
     def list_trash(self) -> list[dict[str, Any]]:
         entries = []
@@ -531,6 +534,30 @@ class Store:
             if item["id"] in ids:
                 item["shown"] = True
         self._save_reminders(items)
+
+    # ---------- 加入知識庫的紀錄 ----------
+
+    def kb_links(self) -> dict[str, dict[str, Any]]:
+        """筆記（rel）→ 它加入過哪個知識庫。內容的意義見 notes/kblink.py。"""
+        links = self._read_json(self.path("kb-links.json"), {})
+        return {str(rel): link for rel, link in links.items() if isinstance(link, dict)} if isinstance(links, dict) else {}
+
+    def set_kb_link(self, rel: str, link: dict[str, Any] | None) -> None:
+        links = self.kb_links()
+        if link is None:
+            if rel not in links:
+                return
+            del links[rel]
+        else:
+            links[rel] = link
+        self._write_json(self.path("kb-links.json"), links)
+
+    def _retarget_kb_link(self, old_rel: str, new_rel: str) -> None:
+        """筆記改名或換分類：紀錄跟著走。知識庫裡的來源名稱不變，之後再加入是更新同一份，不會多出一份。"""
+        link = self.kb_links().get(old_rel)
+        if link is not None:
+            self.set_kb_link(old_rel, None)
+            self.set_kb_link(new_rel, link)
 
     def _retarget_reminders(self, old_rel: str, new_rel: str) -> None:
         items = self.list_reminders()

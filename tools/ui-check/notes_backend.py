@@ -24,6 +24,39 @@ def responder(body):
     return "## 現象\n\nVPN 連不上，重開 GlobalProtect 之後恢復。\n\n## 待辦\n\n- [ ] 跟 Amy 確認 VPN 帳號"
 
 
+class FakeKb:
+    """知識庫用假的：送出後 2 秒當作使用者確認合併了。真的入庫流程由殼層的測試走。"""
+
+    def __init__(self):
+        self.states = {}
+        self.opened = 0
+
+    def targets(self):
+        return [{"target": "/kb/team", "title": "團隊手冊", "writable": True, "reason": ""},
+                {"target": "/kb/shared", "title": "產品規格", "writable": False, "reason": "這個共享知識庫要有維護金鑰才能加入內容"}]
+
+    def submit(self, folder, target):
+        job = f"job-{len(self.states) + 1}"
+        self.states[job] = "working"
+        threading.Timer(2.0, self.finish, [job]).start()
+        return job
+
+    def finish(self, job):
+        self.states[job] = "merged"
+        core.notes.kb_job_changed()
+
+    def job_state(self, job_id):
+        return self.states.get(job_id)
+
+    def open_progress(self):
+        self.opened += 1
+
+    def export_dir(self):
+        from pathlib import Path
+        return Path(os.environ["DESKA_DATA_DIR"]) / "notes-export"
+
+
+core.notes.kb = FakeKb()
 fake = FakeOpenAI(responder)
 core.save_settings({"model": {"base_url": fake.url, "model": "fake-model"}})
 core.notes.start()

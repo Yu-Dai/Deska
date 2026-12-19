@@ -25,6 +25,7 @@ const ICONS = {
   redo: '<path d="M16 5l4 4-4 4"/><path d="M20 9H10a5 5 0 000 10h3"/>',
   sidebar: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M9.5 5v14"/>',
   trash: '<path d="M5 7h14M10 7V4.5h4V7M7 7l1 12.5h8L17 7"/>',
+  library: '<path d="M5 4.5v15M9.5 4.5v15"/><path d="M14 5.5l4.5 13.5"/><path d="M3.5 19.5h17"/>',
   spark: '<path d="M12 4l1.8 4.7L18.5 10.5l-4.7 1.8L12 17l-1.8-4.7L5.5 10.5l4.7-1.8L12 4z"/><path d="M18.5 15.5v4M16.5 17.5h4"/>',
 };
 function icon(name) {

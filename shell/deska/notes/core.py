@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from ..settings import NOTE_LEVEL_DEFAULT as LEVEL_DEFAULT, NoteSettings, Settings
-from . import osutil
+from . import kblink, osutil
 from .organizer import Organizer
 from .store import DUE_FORMAT, Store
 
@@ -41,9 +41,20 @@ class Ui(Protocol):
     def resize_sticky(self, width: int, height: int) -> None: ...
 
 
+class KbHost(Protocol):
+    """筆記要用到的知識庫功能，由 ShellCore 提供。"""
+
+    def targets(self) -> list[dict[str, Any]]: ...          # 可以選的知識庫：target、title、writable、reason
+    def submit(self, folder: Path, target: str) -> str: ...  # 交給入庫流程，回傳工作編號。不能加入時丟出 ValueError
+    def job_state(self, job_id: str) -> str | None: ...      # 工作目前的狀態；找不到回傳 None
+    def open_progress(self) -> None: ...                     # 打開整理進度
+    def export_dir(self) -> Path: ...                        # 匯出暫存檔放哪裡
+
+
 class NotesCore:
     def __init__(self, ui: Ui, get_settings: Callable[[], Settings], persist: Callable[[], None],
-                 open_settings: Callable[[str], None]) -> None:
+                 open_settings: Callable[[str], None], kb: KbHost | None = None) -> None:
+        self.kb = kb
         self.ui = ui
         self.lock = threading.RLock()  # 介面的每個呼叫都在各自的執行緒，讀寫檔案要排隊
         self._get_settings = get_settings
@@ -245,6 +256,73 @@ class NotesCore:
         return {"level": notes.level, "customPrompt": notes.custom_prompt, "skipPreview": notes.skip_preview,
                 "hotkey": notes.hotkey if not self.hotkey_error else "", "dataDir": str(self.store.root)}
 
+    # ---------- 加入知識庫 ----------
+
+    def _kb(self) -> KbHost:
+        if self.kb is None:
+            raise ValueError("這個模式不能加入知識庫。")
+        return self.kb
+
+    def kb_targets(self) -> dict[str, Any]:
+        """筆記本選知識庫時看的清單，以及上次選的是哪一個。"""
+        targets = [{"target": item["target"], "title": item["title"], "writable": item["writable"], "reason": item["reason"]}
+                   for item in self._kb().targets()]
+        chosen = next((item for item in targets if item["target"] == self.settings.default_kb), None)
+        # 上次選的知識庫已經不在清單裡、或改了名稱：記的東西跟著更新。
+        if (self.settings.default_kb, self.settings.default_kb_title) != ((chosen or {}).get("target", ""), (chosen or {}).get("title", "")):
+            self._remember_kb(chosen)
+            self.changed()
+        return {"targets": targets, "defaultKb": self.settings.default_kb}
+
+    def _remember_kb(self, choice: dict[str, Any] | None) -> None:
+        self.settings.default_kb = choice["target"] if choice else ""
+        self.settings.default_kb_title = choice["title"] if choice else ""
+        self.save_settings()
+
+    def kb_links(self) -> dict[str, dict[str, str]]:
+        """每份筆記加入知識庫的狀態（沒加入過的不列）。順便把已經有結果的工作結算掉。"""
+        with self.lock:
+            if self.kb is not None:
+                kblink.settle(self.store, self.kb.job_state)
+            return kblink.statuses(self.store)
+
+    def add_to_kb(self, rels: list[str], target: str | None = None) -> dict[str, Any]:
+        """把這幾份筆記交給入庫流程。target 沒給就用上次選的知識庫；給了就記成下次的預設。"""
+        host = self._kb()
+        target = str(target or self.settings.default_kb or "")
+        choice = next((item for item in host.targets() if item["target"] == target), None)
+        if choice is None:
+            raise ValueError("請先選擇要加入哪個知識庫。")
+        if not choice["writable"]:
+            raise ValueError(f"不能加入「{choice['title']}」：{choice['reason']}")
+        with self.lock:
+            kblink.settle(self.store, host.job_state)
+            links = self.store.kb_links()
+            if any((links.get(rel) or {}).get("pending") for rel in rels):
+                raise ValueError("上一次加入還沒完成。請先到整理進度確認或放棄，再加入新的內容。")
+            folder, sent = kblink.export(self.store, rels, host.export_dir())
+        job = host.submit(folder, target)  # 會檢查知識庫，不佔著筆記的鎖
+        with self.lock:
+            kblink.mark_sent(self.store, sent, target, choice["title"], job)
+        if (self.settings.default_kb, self.settings.default_kb_title) != (target, choice["title"]):
+            self._remember_kb(choice)
+        self.changed()
+        return {"kb": target, "title": choice["title"], "count": len(sent)}
+
+    def set_add_after_save(self, enabled: bool) -> None:
+        if self.settings.add_after_save != bool(enabled):
+            self.settings.add_after_save = bool(enabled)
+            self.save_settings()
+
+    def kb_job_changed(self) -> None:
+        """入庫的工作有了結果（合併、放棄）：更新紀錄，筆記本的狀態跟著變。由 ShellCore 呼叫。"""
+        if self.kb is None or self._store is None:
+            return
+        with self.lock:
+            changed = kblink.settle(self.store, self.kb.job_state)
+        if changed:
+            self.changed()
+
     def settings_changed(self, before: NoteSettings) -> None:
         """設定頁存檔之後由 ShellCore 呼叫。"""
         if self.settings.hotkey != before.hotkey or self.hotkey_error:
@@ -256,6 +334,9 @@ class NotesCore:
             "notes": self.store.list_notes(), "pages": self.store.list_pages(), "log": self.store.list_log()[:LOG_ROWS_FOR_UI],
             "trash": self.store.list_trash(), "canUndo": self.store.can_undo(), "dataDir": str(self.store.root),
             "reminders": self.store.list_reminders(), "now": datetime.now().strftime(DUE_FORMAT),
+            "kbLinks": self.kb_links(),
+            "kbDefault": {"target": self.settings.default_kb, "title": self.settings.default_kb_title},
+            "addAfterSave": self.settings.add_after_save and bool(self.settings.default_kb),
         }
 
     def category_folder(self, name: str) -> Path:

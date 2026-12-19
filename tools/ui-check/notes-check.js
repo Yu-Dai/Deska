@@ -57,6 +57,44 @@ const ROOT = path.join(__dirname, '..', '..');
     const reminders = JSON.parse(fs.readFileSync(path.join(info.notes, 'reminders.json'), 'utf8'));
     if (reminders.length !== 1 || reminders[0].due !== info.due) problems.push('提醒沒有照預覽加入：' + JSON.stringify(reminders));
 
+    // 加入知識庫：第一次要選知識庫，鎖住的不能選；送出後顯示進度，確認後變成已加入，改過變成更新。
+    const kb = notebook.locator('#kbActions');
+    if ((await kb.innerText()).trim() !== '加入知識庫') problems.push('還沒選過知識庫時，按鈕應該是「加入知識庫」：' + await kb.innerText());
+    await kb.locator('.btn').click();
+    await notebook.waitForSelector('.menu', { timeout: 5000 });
+    await shot(notebook, 'notes-kb-menu.png');
+    if (!(await notebook.locator('.menu-item', { hasText: '產品規格' }).isDisabled())) problems.push('不能加入的知識庫沒有鎖住');
+    await notebook.locator('.menu-item', { hasText: '團隊手冊' }).click();
+    await notebook.waitForFunction(() => document.querySelector('#kbActions')?.innerText.includes('正在加入「團隊手冊」'), null, { timeout: 5000 }).catch(() => problems.push('送出後沒有顯示正在加入'));
+    if (!(await notebook.locator('.toast').last().innerText()).includes('整理進度')) problems.push('送出後沒有提示到整理進度確認');
+    await shot(notebook, 'notes-kb-queued.png');
+    await notebook.waitForFunction(() => document.querySelector('#kbActions')?.innerText.includes('已加入「團隊手冊」'), null, { timeout: 8000 }).catch(() => problems.push('確認合併後沒有變成已加入'));
+    if (!(await notebook.locator('#nav .kb-mark.is-added').count())) problems.push('側邊欄沒有標示已加入');
+    await notebook.click('#main .ProseMirror');
+    await notebook.keyboard.press('Control+End');
+    await notebook.keyboard.type(' 補一句');
+    await notebook.waitForFunction(() => document.querySelector('#kbActions')?.innerText.includes('更新到「團隊手冊」'), null, { timeout: 8000 }).catch(() => problems.push('筆記改過後按鈕沒有變成更新'));
+    await shot(notebook, 'notes-kb-changed.png');
+    const links = JSON.parse(fs.readFileSync(path.join(info.notes, 'kb-links.json'), 'utf8'));
+    if (Object.values(links)[0]?.source !== '筆記/IT/VPN 連線.md') problems.push('來源名稱不對：' + JSON.stringify(links));
+
+    // 整理存檔時順便加入：選過知識庫之後，預覽的頁尾多一個開關，開了會記住。
+    await sticky.click('.ProseMirror');
+    await sticky.keyboard.type('換了新的 VPN 憑證');
+    await sticky.waitForTimeout(1200);
+    await sticky.click('#btnOrganize');
+    await sticky.click('text=整理這一頁');
+    await notebook.waitForSelector('text=取消，先不整理', { timeout: 20000 }).catch(() => problems.push('第二次整理沒有出現預覽'));
+    const after = notebook.locator('.footbar .switch', { hasText: '存檔後加入「團隊手冊」' });
+    if (!(await after.count())) problems.push('預覽頁尾沒有「存檔後加入」的開關');
+    else {
+      await after.click();
+      await shot(notebook, 'notes-kb-after-save.png');
+      await notebook.locator('#main button.btn-primary').last().click();
+      await notebook.waitForFunction(() => document.querySelector('#kbActions')?.innerText.includes('正在加入「團隊手冊」'), null, { timeout: 8000 }).catch(() => problems.push('存檔後沒有自動送去知識庫'));
+      if (!(await notebook.evaluate(() => window.api.listNotes())).addAfterSave) problems.push('「存檔後加入」沒有記住');
+    }
+
     // 提醒視窗：加一筆已經到期的。
     const alert = await open('alert', info.base + '/notes/alert.html', { width: 380, height: 300 });
     await alert.evaluate(() => window.api.addReminder({ title: '交週報', due: '2020-01-01T09:00' }));
