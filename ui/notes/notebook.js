@@ -7,7 +7,8 @@ let view = { type: 'pending' };
 let open = null; // 目前開著的筆記：{ rel, meta, ed, dirty, timer, stamp }
 let P = null; // 整理預覽：{ results, pageIds, cur, level, custom }
 let pv = null; // 預覽畫面的編輯器
-let busy = false;
+let busy = false; // 模型正在整理。這段時間照樣可以看別的筆記，整理中的畫面從側邊欄回得去
+let ready = null; // 整理好了、但使用者當時在看別的畫面：結果先放這裡（內容和 P 一樣），等他回來看
 let searchResults = null;
 let drawn = 0; // 每畫一次畫面加一。編輯器是非同步建立的，建好時要確認畫面沒有被換掉
 let closedCats = new Set(); // 側邊欄收起來的分類
@@ -79,7 +80,6 @@ async function closeOpen() {
 
 // 離開目前畫面前：筆記先存好；整理結果還沒存檔就先問
 async function leaveOk() {
-  if (busy) return false;
   if (P && !(await showDialog({ title: '離開整理結果？', message: '整理結果還沒存檔。離開後隨手記會保持原樣，可以之後再整理。', confirmText: '離開，不存檔', danger: true }))) return false;
   P = null;
   await closeOpen();
@@ -182,6 +182,8 @@ function renderNav() {
     }
     return;
   }
+  if (busy) nav.append(navItem(view.type === 'working', 'spark', '整理中', el('small', { id: 'navWork', textContent: working ? `${seconds(working.started)} 秒` : '' }), () => go({ type: 'working' })));
+  if (ready) nav.append(navItem(false, 'spark', '整理好了，查看結果', el('span', { class: 'count', textContent: ready.results.length, 'aria-label': `${ready.results.length} 份等你確認` }), openReady));
   const n = pending().length;
   nav.append(navItem(view.type === 'pending' || view.type === 'preview', 'inbox', '待整理的隨手記', n ? el('span', { class: 'count', textContent: n, 'aria-label': `${n} 頁待整理` }) : null, () => go({ type: 'pending' })));
   nav.append(navItem(view.type === 'log', 'clock', '整理紀錄', null, () => go({ type: 'log' })));
@@ -309,9 +311,11 @@ function render() {
   pv = null;
   for (const box of main.querySelectorAll('.note-view')) box.dispose?.(); // 唯讀內容用的編輯器一併收掉
   renderNav();
-  if (view.type === 'working') return frame({ title: '整理中', body: center(el('span', { class: 'spinner' }), el('h2', { id: 'workMsg', textContent: view.message || '正在整理' }),
+  if (view.type === 'working' && !working) view = { type: 'pending' }; // 整理已經結束
+  if (view.type === 'working') return frame({ title: '整理中', body: center(el('span', { class: 'spinner' }), el('h2', { id: 'workMsg', textContent: working.message || '正在整理' }),
     el('p', { id: 'workStat', role: 'status', textContent: workStat() }), el('div', { class: 'work-tail', id: 'workTail', 'aria-label': '模型最新的輸出', hidden: true }),
-    el('button', { class: 'btn btn-sm', textContent: '取消整理', 'data-tip': '不等了。隨手記的內容不會變', onclick: () => api.cancelOrganize().catch(fail) })) });
+    el('button', { class: 'btn btn-sm', textContent: '取消整理', 'data-tip': '不等了。隨手記的內容不會變', onclick: () => api.cancelOrganize().catch(fail) }),
+    el('p', { class: 'hint', textContent: '整理的時候可以先去看別的筆記或提醒，好了會通知你。' })) });
   if (view.type === 'preview' && P) return renderPreview();
   if (view.type === 'log') return renderLog();
   if (view.type === 'trash') return renderTrash();
@@ -349,7 +353,7 @@ function renderPending() {
 const opts = () => ({ level: P ? P.level : cfg.level, custom: P ? P.custom : cfg.customPrompt });
 
 // 整理時模型在做什麼：殼層每隔一小段時間送來最新的狀態，秒數由這裡自己算，沒有新消息時畫面也在動。
-let working = null; // { started, step, activity }
+let working = null; // { started, step, activity, message }
 const STAGE_TEXT = { waiting: '等模型開始回應', thinking: '模型思考中', replying: '模型正在寫', retrying: '重新送出' };
 const seconds = (since) => Math.max(0, Math.round((Date.now() - since) / 1000));
 function workStat() {
@@ -365,6 +369,8 @@ function workStat() {
   return parts.filter(Boolean).join(' · ');
 }
 function drawWork() {
+  const side = $('navWork');
+  if (side && working) side.textContent = `${seconds(working.started)} 秒`;
   const stat = $('workStat');
   if (!stat || !working) return;
   stat.textContent = workStat();
@@ -378,35 +384,68 @@ function drawWork() {
 async function work(message, fn) {
   const back = view;
   busy = true;
-  working = { started: Date.now(), step: Date.now(), activity: null };
+  working = { started: Date.now(), step: Date.now(), activity: null, message };
   const timer = setInterval(drawWork, 1000);
-  view = { type: 'working', message };
+  view = { type: 'working' };
   render();
   try {
     return await fn();
   } catch (e) {
-    view = back.type === 'working' ? { type: 'pending' } : back;
+    if (view.type === 'working') view = back.type === 'working' ? { type: 'pending' } : back; // 使用者已經去看別的畫面就不動它
     throw e;
   } finally {
     clearInterval(timer);
     working = null;
     busy = false;
+    renderNav();
   }
 }
 
+// 整理好了：使用者還在等就直接給他看；已經去做別的事就先收著，通知他，不打斷他正在做的事。
+function deliver(result, waiting = view.type === 'working') {
+  if (waiting) {
+    P = result;
+    view = { type: 'preview' };
+    return render();
+  }
+  ready = result;
+  renderNav();
+  toast('整理好了，結果等你確認', { action: { label: '看結果', run: openReady }, duration: 15000 });
+}
+async function openReady() {
+  if (!ready || !(await leaveOk())) return;
+  P = ready;
+  ready = null;
+  view = { type: 'preview' };
+  render();
+}
+// 還在整理，或上一次的結果還沒看：不能再開始一次。
+function occupied() {
+  if (busy) toast('上一次整理還在進行。', { action: { label: '看進度', run: () => go({ type: 'working' }) } });
+  else if (ready) toast('上一次整理的結果還沒看。先看結果，存檔或取消之後再整理。', { action: { label: '看結果', run: openReady } });
+  return busy || !!ready;
+}
+
 async function startOrganize({ scope, pageId }) {
-  if (busy) return toast('上一次整理還在進行。');
+  if (occupied()) return;
   if (!(await leaveOk())) return;
   await reload();
   const pageIds = scope === 'page' && pageId ? [pageId] : pending().map((p) => p.id);
   try {
     const r = await work('正在整理', () => api.organize(pageIds, opts()));
-    P = { results: r.results, pageIds: r.pageIds, cur: 0, level: cfg.level, custom: cfg.customPrompt };
-    if (cfg.skipPreview) return await commit();
-    view = { type: 'preview' };
-    render();
+    const result = { results: r.results, pageIds: r.pageIds, cur: 0, level: cfg.level, custom: cfg.customPrompt };
+    if (!cfg.skipPreview) return deliver(result);
+    // 設定成不預覽、直接存檔：使用者在看別的畫面時照樣存，但不把他帶走。
+    const waiting = view.type === 'working';
+    try {
+      if (!waiting) await flush();
+      await commit(result, { stay: !waiting });
+    } catch (e) {
+      deliver(result, waiting); // 存不進去（例如提醒的時間看不懂）：結果留著讓使用者處理
+      throw e;
+    }
   } catch (e) {
-    render();
+    if (view.type === 'working' || view.type === 'pending') render();
     fail(e);
   }
 }
@@ -461,17 +500,18 @@ async function changeLevel(level) {
   P.level = level;
   stash();
   const keep = P;
+  P = null; // 整理期間結果由 keep 拿著，使用者可以先去看別的
   try {
     await work('正在用新的方式重新整理', async () => {
       // 提醒帶著走：使用者在預覽裡改過的時間與勾選不能因為重新整理而不見
       for (let i = 0; i < keep.results.length; i++) keep.results[i] = await again(keep.results[i], { level: keep.level, custom: keep.custom });
     });
+    deliver(keep);
   } catch (e) {
     fail(e);
+    // 沒成功的那幾份維持原本的結果。使用者還在等（失敗時 work 會把畫面放回預覽）就直接顯示，否則先收著。
+    deliver(keep, view.type === 'preview');
   }
-  P = keep;
-  view = { type: 'preview' };
-  render();
 }
 
 // 另存：整理結果存成獨立的新筆記，原本的筆記不動
@@ -599,17 +639,21 @@ function addAfterToggle() {
   return el('label', { class: 'switch', 'data-tip': '存檔後把這次的筆記交給 AI 整理進知識庫。整理完一樣會先讓你確認' }, input, el('span', { class: 'track' }), el('span', { textContent: `存檔後加入「${lib.kbDefault.title}」` }));
 }
 
-async function commit() {
-  stash();
+// result 沒給就是存目前預覽的那一份。stay：存完不換畫面（使用者正在看別的東西）。
+async function commit(result = P, { stay = false } = {}) {
+  if (result === P) stash();
   const items = [];
-  for (const r of P.results) {
+  for (const r of result.results) {
+    // 整理是照當時的筆記做的。整理期間可以去改筆記，改過就不能直接蓋上去。
+    const now = r.rel ? await api.readNote(r.rel).catch(() => null) : null;
+    if (now && now.md !== r.oldMd) throw new Error(`「${r.title}」在整理之後又被改過，直接存檔會蓋掉那些修改。請在上方換一次整理方式重新整理，或取消後再整理一次。`);
     const md = r.edited ?? r.md;
     const reminders = [];
     for (const m of (r.reminders || []).filter(reminderOn)) {
       const due = parseDueInput(m.dueText ?? dueInput(m.due));
       if (!m.title.trim() || !due) {
-        P.cur = P.results.indexOf(r);
-        render();
+        result.cur = result.results.indexOf(r);
+        if (result === P) render();
         throw new Error(!due ? `提醒「${m.title}」的時間看不懂。請寫成 2026-01-31 14:30 這樣，或把這筆提醒關掉。` : '有一筆提醒沒有內容。請補上，或把它關掉。');
       }
       reminders.push({ title: m.title.trim(), due, source: m.source || '' });
@@ -617,11 +661,13 @@ async function commit() {
     items.push({ rel: r.rel, title: r.title, category: r.category, tags: r.tags, summary: r.summary, digest: r.digest, md, reminders });
   }
   const count = items.reduce((n, item) => n + item.reminders.length, 0);
-  const saved = await api.commit(items, P.pageIds);
-  P = null;
+  const saved = await api.commit(items, result.pageIds);
+  if (result === P) P = null;
   await reload();
-  view = { type: 'note', rel: saved[0].rel };
-  render();
+  if (!stay) {
+    view = { type: 'note', rel: saved[0].rel };
+    render();
+  }
   const what = saved.length > 1 ? `已存檔 ${saved.length} 份筆記` : `已存檔：${saved[0].title}`;
   toast(count ? `${what}，加入 ${count} 筆提醒` : what, { action: { label: '復原', run: undo }, duration: 9000 });
   if (lib.addAfterSave && lib.kbDefault.target) await addToKb(saved.map((s) => s.rel), lib.kbDefault.target);
@@ -809,16 +855,16 @@ async function renderNoteView(rel) {
 
 // 把已經存檔的筆記交給 AI 再整理一次：結果先進預覽，存檔才會蓋掉原本的
 async function startRefine(rel) {
-  if (busy) return toast('上一次整理還在進行。');
+  if (occupied()) return;
   if (!(await leaveOk())) return;
   try {
     const r = await work('正在重新整理這份筆記', () => api.refine(rel, { level: cfg.level, custom: cfg.customPrompt }));
-    P = { results: [r], pageIds: [], cur: 0, level: cfg.level, custom: cfg.customPrompt };
-    view = { type: 'preview' };
-    render();
+    deliver({ results: [r], pageIds: [], cur: 0, level: cfg.level, custom: cfg.customPrompt });
   } catch (e) {
-    view = { type: 'note', rel };
-    render();
+    if (view.type === 'working' || (view.type === 'note' && view.rel === rel && !open)) {
+      view = { type: 'note', rel };
+      render();
+    }
     fail(e);
   }
 }
@@ -938,7 +984,7 @@ api.onProgress((p) => {
 api.onDataChanged(async () => {
   await reload();
   drawKbActions(); // 知識庫那邊確認或放棄了：開著的筆記上的按鈕跟著變
-  if (busy || P || open) return;
+  if (P || open || view.type === 'working') return;
   if (view.type === 'note' && !lib.notes.some((n) => n.rel === view.rel)) view = { type: 'pending' };
   if (view.type !== 'note') render();
 });

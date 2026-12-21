@@ -99,6 +99,23 @@ const ROOT = path.join(__dirname, '..', '..');
       if (!(await notebook.evaluate(() => window.api.listNotes())).addAfterSave) problems.push('「存檔後加入」沒有記住');
     }
 
+    // 整理的時候可以去看別的畫面：側邊欄有「整理中」可以回來；好了不打斷，通知並在側邊欄等著。
+    await sticky.click('.ProseMirror');
+    await sticky.keyboard.type('邊整理邊看別的');
+    await sticky.waitForTimeout(1200);
+    await sticky.click('#btnOrganize');
+    await sticky.click('text=整理這一頁');
+    await notebook.waitForSelector('#workStat', { timeout: 8000 });
+    await notebook.locator('#nav .nav-item', { hasText: '提醒' }).click();
+    await notebook.waitForSelector('#workStat', { state: 'detached', timeout: 3000 }).catch(() => problems.push('整理中不能切到別的畫面'));
+    if (!(await notebook.locator('#nav .nav-item', { hasText: '整理中' }).count())) problems.push('離開整理中的畫面後，側邊欄沒有「整理中」可以回去');
+    await shot(notebook, 'notes-working-away.png');
+    await notebook.waitForSelector('#nav >> text=整理好了，查看結果', { timeout: 20000 }).catch(() => problems.push('在別的畫面時，整理好了沒有出現在側邊欄'));
+    if (await notebook.locator('text=取消，先不整理').count()) problems.push('整理好了不應該把使用者從別的畫面帶走');
+    await notebook.click('#nav >> text=整理好了，查看結果');
+    await notebook.waitForSelector('text=取消，先不整理', { timeout: 5000 }).catch(() => problems.push('按「整理好了，查看結果」沒有打開預覽'));
+    await notebook.click('text=取消，先不整理');
+
     // 取消整理：模型還在想的時候按取消，回到待整理，隨手記的內容還在。
     await sticky.click('.ProseMirror');
     await sticky.keyboard.type('再記一筆');
