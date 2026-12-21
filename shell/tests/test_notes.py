@@ -305,7 +305,7 @@ class OrganizerTest(unittest.TestCase):
         chat, calls = scripted(route, {"週會": "## 上週\n\n- 舊的決議\n\n## 這週\n\n- vpn 帳號下週換\n- 報表 12/20 前交"})
         results = Organizer(store, self.settings, chat).run(store.list_pages(), target={"title": "週會"})["results"]
         self.assertEqual([(r["title"], r["category"], r["isNew"]) for r in results], [("週會", "會議", False)])
-        self.assertIn("title 一律用「週會」", calls[0]["text"])
+        self.assertIn("歸到同一個主題「週會」", calls[0]["text"])
         self.assertIn("vpn 帳號下週換", calls[1]["text"])
         self.assertIn("報表 12/20 前交", calls[1]["text"])
         self.assertEqual(len(calls), 2, "只合併一次")
@@ -315,8 +315,26 @@ class OrganizerTest(unittest.TestCase):
         chat, calls = scripted(route, {"VPN 帳號": "換帳號", "Q1 報表": "交期"})
         results = Organizer(store, self.settings, chat).run(store.list_pages(), target={"category": "會議"})["results"]
         self.assertEqual([(r["title"], r["category"]) for r in results], [("VPN 帳號", "會議"), ("Q1 報表", "會議")])
-        self.assertIn("[會議] 週會", calls[0]["text"])
-        self.assertNotIn("[IT] VPN", calls[0]["text"])
+        self.assertIn("分類「會議」的主題「週會」", calls[0]["text"])
+        self.assertNotIn("主題「VPN」", calls[0]["text"])
+
+    def test_existing_page_is_chosen_by_number_not_by_copying_its_name(self) -> None:
+        """現有頁面用編號選：名稱裡有括號也不會被抄錯而多出一頁；編號不存在時報錯，不默默開新頁。"""
+        store = self.store
+        store.write_note({"title": "[新人 Onboard]簡易觀念與工具連結", "category": "新人 Onboard", "tags": [], "summary": "入門", "md": "舊內容"})
+        page = store.list_pages()[0]
+        write_page(store, page["id"], "燒錄要下特定指令")
+        route = {"groups": [{"existing": 1, "title": "[新人 Onboard] [新人 Onboard]簡易觀念與工具連結", "category": "別的",
+                             "digest": "燒錄", "items": [{"page": page["id"], "text": "燒錄要下特定指令"}]}]}
+        chat, calls = scripted(route, {})
+        groups = Organizer(store, self.settings, chat).route(store.list_pages(), store.list_notes())
+        self.assertEqual([(g["title"], g["category"]) for g in groups], [("[新人 Onboard]簡易觀念與工具連結", "新人 Onboard")])
+        self.assertIn("1. 分類「新人 Onboard」的主題「[新人 Onboard]簡易觀念與工具連結」：入門", calls[0]["text"])
+
+        route["groups"][0]["existing"] = 7
+        chat, calls = scripted(route, {})
+        with self.assertRaisesRegex(ModelError, "編號 7"):
+            Organizer(store, self.settings, chat).route(store.list_pages(), store.list_notes())
 
     def test_route_restores_lost_lines_and_images(self) -> None:
         store = self.store

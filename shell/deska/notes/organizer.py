@@ -52,7 +52,7 @@ LEVEL_RULES = {
 ROUTE_SYSTEM = """你是筆記歸檔助手。使用者工作時在便利貼上隨手記東西，你要判斷每一頁的內容該歸到哪個「主題筆記」。
 
 規則：
-1. 優先歸入「現有主題」，title 必須一字不差照抄。確實無關才建立新主題。
+1. 優先歸入「現有主題」：existing 填那個主題的編號（數字），title 與 category 可以留空，不要抄它的名稱。確實無關才建立新主題：existing 填 null，title 與 category 自己取。
 2. 主題是一個專案、系統、工具、議題或會議系列。不要用日期當主題。
 3. 一頁通常是一個主題。只有當一頁明顯寫了互不相干的事，才把它拆到不同主題。
 4. 不同頁寫的是同一件事，就歸到同一個主題。
@@ -69,7 +69,7 @@ ROUTE_SYSTEM = """你是筆記歸檔助手。使用者工作時在便利貼上�
 10. 使用繁體中文。
 
 只輸出 JSON，不要任何其他文字：
-{"groups":[{"title":"主題名稱","category":"分類","tags":["標籤"],"summary":"…","digest":"…","items":[{"page":"頁面 id","text":"原文片段"}],"images":["圖片檔名"],"reminders":[{"title":"要做的事","date":"YYYY-MM-DD","time":"HH:MM","text":"原文片段"}]}]}"""
+{"groups":[{"existing":現有主題的編號或 null,"title":"主題名稱","category":"分類","tags":["標籤"],"summary":"…","digest":"…","items":[{"page":"頁面 id","text":"原文片段"}],"images":["圖片檔名"],"reminders":[{"title":"要做的事","date":"YYYY-MM-DD","time":"HH:MM","text":"原文片段"}]}]}"""
 
 MERGE_SYSTEM = """你是筆記整理員，負責把使用者的隨手記整理成筆記。你不是顧問，不要給建議。
 
@@ -249,7 +249,9 @@ class Organizer:
 
     def route(self, pages: list[dict[str, Any]], notes: list[dict[str, Any]], wish: str = "") -> list[dict[str, Any]]:
         """頁面 → 主題群組（每個群組帶著要併入的原文與圖片）。"""
-        existing = "\n".join(f"- [{note['category']}] {note['title']}：{note['summary']}" for note in notes) or "（目前沒有任何主題）"
+        # 現有主題用編號讓模型選，不讓它抄名稱：名稱裡有括號或符號時，抄錯一個字就會被當成新主題。
+        existing = "\n".join(f"{number}. 分類「{note['category']}」的主題「{note['title']}」：{note['summary']}"
+                             for number, note in enumerate(notes, 1)) or "（目前沒有任何主題）"
         blocks = []
         texts: dict[str, str] = {}
         originals: dict[str, str] = {}
@@ -280,12 +282,23 @@ class Organizer:
             marked = [name for item in items for name in _IMAGE_MARK.findall(item["text"])]
             images = [name for name in [*marked, *_strings(raw.get("images"))] if name in all_images and name not in used_images]
             images = list(dict.fromkeys(images))
-            if not raw.get("title") or (not items and not images):
+            if not items and not images:
+                continue
+            number = raw.get("existing")
+            if isinstance(number, str) and number.strip().isdigit():
+                number = int(number)
+            if isinstance(number, bool) or not isinstance(number, int):
+                number = None
+            if number is not None and not 1 <= number <= len(notes):
+                raise ModelError(f"AI 把內容歸到編號 {number} 的主題，但現有的主題只有 {len(notes)} 個。請再試一次。")
+            home = notes[number - 1] if number is not None else None
+            title = home["title"] if home else str(raw.get("title") or "").strip()
+            if not title:
                 continue
             used_images.update(images)
             groups.append({
-                "title": str(raw["title"]).strip(),
-                "category": str(raw.get("category") or "未分類").strip(),
+                "title": title,
+                "category": home["category"] if home else str(raw.get("category") or "未分類").strip(),
                 "tags": _strings(raw.get("tags"))[:MAX_TAGS_PER_GROUP],
                 "summary": str(raw.get("summary") or "").strip(),
                 "digest": str(raw.get("digest") or "").strip(),
@@ -433,7 +446,7 @@ class Organizer:
         if want_title:
             home = self.store.find_note(want_title)
             want_category = home["category"] if home else want_category
-            wish = f"所有內容都歸到同一個主題，title 一律用「{want_title}」，不要拆開。"
+            wish = f"所有內容都歸到同一個主題「{want_title}」，不要拆開。"
         elif want_category:
             notes = [note for note in notes if note["category"] == want_category]
             wish = f"category 一律用「{want_category}」。只能歸入上面列出的現有主題，或建立新主題。"
