@@ -305,11 +305,8 @@ class ShellCore:
         self._unread.discard(new_id)
         mode = self.settings.window.after_send
         if from_chat:
+            # 在對話視窗裡追問：人就是要看這段對話，視窗留著。只有從熱鍵的輸入框送出才照設定收起。
             self._chat_session = new_id
-            if mode != AFTER_SEND_STAY:
-                # 追問也一樣縮起，讓使用者回去做自己的事。
-                self.ui.hide(WINDOW_CHAT)
-                self._chat_visible = False
         else:
             self.ui.hide(WINDOW_INPUT)
             if mode == AFTER_SEND_STAY:

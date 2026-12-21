@@ -156,12 +156,12 @@ def test_orb_mode_collapses_on_ask_and_on_follow_up(shell):
     snapshot = api.load_session(session_id)
     assert snapshot["ok"] and "<attachment name=\"a.txt\">" in snapshot["events"][1]["text"]
 
-    # 追問：聊天面板也要縮起，只剩呼吸圖示
+    # 在聊天面板追問：人就是要看這段對話，面板留著，不縮成呼吸圖示，看著的回答也不算未讀
     before = len(ui.events(WINDOW_CHAT, "session-event"))
     assert api.submit({"text": "追問", "sessionId": session_id, "fromChat": True})["ok"]
-    assert WINDOW_CHAT not in ui.visible and WINDOW_ORB in ui.visible
+    assert WINDOW_CHAT in ui.visible and WINDOW_ORB not in ui.visible
     wait_until(lambda: api.get_activity()["running"] == 0)
-    assert api.get_activity()["unread"] == 1
+    assert api.get_activity()["unread"] == 0
     assert core.outbox.flush()
     forwarded = [payload["event"]["type"] for payload in ui.events(WINDOW_CHAT, "session-event")[before:]]
     assert "text.delta" in forwarded and forwarded[-1] == "turn.finished"
