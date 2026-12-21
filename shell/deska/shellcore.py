@@ -881,7 +881,9 @@ class ShellCore:
                 places.append((kbmanager.link_state(kb.target) or {}).get("origin", ""))
         for entry in state["entries"]:
             entry["mounted"] = any(teamdir.same_place(entry["path"], place) for place in places)
-            entry["count"] = len(entry.pop("sources", []))
+            # 檔名交給畫面，搜尋「哪個知識庫收過某份文件」時不用再回來問。
+            entry["files"] = [source["path"] for source in entry.pop("sources", [])]
+            entry["count"] = len(entry["files"])
         return state
 
     def team_set_roots(self, roots: list[str]) -> dict[str, Any]:

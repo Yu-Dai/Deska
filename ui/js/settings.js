@@ -574,19 +574,70 @@
     el('team-refresh').hidden = state.roots.length === 0;
     const ready = state.entries.filter((entry) => entry.ok);
     el('team-count').textContent = state.scanning ? '掃描中…' : state.roots.length > 0 ? `${ready.length} 個知識庫，已加入 ${ready.filter((entry) => entry.mounted).length} 個` : '';
-    el('team-search-field').hidden = ready.length < 4;
+    el('team-search-field').hidden = ready.length === 0;
     drawTeamList();
+  }
+
+  // 模糊比對：每個詞都要對得上才算。分數越高越像（完全包含 3、不分底線連字號 2、差一兩個字母或中文大致相同 1）。
+  function editDistance(a, b, limit) {
+    if (Math.abs(a.length - b.length) > limit) return limit + 1;
+    let row = Array.from({ length: b.length + 1 }, (_, index) => index);
+    for (let i = 1; i <= a.length; i += 1) {
+      const next = [i];
+      for (let j = 1; j <= b.length; j += 1) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      row = next;
+    }
+    return row[b.length];
+  }
+  const compact = (text) => text.replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+  function wordScore(word, text, squeezed, tokens) {
+    if (text.includes(word)) return 3;
+    const tight = compact(word);
+    if (!tight) return 0;
+    if (squeezed.includes(tight)) return 2;
+    if (/^[a-z0-9]+$/.test(tight)) {
+      if (tight.length < 4) return 0;
+      const limit = tight.length >= 8 ? 2 : 1;
+      // 打到一半也算：拿檔名裡每個詞的前段來比。
+      return tokens.some((token) => editDistance(tight, token, limit) <= limit || (token.length > tight.length && editDistance(tight, token.slice(0, tight.length), limit) <= limit)) ? 1 : 0;
+    }
+    if (tight.length < 3) return 0;
+    let same = 0;
+    for (let index = 0; index < tight.length - 1; index += 1) if (squeezed.includes(tight.slice(index, index + 2))) same += 1;
+    return same / (tight.length - 1) >= 0.5 ? 1 : 0;
+  }
+  function fuzzyScore(words, source) {
+    const text = source.toLowerCase();
+    const squeezed = compact(text);
+    const tokens = text.split(/[^a-z0-9]+/).filter(Boolean);
+    let total = 0;
+    for (const word of words) {
+      const score = wordScore(word, text, squeezed, tokens);
+      if (score === 0) return 0;
+      total += score;
+    }
+    return total;
   }
 
   function drawTeamList() {
     const list = el('team-list');
     list.textContent = '';
     const words = el('team-search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const shown = team.entries.filter((entry) => {
-      const text = [entry.title, entry.name, entry.description, entry.owner, entry.category, entry.path].join(' ').toLowerCase();
-      return words.every((word) => text.includes(word));
-    });
-    if (words.length > 0 && shown.length === 0) list.appendChild(node('li', 'kb-item muted', '沒有符合的知識庫。'));
+    // 搜尋同時比知識庫本身（名稱、說明…）和它入庫過的檔名；檔名有對到的列在那一筆底下，最像的排前面。
+    const hits = new Map();
+    let shown = team.entries;
+    if (words.length > 0) {
+      const ranked = [];
+      team.entries.forEach((entry) => {
+        const own = fuzzyScore(words, [entry.title, entry.name, entry.description, entry.owner, entry.category, entry.path].join(' '));
+        const files = (entry.files || []).map((file) => ({ file, score: fuzzyScore(words, file) })).filter((item) => item.score > 0).sort((a, b) => b.score - a.score);
+        if (own === 0 && files.length === 0) return;
+        hits.set(entry, files.map((item) => item.file));
+        ranked.push({ entry, score: Math.max(own, files.length > 0 ? files[0].score : 0) });
+      });
+      shown = ranked.sort((a, b) => b.score - a.score).map((item) => item.entry);
+    }
+    if (words.length > 0 && shown.length === 0) list.appendChild(node('li', 'kb-item muted', '沒有符合的知識庫，也沒有哪個知識庫收過檔名相近的文件。'));
     shown.forEach((entry) => {
       const item = node('li', 'kb-item');
       const main = node('div', 'kb-main');
@@ -621,6 +672,16 @@
         view.type = 'button';
         view.addEventListener('click', () => DeskaSources.open(entry.path, entry.title || entry.name, 'team_sources'));
         line.appendChild(view);
+      }
+      const found = hits.get(entry) || [];
+      if (found.length > 0) {
+        const box = node('div', 'stack');
+        box.appendChild(node('span', 'hint', `收過 ${found.length} 份檔名相近的文件：`));
+        const names = node('ul', 'team-hits mono');
+        found.slice(0, 5).forEach((file) => names.appendChild(node('li', '', file)));
+        box.appendChild(names);
+        if (found.length > 5) box.appendChild(node('span', 'hint', `還有 ${found.length - 5} 份，按「查看來源」看全部。`));
+        main.appendChild(box);
       }
       main.append(line, node('span', 'kb-path mono', entry.path));
       if (!entry.mounted) {

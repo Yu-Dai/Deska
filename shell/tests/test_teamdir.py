@@ -135,6 +135,7 @@ def test_add_window_warns_when_a_file_is_already_in_a_team_knowledge_base(shared
         time.sleep(0.05)
     listed = {entry["name"]: entry for entry in api.team_state()["entries"]}
     assert set(listed) == {"uart-driver", "touch-fw"} and not listed["uart-driver"]["mounted"] and listed["uart-driver"]["count"] == 2
+    assert listed["uart-driver"]["files"] == ["notes.md", "uart_spec_V2_20261006.md"]
     assert [item["path"] for item in api.team_sources(listed["uart-driver"]["path"])["sources"]] == ["notes.md", "uart_spec_V2_20261006.md"]
     assert [item["name"] for item in api.kb_similar({"name": "uart-notes", "title": "", "description": "", "category": ""})["similar"]] == ["uart-driver"]
 

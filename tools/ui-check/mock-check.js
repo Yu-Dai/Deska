@@ -248,6 +248,18 @@ const server = http.createServer((req, res) => {
   if (await s.locator('#team-list >> text=信任這個位置').count() !== 1) problems.push('讀不到的知識庫要有「信任這個位置」');
   await s.locator('#team-list').scrollIntoViewIfNeeded();
   await s.screenshot({ path: path.join(out, 'settings-team.png') });
+  // 搜尋入庫過的檔名：不分大小寫與底線，打錯一個字母也找得到；沒有的要說沒有
+  const searchTeam = async (text) => { await s.fill('#team-search', text); await s.waitForTimeout(150); return s.locator('#team-list').innerText(); };
+  let hitText = await searchTeam('uart console');
+  if (!hitText.includes('boot/UART_Console_Setup_V3.md') || hitText.includes('DB1 UART 範例知識庫')) problems.push('用檔名搜尋沒有找到收過那份文件的知識庫：' + hitText);
+  hitText = await searchTeam('regster');
+  if (!hitText.includes('uart-register-map.md') || hitText.includes('BSP 開機流程筆記')) problems.push('打錯一個字母時應該還是找得到檔名：' + hitText);
+  hitText = await searchTeam('uart');
+  if (!hitText.includes('收過 2 份檔名相近的文件') || !hitText.includes('收過 1 份檔名相近的文件')) problems.push('搜尋 uart 應該列出兩個知識庫各收過哪些：' + hitText);
+  await s.locator('#team-search').scrollIntoViewIfNeeded();
+  await s.screenshot({ path: path.join(out, 'settings-team-search.png') });
+  if (!(await searchTeam('zigbee')).includes('沒有符合的知識庫')) problems.push('找不到時要說明');
+  await searchTeam('');
   await s.click('#team-list >> text=信任這個位置'); await s.waitForTimeout(300);
   if (!(await s.locator('#team-list').innerText()).includes('PMIC 規格整理')) problems.push('信任之後沒有顯示那個知識庫的內容');
   await s.fill('#team-root', 'D:\\share\\other'); await s.click('#team-add'); await s.waitForTimeout(300);

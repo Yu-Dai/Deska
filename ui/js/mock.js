@@ -72,8 +72,8 @@
     },
   };
   const TEAM_ENTRIES = [
-    { ok: true, path: '\\\\fileserver\\team-kb\\bsp\\bsp-notes.git', name: 'bsp-notes', title: 'BSP 開機流程筆記', description: '各平台 bring-up 的步驟、常見問題與量測紀錄。', owner: 'kevin', category: '韌體', count: 18, pages: 46, last: '2026-12-10', mounted: true, problem: '', untrusted: false },
-    { ok: true, path: '\\\\fileserver\\team-kb\\db1-uart.git', name: 'db1-uart', title: 'DB1 UART 範例知識庫', description: 'DB1 平台 UART 的暫存器、時序與除錯筆記。', owner: 'kevin', category: '韌體', count: 2, pages: 7, last: '2026-11-03', mounted: false, problem: '', untrusted: false },
+    { ok: true, path: '\\\\fileserver\\team-kb\\bsp\\bsp-notes.git', name: 'bsp-notes', title: 'BSP 開機流程筆記', description: '各平台 bring-up 的步驟、常見問題與量測紀錄。', owner: 'kevin', category: '韌體', count: 18, pages: 46, last: '2026-12-10', files: ['bringup-checklist.md', 'boot/UART_Console_Setup_V3.md', 'boot/pmic-sequence.md'], mounted: true, problem: '', untrusted: false },
+    { ok: true, path: '\\\\fileserver\\team-kb\\db1-uart.git', name: 'db1-uart', title: 'DB1 UART 範例知識庫', description: 'DB1 平台 UART 的暫存器、時序與除錯筆記。', owner: 'kevin', category: '韌體', count: 2, pages: 7, last: '2026-11-03', files: ['uart-timing.md', 'uart-register-map.md'], mounted: false, problem: '', untrusted: false },
     { ok: false, path: '\\\\fileserver\\team-kb\\pmic-spec.git', name: '', title: '', description: '', owner: '', category: '', count: 0, pages: 0, last: '', mounted: false, problem: '這個位置是別人建立的，git 還不信任它，所以讀不到內容。', untrusted: true },
   ];
   const teamState = { ok: true, roots: ['\\\\fileserver\\team-kb'], entries: TEAM_ENTRIES.slice(), problems: [], scanning: false, scannedAt: 1 };
