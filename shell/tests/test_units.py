@@ -94,3 +94,35 @@ def test_parse_mount_list():
 def test_preview_strips_markdown():
     assert preview_of("## 標題\n**重點** 在 `reg`\n```c\nint x;\n```") == "標題 重點 在 reg"
     assert preview_of("字" * 300).endswith("…")
+
+
+def test_images_the_knowledge_base_does_not_accept_are_converted_or_dropped(tmp_path):
+    """Office 文件取出來的 EMF、BMP 這類圖片留在 raw/ 會讓 kb ingest commit 整批被擋：先轉成 PNG，轉不了的拿掉並留說明。"""
+    from PIL import Image
+
+    from deska import converter
+
+    assets = tmp_path / "sub" / "spec_assets"
+    assets.mkdir(parents=True)
+    Image.new("RGB", (4, 4), "red").save(assets / "img-001.bmp")
+    Image.new("RGB", (4, 4), "blue").save(assets / "img-002.png")
+    (assets / "img-003.emf").write_bytes(b"\x01\x00\x00\x00not really an emf\x00\x00")
+    document = tmp_path / "sub" / "spec.md"
+    document.write_text("# 規格\n\n![圖一](spec_assets/img-001.bmp)\n\n![](spec_assets/img-002.png)\n\n![流程](spec_assets/img-003.emf)\n", encoding="utf-8")
+
+    messages = converter.usable_images(tmp_path)
+    assert sorted(path.name for path in assets.iterdir()) == ["img-001.png", "img-002.png"]
+    text = document.read_text(encoding="utf-8")
+    assert "![圖一](spec_assets/img-001.png)" in text and "![](spec_assets/img-002.png)" in text
+    assert "img-003" not in text and "原文件這裡有一張 .emf 的圖" in text
+    assert messages[0].startswith("[提醒] 有 1 張圖片") and "img-003.emf 無法轉成 PNG" in messages[1]
+    assert converter.usable_images(tmp_path) == [], "處理過就不再動"
+
+
+def test_commit_errors_that_only_point_at_raw_files_are_not_sent_to_the_model():
+    from deska.ingest import _only_raw_errors
+
+    raw = "[錯誤] raw/A_assets/img-001.emf：這個檔案是二進位內容，不是文字檔\n  正確寫法：…\n  下一步：修正後再執行：kb ingest commit\n[錯誤] raw/A_assets/img-002.emf：這個檔案是二進位內容，不是文字檔"
+    assert _only_raw_errors(raw)
+    assert not _only_raw_errors(raw + "\n[錯誤] wiki/uart/baud.md：缺少 summary")
+    assert not _only_raw_errors("commit 完成")

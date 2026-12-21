@@ -12,7 +12,9 @@ import contextlib
 import importlib
 import io
 import json
+import logging
 import os
+import re
 import shutil
 import sys
 import threading
@@ -21,6 +23,8 @@ from pathlib import Path
 
 from . import paths
 from .settings import ModelSettings
+
+log = logging.getLogger(__name__)
 
 MODE_FAST = "fast"
 MODE_PRECISE = "precise"
@@ -246,9 +250,70 @@ def prepare(items: list[Item], work_dir: Path, mode: str, model: ModelSettings) 
             shutil.move(str(assets), (out / name).parent / assets.name)
         prepared.sources.append(name)
         prepared.origins[name] = str(item.source)
-    # 轉檔產生的圖片與資料夾裡帶進來的圖片，都在這裡一起檢查大小。
+    # 轉檔產生的圖片與資料夾裡帶進來的圖片，都在這裡一起檢查格式與大小。
+    prepared.messages += usable_images(out)
     prepared.messages += shrink_images(out)
     return prepared
+
+
+# ---- 圖片格式 ----
+# Office 文件裡常有 EMF、WMF、TIFF、BMP 這類圖片，轉檔時會原樣取出來放在「檔名_assets」資料夾。
+# 知識庫只收 IMAGE_EXTENSIONS 那幾種：其他的留在 raw/ 會被當成「二進位檔」，kb ingest commit 整個擋下，
+# 連同一批的其他文件也過不了，而模型沒有辦法處理檔案。所以放進知識庫之前先轉成 PNG；
+# 轉不了的拿掉，並在文件裡原本的位置留一句說明。處理的是暫存區裡的複本。
+
+_ASSET_FOLDER_SUFFIX = "_assets"
+_VECTOR_DPI = 144   # EMF、WMF 是向量圖，預設的 72 dpi 畫出來字太小
+
+
+def _to_png(path: Path) -> Path:
+    """把一張圖片另存成同名的 PNG，回傳新檔案。做不到時丟出例外。"""
+    from PIL import Image
+
+    with Image.open(path) as opened:
+        try:
+            opened.load(dpi=_VECTOR_DPI)   # 只有向量格式收這個參數
+        except TypeError:
+            opened.load()
+        image = opened.convert("RGBA" if opened.mode in ("RGBA", "LA", "P") else "RGB")
+    target = path.with_suffix(".png")
+    number = 1
+    while target.exists():
+        number += 1
+        target = path.with_name(f"{path.stem}-{number}.png")
+    image.save(target, format="PNG", optimize=True)
+    return target
+
+
+def usable_images(folder: Path) -> list[str]:
+    """把 folder 底下轉檔產生的圖片資料夾裡、知識庫不收的格式轉成 PNG，引用它的文件一起改。回傳要給使用者看的訊息。"""
+    messages, converted = [], 0
+    for assets in sorted(path for path in folder.rglob(f"*{_ASSET_FOLDER_SUFFIX}") if path.is_dir()):
+        document = assets.with_name(assets.name[: -len(_ASSET_FOLDER_SUFFIX)] + ".md")
+        strange = [path for path in sorted(assets.iterdir()) if path.is_file() and path.suffix.lower() not in IMAGE_EXTENSIONS]
+        if not strange:
+            continue
+        text = document.read_text(encoding="utf-8") if document.is_file() else ""
+        for path in strange:
+            link = f"{assets.name}/{path.name}"
+            try:
+                replacement = _to_png(path)
+            except Exception as err:  # noqa: BLE001 - 這一張轉不了就拿掉並告訴使用者，其他照常處理
+                log.info("converter: %s 轉成 PNG 沒有成功：%s", path, err)
+                note = f"（原文件這裡有一張 {path.suffix.lower() or '未知格式'} 的圖，無法轉成知識庫可用的格式，沒有帶進來）"
+                text = re.sub(r"!\[[^\]\n]*\]\(" + re.escape(link) + r"\)", note, text)
+                messages.append(f"[警告] {document.name} 裡的圖片 {path.name} 無法轉成 PNG（{err}），這張圖沒有帶進知識庫，文件裡原本的位置留了一句說明")
+            else:
+                text = text.replace(f"({link})", f"({assets.name}/{replacement.name})")
+                converted += 1
+            path.unlink()
+        if document.is_file():
+            document.write_text(text, encoding="utf-8")
+        if not any(assets.iterdir()):
+            assets.rmdir()
+    if converted:
+        messages.insert(0, f"[提醒] 有 {converted} 張圖片是知識庫不收的格式（例如 EMF、WMF、TIFF），已轉成 PNG。原始檔案沒有被修改")
+    return messages
 
 
 # ---- 圖片大小 ----

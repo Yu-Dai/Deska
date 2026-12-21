@@ -105,6 +105,7 @@ FINISH_REASONS = {
     "timeout": "超過時間上限",
     "token_budget": "用量達到上限",
     "error": "模型端發生錯誤",
+    "raw_rejected": "頁面寫好了，但 raw/ 裡有知識庫不接受的檔案，kb ingest commit 沒有通過。這不是改頁面能解決的，所以沒有交給模型修正",
     "commit_rejected": f"頁面寫好了，但沒有通過 kb ingest commit 的檢查（另開對話修正了 {FIX_ROUNDS} 次，仍然沒有通過）",
     "early_commit": "接力整理時，模型還沒讀完全部內容就執行了 kb ingest commit",
 }
@@ -185,6 +186,12 @@ class Job:
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def _only_raw_errors(output: str) -> bool:
+    """kb ingest commit 的錯誤是不是全都指向 raw/ 裡的檔案（格式、編碼）。模型只能改頁面，這種它修不了。"""
+    errors = [line.strip() for line in output.splitlines() if line.strip().startswith("[錯誤]")]
+    return bool(errors) and all(line.startswith("[錯誤] raw/") for line in errors)
 
 
 class IngestError(Exception):
@@ -1257,6 +1264,8 @@ class IngestManager:
         raw_dir = Path(root) / "raw"
         raw_dir.mkdir(exist_ok=True)
         # 每次都整份放進去：重試或繼續時，上次清掉的檔案（失敗的來源、還沒用到的圖片）會補回來。
+        # 較早版本準備的工作裡可能還有知識庫不收的圖片格式，重試前在這裡補轉。
+        converter.usable_images(paths.ingest_dir() / "work" / job.id / "raw")
         shutil.copytree(paths.ingest_dir() / "work" / job.id / "raw", raw_dir, dirs_exist_ok=True)
         # 已經整理完的來源檔要維持 commit 時的樣子：kb 在整理時會改寫裡面的圖片路徑，
         # 被上一行用原始版本蓋掉的話，kb 會認為「已處理的來源被修改」而拒絕之後的 commit，重試就永遠不會成功。
@@ -1604,8 +1613,12 @@ class IngestManager:
                 elif reason != "done":
                     trouble = self._last_trouble.pop(seat.key, "") or trouble
             # 頁面寫好了但檢查沒過：每次開一段全新的短對話修，只附錯誤訊息與問題頁面。
+            raw_blocked = bool(output) and reason == "done" and _only_raw_errors(output)
+            if raw_blocked:
+                log.info("ingest: [%s] kb ingest commit 沒通過，原因都在 raw/ 的檔案，模型改不了，不交給模型修正", seat.worker.get("label", ""))
+                trouble = f"執行 kb ingest commit\n{output[-TROUBLE_CHARS:]}"
             for attempt in range(1, FIX_ROUNDS + 1):
-                if not output or reason != "done" or not self._in_progress(seat.root):
+                if raw_blocked or not output or reason != "done" or not self._in_progress(seat.root):
                     break
                 log.info("ingest: [%s] kb ingest commit 沒通過，另開對話修正第 %d 次（最多 %d 次）", seat.worker.get("label", ""), attempt, FIX_ROUNDS)
                 self._phase(job, seat.worker, f"修正中（第 {attempt}/{FIX_ROUNDS} 次）", result.name)
@@ -1625,7 +1638,7 @@ class IngestManager:
                 if output:
                     trouble = f"執行 kb ingest commit\n{output[-TROUBLE_CHARS:]}"
             if output and reason == "done":
-                reason = "commit_rejected"
+                reason = "raw_rejected" if raw_blocked else "commit_rejected"
         after = self._head(seat.root)
         if self._in_progress(seat.root) or after == before:
             # 沒寫完：把草稿還原成乾淨的狀態，這份來源算失敗，同一組的其他來源照常進行。

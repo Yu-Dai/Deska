@@ -1867,3 +1867,25 @@ def test_merge_without_overlap_needs_no_model_and_failed_merge_leaves_nothing(la
     assert job["state"] == STATE_READY and job["merge_items"] == [] and len(fake.requests) == asked, job
     assert manager.merge(job["id"])[0]
     assert "乙的時序說明" in (kb_root / "wiki" / "uart" / "baud.md").read_text(encoding="utf-8")
+
+
+def test_commit_blocked_by_a_file_in_raw_is_reported_without_asking_the_model_to_fix_it(lab, monkeypatch):
+    """raw/ 裡有知識庫不收的檔案時，改頁面解決不了：直接說明原因，不讓模型空轉幾輪。"""
+    from deska import converter
+
+    kb_root, source, make = lab
+
+    def leave_binary(folder):
+        (folder / "other_assets").mkdir(exist_ok=True)
+        (folder / "other_assets" / "img-001.emf").write_bytes(b"\x01\x00\x00\x00emf\x00\x00")
+        return []
+
+    monkeypatch.setattr(converter, "usable_images", lambda folder: [])   # 模擬沒有先處理掉的情況
+    monkeypatch.setattr(converter, "shrink_images", leave_binary)
+    manager, fake, _ = make(good_model)
+    job = wait_for(manager, manager.submit([str(source)], str(kb_root), "fast").id)
+    item = sources_of(job)[0]
+    assert job["state"] == STATE_FAILED and not item["ok"], job
+    assert "沒有交給模型修正" in item["error"] and "img-001.emf" in item["error"], item["error"]
+    tasks = [first_user_text(request["body"]) for request in fake.requests]
+    assert all(is_author(task) for task in tasks), f"不應該另開修正的對話：{[task[:30] for task in tasks]}"
