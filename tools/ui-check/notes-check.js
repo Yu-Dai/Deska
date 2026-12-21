@@ -129,6 +129,26 @@ const ROOT = path.join(__dirname, '..', '..');
     if (!(await notebook.locator('.toast').last().innerText()).includes('已取消整理')) problems.push('取消後沒有提示');
     if (!JSON.parse(fs.readFileSync(path.join(info.notes, 'pages.json'), 'utf8')).some((p) => p.md.includes('再記一筆'))) problems.push('取消後隨手記的內容不見了');
 
+    // 待整理一次看一頁，用左右按鈕或左右鍵換頁。
+    await sticky.click('#btnAdd');
+    await sticky.click('.ProseMirror');
+    await sticky.keyboard.type('第二頁的內容');
+    await sticky.waitForTimeout(1200);
+    await notebook.locator('#nav .nav-item', { hasText: '待整理的隨手記' }).click();
+    await notebook.waitForSelector('#pendAt', { timeout: 5000 }).catch(() => problems.push('待整理沒有換頁的按鈕'));
+    const total = Number((await notebook.locator('#pendAt').innerText()).split('/')[1]);
+    if (!(total >= 2)) problems.push('待整理應該至少有兩頁：' + total);
+    if (await notebook.locator('.pend-card').count() !== 1) problems.push('待整理一次只應該顯示一頁');
+    await notebook.evaluate(() => { document.querySelector('#pendPrev').disabled || document.querySelector('#pendPrev').click(); });
+    for (let i = 0; i < total; i += 1) await notebook.keyboard.press('ArrowLeft');
+    if ((await notebook.locator('#pendAt').innerText()) !== `1 / ${total}`) problems.push('按左鍵沒有回到第一頁');
+    if (!(await notebook.locator('#pendPrev').isDisabled())) problems.push('第一頁的「上一頁」應該不能按');
+    for (let i = 1; i < total; i += 1) await notebook.click('#pendNext');
+    if ((await notebook.locator('#pendAt').innerText()) !== `${total} / ${total}`) problems.push('按下一頁沒有到最後一頁');
+    if (!(await notebook.locator('.pend-card').innerText()).includes('第二頁的內容')) problems.push('最後一頁應該是剛寫的那一頁');
+    if (!(await notebook.locator('#pendNext').isDisabled())) problems.push('最後一頁的「下一頁」應該不能按');
+    await shot(notebook, 'notes-pending-page.png');
+
     // 提醒視窗：加一筆已經到期的。
     const alert = await open('alert', info.base + '/notes/alert.html', { width: 380, height: 300 });
     await alert.evaluate(() => window.api.addReminder({ title: '交週報', due: '2020-01-01T09:00' }));

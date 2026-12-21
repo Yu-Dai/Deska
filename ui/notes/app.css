@@ -226,6 +226,11 @@ body.alert .sticky-bar { padding-left: 10px; gap: 6px; }
 
 /* 待整理清單裡的隨手記內容 */
 .card .note-view { margin-top: 4px; }
+.pend-card { min-height: 260px; }
+.pend-card .card-head { padding-bottom: 8px; border-bottom: 1px solid var(--line); margin-bottom: 8px; color: var(--ink-2); }
+.pend-pager { display: inline-flex; align-items: center; gap: 2px; margin-left: -6px; }
+.pend-pager .iconbtn .icon { width: 16px; height: 16px; }
+.pager-at { min-width: 48px; text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--ink); }
 .topbar .btn .icon { width: 15px; height: 15px; }
 
 /* 整理結果下方：要加入的提醒 */

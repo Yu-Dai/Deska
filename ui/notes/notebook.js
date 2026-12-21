@@ -325,6 +325,9 @@ function render() {
 }
 
 // ---------- 待整理 ----------
+let pendingPageId = null; // 目前看的是哪一頁
+let pendingAt = 0;        // 它在清單裡第幾個：那一頁整理掉之後，停在原本的位置
+let pendingTurn = null;
 function renderPending() {
   const list = pending();
   if (!list.length) {
@@ -333,14 +336,27 @@ function renderPending() {
       body: center(el('h2', { textContent: '目前沒有待整理的內容' }), el('p', { textContent: `按 ${cfg.hotkey || '快捷鍵'} 叫出隨手記，想到什麼就寫。寫完回到這裡，或直接在隨手記上按「整理」。` })),
     });
   }
-  const box = el('div', { class: 'listing' });
-  list.forEach((p) => {
-    const card = el('div', { class: 'card' },
-      el('div', { class: 'card-head' }, el('span', { class: 'grow', textContent: `第 ${lib.pages.indexOf(p) + 1} 頁` }), el('button', { class: 'btn btn-sm', textContent: '只整理這一頁', onclick: () => startOrganize({ scope: 'page', pageId: p.id }) })),
-      renderNoteMd(p.md, lib.dataDir)
-    );
-    box.append(card);
-  });
+  // 和隨手記一樣一次看一頁，用左右按鈕（或鍵盤的左右鍵）換頁。記的是頁的代號：清單變了還是停在同一頁。
+  let at = list.findIndex((p) => p.id === pendingPageId);
+  if (at < 0) at = Math.min(Math.max(pendingAt, 0), list.length - 1);
+  const p = list[at];
+  pendingPageId = p.id;
+  pendingAt = at;
+  const turn = (step) => {
+    const next = list[at + step];
+    if (!next) return;
+    pendingPageId = next.id;
+    render();
+  };
+  pendingTurn = turn;
+  const pager = el('div', { class: 'pend-pager', role: 'group', 'aria-label': '換頁' },
+    el('button', { class: 'iconbtn', id: 'pendPrev', 'aria-label': '上一頁', 'data-tip': '上一頁 ←', html: icon('left'), disabled: at === 0, onclick: () => turn(-1) }),
+    el('span', { class: 'pager-at', id: 'pendAt', 'aria-live': 'polite', textContent: `${at + 1} / ${list.length}` }),
+    el('button', { class: 'iconbtn', id: 'pendNext', 'aria-label': '下一頁', 'data-tip': '下一頁 →', html: icon('right'), disabled: at === list.length - 1, onclick: () => turn(1) }));
+  const box = el('div', { class: 'listing' },
+    el('div', { class: 'card pend-card' },
+      el('div', { class: 'card-head' }, pager, el('span', { class: 'grow' }), el('button', { class: 'btn btn-sm', textContent: '只整理這一頁', onclick: () => startOrganize({ scope: 'page', pageId: p.id }) })),
+      renderNoteMd(p.md, lib.dataDir)));
   frame({
     title: '待整理的隨手記',
     meta: `${list.length} 頁`,
@@ -962,6 +978,12 @@ document.addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.key === '\\') {
     e.preventDefault();
     setCollapsed(!collapsed());
+  }
+  // 待整理：左右鍵換頁（正在打字、開著選單或對話框時不搶）
+  if (view.type === 'pending' && pendingTurn && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.ctrlKey && !e.altKey && !e.metaKey
+    && !e.target.closest?.('input, textarea, select, [contenteditable="true"], [role="menu"], dialog')) {
+    e.preventDefault();
+    pendingTurn(e.key === 'ArrowLeft' ? -1 : 1);
   }
 });
 addEventListener('blur', flush);
