@@ -501,6 +501,18 @@ class ShellCore:
     def ingest_action(self, action: str, job_id: str, name: str = "") -> dict[str, Any]:
         if action == "retry_source":
             ok, message = self.ingest.retry_source(job_id, name)
+        elif action in ("rescue_start", "rescue_open"):
+            ok, message = self.ingest.rescue_start(job_id, name) if action == "rescue_start" else (True, "")
+            folder = next((job["rescue"].get("folder", "") for job in self.ingest.jobs() if job["id"] == job_id), "")
+            if ok and folder and os.path.isdir(folder):
+                if hasattr(os, "startfile"):
+                    os.startfile(folder)  # noqa: S606 - 這筆入庫工作自己的工作區
+                else:
+                    message = (message + "\n" if message else "") + f"這台電腦沒辦法直接開啟資料夾，請自己開啟：{folder}"
+        elif action == "rescue_commit":
+            ok, message = self.ingest.rescue_commit(job_id)
+        elif action == "rescue_cancel":
+            ok, message = self.ingest.rescue_cancel(job_id)
         elif action == "stop":
             ok, message = self.ingest.stop(job_id)
         elif action in ("resume", "retry"):

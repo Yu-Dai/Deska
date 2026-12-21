@@ -142,6 +142,31 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
     return Boolean(known && known.target === selectedTarget && ['text', 'convert'].includes(item.kind) && known.names.has(rawName(item)));
   }
 
+  // ---- 手動處理沒成功的來源 ----
+  // 顯示檢查擋下的原因、要改的檔案在哪裡。改完按「再檢查並提交」，跑的是和模型一樣的檢查。
+  function rescuePanel(job) {
+    const info = job.rescue;
+    const box = node('div', 'rescue');
+    box.appendChild(node('h4', '', `手動處理中：${info.name}`));
+    box.appendChild(node('p', 'muted', '模型寫的頁面已經放在下面的資料夾。用你慣用的編輯器照「檢查擋下的原因」修改、存檔，再按「再檢查並提交」。通過檢查後這份來源就算完成，接著照常確認合併。'));
+    const where = node('div', 'row');
+    where.append(node('span', 'muted', '資料夾'), node('span', 'mono rescue-path', info.folder));
+    box.appendChild(where);
+    if (info.pages && info.pages.length > 0) box.appendChild(node('p', 'item-note mono', '這份來源的頁面：' + info.pages.join('、')));
+    box.appendChild(node('div', 'rescue-label', '檢查擋下的原因'));
+    box.appendChild(node('pre', 'log', info.error || '（沒有訊息）'));
+    const run = (action) => async () => {
+      const result = await Deska.call('ingest_action', action, job.id, info.name);
+      if (result.message) SAM.toast(result.message, result.ok ? 6000 : 12000);
+      panelCache.delete(job.id);
+      render(result.state);
+    };
+    const row = node('div', 'row');
+    row.append(button('btn btn-primary', '再檢查並提交', run('rescue_commit')), button('btn btn-secondary', '開啟資料夾', run('rescue_open')), button('btn btn-ghost', '先不處理', run('rescue_cancel')));
+    box.appendChild(row);
+    return box;
+  }
+
   // ---- 轉檔方式 ----
 
   function renderMode(state) {
@@ -286,7 +311,8 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
           if (pages.length > 0) row.appendChild(node('span', 'item-note mono', pages.join('、')));
           if (source.merged.length > 0) row.appendChild(node('span', 'item-note', `和其他來源寫到同一頁，已合成一頁：${source.merged.join('、')}`));
           if (source.error) row.appendChild(node('span', 'item-note', source.error));
-          if (!source.ok && source.kind === 'source' && ['working', 'ready', 'failed'].includes(job.state)) {
+          const rescuing = job.rescue && job.rescue.name;
+          if (!source.ok && source.kind === 'source' && ['working', 'ready', 'failed', 'stopped'].includes(job.state) && !rescuing) {
             // 只重試這一份：工作還在進行時排回佇列，有空位就開始，不用等其他的做完。
             const retry = button('btn btn-secondary btn-sm', '重試這一份', async () => {
               const result = await Deska.call('ingest_action', 'retry_source', job.id, source.name);
@@ -294,8 +320,18 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
               render(result.state);
             });
             const holder = node('div', 'row');
-            holder.appendChild(retry);
-            row.appendChild(holder);
+            if (job.state !== 'stopped') holder.appendChild(retry);
+            if (source.rescue && job.state !== 'working') {
+              // 模型寫的頁面有留著：自己改完再跑同一個檢查，不用整份重來。
+              const rescue = button('btn btn-secondary btn-sm', '手動處理', async () => {
+                const result = await Deska.call('ingest_action', 'rescue_start', job.id, source.name);
+                if (result.message) SAM.toast(result.message, result.ok ? 8000 : 12000);
+                render(result.state);
+              });
+              rescue.title = '把模型寫到一半的頁面放回工作區，用你的編輯器改，再檢查提交';
+              holder.appendChild(rescue);
+            }
+            if (holder.childNodes.length > 0) row.appendChild(holder);
           }
           sources.appendChild(row);
         }
@@ -339,11 +375,15 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
         if (result.message) SAM.toast(result.message, result.ok ? 5000 : 12000);
         render(result.state);
       };
+      if (job.rescue && job.rescue.name) body.appendChild(rescuePanel(job));
       const actions = node('div', 'row');
       const failedSources = job.sources.filter((source) => !source.ok).length;
       const mergeable = job.sources.some((source) => source.ok);
       const discardLabel = job.merge ? '放棄這次合併' : job.remove ? '放棄這次移除' : '放棄這次入庫';
-      if (['queued', 'converting', 'working'].includes(job.state)) {
+      if (job.rescue && job.rescue.name) {
+        // 手動處理期間，合併、重試、繼續都先收起來：工作區裡有改到一半的頁面。要整筆不要了可以放棄。
+        actions.appendChild(button('btn btn-danger', discardLabel, act('discard')));
+      } else if (['queued', 'converting', 'working'].includes(job.state)) {
         actions.appendChild(button('btn btn-secondary btn-sm', '停止', act('stop')));
       } else if (job.state === 'ready' && job.auto_merge) {
         // 只動到程式能確定的部分（沒有交給模型改頁面）：使用者已經輸入檔名確認過，直接合併，不再問一次。

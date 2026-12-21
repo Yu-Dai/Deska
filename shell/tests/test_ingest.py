@@ -1960,3 +1960,82 @@ def test_how_many_pictures_at_once_is_chosen_when_adding_and_remembered(lab, tmp
         core.ingest.stop_all()
         core.shutdown()
         threading.Thread(target=slow.close, daemon=True).start()
+
+
+def test_source_the_model_could_not_get_past_the_check_can_be_finished_by_hand(lab, tmp_path):
+    """模型修了幾次都沒通過檢查：它寫的頁面有留著，可以手動處理——頁面放回工作區，自己改，再跑同一個檢查；通過才算完成，然後照常合併。"""
+    kb_root, source, make = lab
+    other = note(tmp_path, "beta")
+
+    def stubborn(body, index):
+        task = first_user_text(body)
+        if (not is_author(task) and "kb ingest commit 沒有通過" not in task) or task.split("`raw/")[1].split(".md`")[0] != "baud":
+            return good_model(body, index)
+        # baud 這一份：永遠少一個段落，也不 commit
+        bad = PAGE.format(stem="baud").replace("## 相關頁面", "## 相關")
+        return {"tool_calls": [{"name": "write_page", "arguments": {"path": "wiki/uart/baud.md", "content": bad}}]} if tool_results(body) == 0 else {"text": "做完了。"}
+
+    manager, _, _ = make(stubborn)
+    job = wait_for(manager, manager.submit([str(source), str(other)], str(kb_root), "fast").id)
+    assert job["state"] == STATE_READY, job
+    failed = next(item for item in sources_of(job) if item["name"] == "baud.md")
+    assert not failed["ok"] and failed["rescue"] and "相關頁面" in failed["error"], failed
+    assert not next(item for item in sources_of(job) if item["name"] == "beta.md")["rescue"]
+
+    # 開始手動處理：模型寫的那一頁回到工作區，畫面拿得到資料夾與擋下的原因
+    ok, message = manager.rescue_start(job["id"], "baud.md")
+    assert ok, message
+    rescue = wait_for(manager, job["id"])["rescue"]
+    page = Path(rescue["folder"]) / "uart" / "baud.md"
+    assert rescue["name"] == "baud.md" and rescue["pages"] == ["wiki/uart/baud.md"] and "相關頁面" in rescue["error"]
+    assert "## 相關\n" in page.read_text(encoding="utf-8")
+    # 處理期間不能合併、重試，這個知識庫也不收新的工作
+    assert manager.merge(job["id"]) == (False, ingest._RESCUE_FIRST) and manager.resume(job["id"])[0] is False
+    assert manager.retry_source(job["id"], "baud.md")[0] is False
+    with pytest.raises(IngestError, match="正在手動處理"):
+        manager.submit([str(other)], str(kb_root), "fast")
+
+    # 還沒改就提交：一樣被擋，原因更新在畫面上，沒有偷偷放行
+    ok, message = manager.rescue_commit(job["id"])
+    assert not ok and "還沒有通過" in message
+    assert "相關頁面" in wait_for(manager, job["id"])["rescue"]["error"]
+
+    # 先不處理：改到一半的內容留著，下次接著改
+    page.write_text(page.read_text(encoding="utf-8").replace("位址 0x0C", "位址 0x0C（改到一半）"), encoding="utf-8")
+    assert manager.rescue_cancel(job["id"])[0]
+    assert wait_for(manager, job["id"])["rescue"] == {} and not page.exists()
+    assert manager.rescue_start(job["id"], "baud.md")[0]
+    assert "改到一半" in page.read_text(encoding="utf-8")
+
+    # 改好再提交：通過，這份來源算完成，可以合併
+    page.write_text(page.read_text(encoding="utf-8").replace("## 相關\n", "## 相關頁面\n"), encoding="utf-8")
+    ok, message = manager.rescue_commit(job["id"])
+    assert ok and "檢查通過" in message, message
+    done = wait_for(manager, job["id"])
+    fixed = next(item for item in sources_of(done) if item["name"] == "baud.md")
+    assert done["rescue"] == {} and done["state"] == STATE_READY and "完成 2 份，等你確認是否合併" in done["step"]
+    assert fixed["ok"] and not fixed["rescue"] and fixed["pages_added"] == ["uart/baud"] and "手動處理" in fixed["author_report"], fixed
+    assert manager.merge(job["id"])[0]
+    assert "改到一半" in (kb_root / "wiki" / "uart" / "baud.md").read_text(encoding="utf-8")
+    assert subprocess.run([shutil.which("node"), str(WIKI / "src" / "cli" / "kb.js"), "--kb", str(kb_root), "lint"], capture_output=True).returncode == 0
+
+
+def test_only_failed_source_can_be_finished_by_hand_too(lab):
+    """整筆只有一份而且沒成功（狀態是「沒有完成」、工作區已經清掉）：手動處理時重新準備工作區，提交後變成等待合併。"""
+    kb_root, source, make = lab
+
+    def stubborn(body, index):
+        bad = PAGE.format(stem="baud").replace("## 相關頁面", "## 相關")
+        return {"tool_calls": [{"name": "write_page", "arguments": {"path": "wiki/uart/baud.md", "content": bad}}]} if tool_results(body) == 0 else {"text": "做完了。"}
+
+    manager, _, _ = make(stubborn)
+    job = wait_for(manager, manager.submit([str(source)], str(kb_root), "fast").id)
+    assert job["state"] == STATE_FAILED and job["sources"][0]["rescue"], job
+    ok, message = manager.rescue_start(job["id"], "baud.md")
+    assert ok, message
+    page = Path(wait_for(manager, job["id"])["rescue"]["folder"]) / "uart" / "baud.md"
+    page.write_text(page.read_text(encoding="utf-8").replace("## 相關\n", "## 相關頁面\n"), encoding="utf-8")
+    ok, message = manager.rescue_commit(job["id"])
+    assert ok, message
+    assert wait_for(manager, job["id"])["state"] == STATE_READY
+    assert manager.merge(job["id"])[0] and (kb_root / "wiki" / "uart" / "baud.md").exists()

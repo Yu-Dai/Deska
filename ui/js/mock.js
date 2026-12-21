@@ -82,7 +82,7 @@
     ],
     converter: { available: true, reason: '' }, precise: { available: true, reason: '', parallel: 3, parallelMax: 5 },
     jobs: [{
-      id: 'j-demo', kb_title: '我的筆記', state: 'ready', step: '完成 1 份，等你確認是否合併', error: '', pending: [], stop_reason: '', queue_note: '', workers: [],
+      id: 'j-demo', kb_title: '我的筆記', state: 'ready', step: '完成 1 份，等你確認是否合併', error: '', pending: [], stop_reason: '', queue_note: '', rescue: {}, workers: [],
       messages: ['[完成] gpio.docx -> gpio.md（tables=1，paragraphs=15，images=1）', '  [檢查] 文字覆蓋通過'],
       sources: [{ name: 'gpio.md', ok: true, pages_added: ['gpio/pin-mux', 'gpio/summary'], pages_modified: ['guide/bringup'], author_report: '**來源檔**：raw/gpio.md\n\n- 新增 `gpio/pin-mux`\n- 新增 `gpio/summary`\n\n成功。', checker_report: '**檢查了 3 頁**，修正 1 處位址。\n\n**沒解決的問題：** 無。', error: '', kind: 'source', merged: ['guide/bringup'], change: 'updated' }],
       compare_note: '和知識庫裡現有的內容比對：2 份沒有變，跳過；1 份有更新，只改受影響的頁面。', skipped: ['uart.md', 'spi.md'], missing: ['old-notes.md'], updated: ['gpio.md'],
@@ -96,7 +96,7 @@
   };
   if (new URLSearchParams(location.search).has('merge')) {
     addState.jobs = [{
-      id: 'j-merge', kb_title: 'DB1 UART 範例知識庫', state: 'ready', step: '合併好了，等你確認', error: '', pending: [], stop_reason: '', queue_note: '', workers: [], messages: [],
+      id: 'j-merge', kb_title: 'DB1 UART 範例知識庫', state: 'ready', step: '合併好了，等你確認', error: '', pending: [], stop_reason: '', queue_note: '', rescue: {}, workers: [], messages: [],
       merge: true, sources: [{ name: '合併共享位置的變更', kind: 'merge', ok: true, pages_added: [], pages_modified: ['uart/baud'], merged: [], author_report: '', checker_report: '' }],
       merge_info: { mine: 2, theirs: 3, adopted: 5, adoptedPages: ['uart/parity', 'uart/flow-control'], mineRef: 'a', theirsRef: 'b', done: true },
       merge_items: [
@@ -211,7 +211,7 @@
     add_pick: async () => addState,
     add_remove_path: async (path) => { addState.paths = addState.paths.filter((p) => p !== path); addState.items = addState.items.filter((i) => i.path !== path); return addState; },
     add_clear: async () => { addState.paths = []; addState.items = []; return addState; },
-    add_submit: async () => { addState.paths = []; addState.items = []; addState.jobs.push({ id: 'j-new', kb_title: 'DB1 UART 範例知識庫', state: 'working', step: '寫入與檢查中：已處理 0/3 份', step_started_at: Date.now() / 1000 - 95, activity: '', error: '', messages: [], sources: [], pending: ['uart-timing.md', 'notes/bringup.md', 'notes/pinout.md'], stop_reason: '', queue_note: '', workers: [{ label: 'uart-timing.md', phase: '寫入中', source: 'uart-timing.md', activity: '第 4 步：寫入頁面 wiki/uart/timing.md', started_at: Date.now() / 1000 - 95, model_state: 'thinking', model_since: Date.now() / 1000 - 42, model_chars: 3260, model_last_at: Date.now() / 1000, model_tail: '這一段講的是鮑率誤差的容許範圍，應該放在 timing 頁而不是另開一頁', model_note: '' }, { label: 'notes/bringup.md', phase: '檢查中', source: 'notes/bringup.md', activity: '第 2 步：執行 kb resolve raw/notes/bringup.md#2', started_at: Date.now() / 1000 - 20, model_state: 'waiting', model_since: Date.now() / 1000 - 8, model_chars: 0, model_last_at: 0, model_tail: '', model_note: '' }] }); return { ok: true, state: addState }; },
+    add_submit: async () => { addState.paths = []; addState.items = []; addState.jobs.push({ id: 'j-new', kb_title: 'DB1 UART 範例知識庫', state: 'working', step: '寫入與檢查中：已處理 0/3 份', step_started_at: Date.now() / 1000 - 95, activity: '', error: '', messages: [], sources: [], pending: ['uart-timing.md', 'notes/bringup.md', 'notes/pinout.md'], stop_reason: '', queue_note: '', rescue: {}, workers: [{ label: 'uart-timing.md', phase: '寫入中', source: 'uart-timing.md', activity: '第 4 步：寫入頁面 wiki/uart/timing.md', started_at: Date.now() / 1000 - 95, model_state: 'thinking', model_since: Date.now() / 1000 - 42, model_chars: 3260, model_last_at: Date.now() / 1000, model_tail: '這一段講的是鮑率誤差的容許範圍，應該放在 timing 頁而不是另開一頁', model_note: '' }, { label: 'notes/bringup.md', phase: '檢查中', source: 'notes/bringup.md', activity: '第 2 步：執行 kb resolve raw/notes/bringup.md#2', started_at: Date.now() / 1000 - 20, model_state: 'waiting', model_since: Date.now() / 1000 - 8, model_chars: 0, model_last_at: 0, model_tail: '', model_note: '' }] }); return { ok: true, state: addState }; },
     merge_versions: async (jobId, name) => (name === 'uart/legacy' ? { ok: true, merged: MERGE_TEXT.mine, mine: MERGE_TEXT.mine, theirs: null, file: 'x' } : { ok: true, ...MERGE_TEXT, file: 'x' }),
     merge_adjust: async (jobId, name, action, text) => {
       const item = addState.jobs[0].merge_items.find((entry) => entry.id === name);

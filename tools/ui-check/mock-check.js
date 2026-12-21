@@ -424,6 +424,31 @@ const server = http.createServer((req, res) => {
   }
   await a.locator('#jobs .panel').first().scrollIntoViewIfNeeded();
   await a.screenshot({ path: path.join(out, 'addkb-looking.png') });
+  // 沒成功的來源可以手動處理：顯示資料夾、擋下的原因，以及「再檢查並提交」
+  await a.evaluate(() => {
+    const state = JSON.parse(JSON.stringify(window.__keptAddState));
+    const base = { ...state.jobs[state.jobs.length - 1], id: 'j-rescue', state: 'ready', step: '完成 1 份，1 份沒有成功，等你確認是否合併', workers: [], pending: [], activity: '',
+      sources: [
+        { name: 'uart-timing.md', ok: true, kind: 'source', pages_added: ['uart/timing'], pages_modified: [], pages_deleted: [], merged: [], error: '', change: '', rescue: false, author_report: '', checker_report: '' },
+        { name: 'notes/bringup.md', ok: false, kind: 'source', pages_added: [], pages_modified: [], pages_deleted: [], merged: [], change: '', rescue: true, author_report: '', checker_report: '',
+          error: '頁面寫好了，但沒有通過 kb ingest commit 的檢查。最後一次沒成功的動作：\n執行 kb ingest commit\nwiki/guide/bringup.md：缺少「## 相關頁面」段落' }] };
+    window.__rescueIdle = { ...state, jobs: [{ ...base, rescue: {} }] };
+    window.__rescueOn = { ...state, jobs: [{ ...base, rescue: { name: 'notes/bringup.md', folder: 'C:\\Users\\me\\AppData\\Local\\Deska\\ingest\\wt\\j-rescue\\wiki', pages: ['wiki/guide/bringup.md'], start: 'abc',
+      error: '執行 kb ingest commit\nwiki/guide/bringup.md：缺少「## 相關頁面」段落\n正確寫法：在「## 來源」之前加上「## 相關頁面」\n下一步：修改後重新執行 kb ingest commit' } }] };
+    window.Deska.emit('add-state', window.__rescueIdle);
+  });
+  await a.waitForTimeout(200);
+  const idle = await a.locator('#jobs .panel').first().innerText();
+  if (!idle.includes('手動處理') || !idle.includes('重試這一份')) problems.push('沒成功而且有留下頁面的來源，應該有「手動處理」與「重試這一份」：' + idle.slice(0, 200));
+  await a.evaluate(() => window.Deska.emit('add-state', window.__rescueOn));
+  await a.waitForTimeout(200);
+  const rescuing = await a.locator('#jobs .panel').first().innerText();
+  for (const expected of ['手動處理中：notes/bringup.md', 'j-rescue\\wiki', '缺少「## 相關頁面」段落', '再檢查並提交', '開啟資料夾', '先不處理', '放棄這次入庫']) {
+    if (!rescuing.includes(expected)) problems.push(`手動處理的畫面少了「${expected}」`);
+  }
+  if (rescuing.includes('合併已完成的') || rescuing.includes('重試這一份')) problems.push('手動處理期間不應該出現合併或重試的按鈕');
+  await a.locator('.rescue').scrollIntoViewIfNeeded();
+  await a.screenshot({ path: path.join(out, 'addkb-rescue.png') });
   await a.evaluate(() => window.Deska.emit('add-state', window.__keptAddState));
   await a.waitForTimeout(200);
   // 進行中可以停止；停止後有繼續與放棄；繼續後顯示排隊的原因

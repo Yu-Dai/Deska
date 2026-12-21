@@ -126,6 +126,8 @@ class SourceResult:
     # 這份來源之前處理過、這次內容有更新時是 CHANGE_UPDATED：只改受影響的頁面，不是重新寫一遍。
     change: str = ""
     pages_deleted: list[str] = field(default_factory=list)   # 移除來源時刪掉的頁面
+    # 沒成功，但模型寫到一半的頁面有留一份：可以「手動處理」，自己改完再檢查提交。
+    rescue: bool = False
 
 
 @dataclass
@@ -137,6 +139,8 @@ class Job:
     inputs: list[str]
     mode: str
     vision_parallel: int = converter.VISION_PARALLEL_DEFAULT   # 精準轉檔時同時請模型看幾張圖
+    # 正在手動處理的那一份來源：name、error（檢查擋下的原因）、folder（要改的檔案在哪裡）、pages、start。空的代表沒有。
+    rescue: dict[str, Any] = field(default_factory=dict)
     state: str = STATE_QUEUED
     step: str = "排隊中"
     # 讓使用者看得出來還在動：目前這一步從什麼時候開始、模型最近做了什麼。
@@ -193,6 +197,9 @@ def _only_raw_errors(output: str) -> bool:
     """kb ingest commit 的錯誤是不是全都指向 raw/ 裡的檔案（格式、編碼）。模型只能改頁面，這種它修不了。"""
     errors = [line.strip() for line in output.splitlines() if line.strip().startswith("[錯誤]")]
     return bool(errors) and all(line.startswith("[錯誤] raw/") for line in errors)
+
+
+_RESCUE_FIRST = "有一份來源正在手動處理。請先按「再檢查並提交」或「先不處理」"
 
 
 class IngestError(Exception):
@@ -376,6 +383,8 @@ class IngestManager:
         with self._lock:
             if any(job.merge and job.kb_root == kb_target and job.state not in FINAL_STATES for job in self._jobs.values()):
                 raise IngestError("這個知識庫有一筆「合併共享位置的變更」還沒完成。請先到整理進度確認合併或放棄，再回來操作")
+            if any(job.rescue and job.kb_root == kb_target for job in self._jobs.values()):
+                raise IngestError("這個知識庫有一份來源正在手動處理。請先到整理進度按「再檢查並提交」或「先不處理」，再回來操作")
 
     def submit_merge(self, kb_target: str) -> Job:
         """本機與共享位置各自有新的變更：開一筆工作把兩邊接起來。"""
@@ -493,6 +502,8 @@ class IngestManager:
         job = self._get(job_id)
         if job is None or job.state not in (STATE_STOPPED, STATE_FAILED, STATE_READY):
             return False, "這筆工作目前不能繼續"
+        if job.rescue:
+            return False, _RESCUE_FIRST
         with self._lock:
             unfinished = [item for item in job.sources if not item.ok]
             if job.state == STATE_READY and not unfinished:
@@ -516,6 +527,8 @@ class IngestManager:
         job = self._get(job_id)
         if job is None or job.state not in (STATE_WORKING, STATE_READY, STATE_FAILED, STATE_STOPPED):
             return False, "這筆工作目前不能重試"
+        if job.rescue:
+            return False, _RESCUE_FIRST
         with self._lock:
             failed = next((item for item in job.sources if item.kind == KIND_SOURCE and not item.ok and item.name == name), None)
             if failed is None:
@@ -538,11 +551,147 @@ class IngestManager:
         self._pump()
         return True, "已排入佇列。"
 
+    # ---- 手動處理沒成功的來源 ----
+    # 模型修了幾次都沒通過檢查時，頁面其實已經寫得差不多，常常只差一兩個地方。
+    # 這裡讓使用者接手：把模型寫到一半的頁面放回工作區，用自己的編輯器改，再跑同一個檢查（kb ingest commit）。
+    # 一定要通過檢查才算完成，沒有跳過檢查的路：沒過檢查的頁面進了知識庫，之後每次入庫都會被同一個問題擋住。
+
+    def _rescue_store(self, job: Job, name: str) -> Path:
+        return paths.ingest_dir() / "work" / job.id / "rescue" / hashlib.sha1(name.encode("utf-8")).hexdigest()[:16]
+
+    def _keep_for_rescue(self, job: Job, result: SourceResult, root: str) -> None:
+        """把工作區裡還沒 commit 的頁面變動留一份（新增、修改的檔案內容，以及刪掉了哪些）。"""
+        store = self._rescue_store(job, result.name)
+        shutil.rmtree(store, ignore_errors=True)
+        _, listing = git(root, "status", "--porcelain", "-z", "--untracked-files=all", "--", "wiki")
+        kept, deleted = [], []
+        for entry in listing.split("\0"):
+            path = entry[3:]
+            if len(entry) < 4 or not path.startswith("wiki/"):
+                continue
+            file = Path(root) / path
+            if file.is_file():
+                (store / "files" / path).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(file, store / "files" / path)
+                kept.append(path)
+            else:
+                deleted.append(path)
+        result.rescue = bool(kept or deleted)
+        if result.rescue:
+            (store / "meta.json").write_text(json.dumps({"name": result.name, "files": kept, "deleted": deleted}, ensure_ascii=False), encoding="utf-8")
+
+    def _failed_source(self, job: Job, name: str) -> SourceResult | None:
+        return next((item for item in job.sources if item.kind == KIND_SOURCE and not item.ok and item.name == name), None)
+
+    def rescue_start(self, job_id: str, name: str) -> tuple[bool, str]:
+        """開始手動處理一份沒成功的來源：把留下來的頁面放回這筆工作的工作區，等使用者改。"""
+        job = self._get(job_id)
+        if job is None or job.state not in (STATE_READY, STATE_FAILED, STATE_STOPPED):
+            return False, "這筆工作還在進行。請等它結束，或先按停止"
+        with self._lock:
+            if job.id in self._threads:
+                return False, "這筆工作還在進行。請等它結束，或先按停止"
+            if job.rescue:
+                return False, f"已經在手動處理 {job.rescue.get('name', '')}，請先完成或按「先不處理」"
+            if any(other.id != job.id and other.kb_root == job.kb_root and other.state in ACTIVE_STATES for other in self._jobs.values()):
+                return False, "這個知識庫有別的工作正在進行，請等它結束再手動處理"
+            failed = self._failed_source(job, name)
+        store = self._rescue_store(job, name)
+        try:
+            meta = json.loads((store / "meta.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            meta = None
+        if failed is None or not failed.rescue or meta is None:
+            return False, "這一份沒有留下可以手動處理的頁面，請按「重試這一份」"
+        if not (paths.ingest_dir() / "work" / job.id / "raw" / name).exists():
+            return False, "轉檔的結果已經不在了，請按「重試這一份」重新開始"
+        if job.worktree and Path(job.worktree).exists():
+            self._reset_worktree(job)
+        else:
+            try:
+                self._new_worktree(job)
+            except IngestError as err:
+                return False, str(err)
+        self._fill_raw(job, job.worktree)
+        self._place_update(job, job.worktree, name)
+        start = self._head(job.worktree)
+        code, output = kb(job.worktree, "ingest", "start", f"raw/{name}")
+        if code != 0:
+            self._restore(job.worktree)
+            return False, f"沒辦法開始處理這份來源：\n{output[-TROUBLE_CHARS:]}"
+        root = Path(job.worktree)
+        for path in meta.get("files", []):
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(store / "files" / path, root / path)
+        for path in meta.get("deleted", []):
+            (root / path).unlink(missing_ok=True)
+        job.rescue = {"name": name, "error": failed.error, "folder": str(root / "wiki"), "pages": sorted(meta.get("files", [])), "start": start}
+        self._changed(job)
+        return True, "模型寫的頁面已經放好。用你的編輯器改完存檔後，按「再檢查並提交」。"
+
+    def rescue_commit(self, job_id: str) -> tuple[bool, str]:
+        """手動改完：跑和模型一樣的檢查。通過就算這份來源完成；沒過就把新的原因顯示出來，可以再改。"""
+        job = self._get(job_id)
+        if job is None or not job.rescue:
+            return False, "目前沒有正在手動處理的來源"
+        name, root = job.rescue["name"], job.worktree
+        failed = self._failed_source(job, name)
+        if failed is None or not self._in_progress(root):
+            job.rescue = {}
+            self._changed(job)
+            return False, "這份來源的處理狀態已經不在了，請按「重試這一份」"
+        # 更新來源時，kb 要求「需要檢查的頁面」每一頁不是修改就是聲明不用改。沒動到的，就是使用者看過後決定不改的。
+        try:
+            review = list(json.loads((Path(root) / _INGEST_STATE_FILE).read_text(encoding="utf-8")).get("update", {}).get("review", {}))
+        except (OSError, ValueError):
+            review = []
+        _, listing = git(root, "status", "--porcelain", "-z", "--untracked-files=all", "--", "wiki")
+        touched = {entry[3:] for entry in listing.split("\0") if len(entry) > 3}
+        keep = [page for page in review if f"wiki/{page}.md" not in touched]
+        if keep:
+            kb(root, "ingest", "keep", *keep)
+        code, output = kb(root, "ingest", "commit")
+        if code != 0 or self._in_progress(root):
+            job.rescue["error"] = output[-TROUBLE_CHARS:]
+            job.rescue["pages"] = sorted(path for path in touched if (Path(root) / path).is_file())
+            self._changed(job)
+            return False, "檢查還沒有通過，新的原因列在下面。改完存檔後再按一次。"
+        failed.ok, failed.error, failed.rescue = True, "", False
+        failed.author_report = "\n\n".join(filter(None, [failed.author_report, "**手動處理**\n\n模型沒有通過檢查，由使用者修改後提交。"]))
+        failed.pages_added, failed.pages_modified = self._changed_pages(root, job.rescue.get("start", ""), self._head(root))
+        shutil.rmtree(self._rescue_store(job, name), ignore_errors=True)
+        job.rescue = {}
+        real = [item for item in job.sources if item.kind == KIND_SOURCE]
+        left = sum(1 for item in real if not item.ok)
+        if job.state in (STATE_FAILED, STATE_READY):
+            summary = f"完成 {len(real) - left} 份" + (f"，{left} 份沒有成功" if left else "")
+            job.state, job.error, job.step = STATE_READY, "", f"{summary}，等你確認是否合併"
+        self._changed(job)
+        return True, f"檢查通過，{name} 已經完成。" + ("確認後按「合併到知識庫」才會生效。" if job.state == STATE_READY else "")
+
+    def rescue_cancel(self, job_id: str) -> tuple[bool, str]:
+        """先不處理：改到一半的頁面留著，下次按「手動處理」從這裡接著改。"""
+        job = self._get(job_id)
+        if job is None or not job.rescue:
+            return False, "目前沒有正在手動處理的來源"
+        failed = self._failed_source(job, job.rescue["name"])
+        if job.worktree and Path(job.worktree).exists():
+            if failed is not None and self._in_progress(job.worktree):
+                self._keep_for_rescue(job, failed, job.worktree)
+            self._reset_worktree(job)
+            if job.state == STATE_FAILED:
+                self._remove_worktree(job)   # 和「沒有完成」平常的樣子一致：沒有成果的工作不留工作區
+        job.rescue = {}
+        self._changed(job)
+        return True, "已先放著。你改到一半的頁面有留著，之後按「手動處理」可以接著改。"
+
     def merge(self, job_id: str) -> tuple[bool, str]:
         job = self._get(job_id)
         mergeable = job is not None and (job.state == STATE_READY or (job.state == STATE_STOPPED and any(item.ok for item in job.sources)))
         if job is None or not mergeable:
             return False, "這筆工作目前沒有可以合併的內容"
+        if job.rescue:
+            return False, _RESCUE_FIRST
         root = job.kb_root
         if (Path(root) / _INGEST_STATE_FILE).exists():
             return False, "知識庫的主工作區有一份來源正在處理中，請先完成或放棄（kb ingest abort）再合併"
@@ -571,6 +720,7 @@ class IngestManager:
         if job is None or job.state not in (STATE_READY, STATE_FAILED, STATE_STOPPED):
             return False, "這筆工作目前不能放棄（進行中的請先按停止）"
         self._remove_files(job)
+        job.rescue = {}
         job.state, job.step = STATE_DISCARDED, "已放棄，知識庫沒有變動"
         self._changed(job)
         self._pump()
@@ -702,6 +852,8 @@ class IngestManager:
                 job.state, job.stop_reason, job.step, job.activity, job.queue_note = STATE_STOPPED, STOP_BY_SHUTDOWN, "已停止", "", ""
             if job.state == STATE_READY and not Path(job.worktree).exists():
                 continue
+            if job.rescue and not (job.worktree and Path(job.worktree).exists()):
+                job.rescue = {}
             self._jobs[job.id] = job
 
     def _clean_orphans(self) -> None:
@@ -1314,6 +1466,8 @@ class IngestManager:
                             if other.id != job.id and other.state == STATE_READY and other.kb_root == job.kb_root), None)
             if earlier is not None:
                 job.worktree, job.branch = earlier.worktree, earlier.branch
+                for item in earlier.sources:
+                    item.rescue = False   # 留下來的頁面跟著前一筆的暫存區一起清掉了
                 job.sources = list(earlier.sources) + job.sources
                 job.messages = earlier.messages + job.messages
                 job.origins = {**earlier.origins, **job.origins}
@@ -1322,6 +1476,9 @@ class IngestManager:
                 return
         if not job.merge:
             self._sync_before_work(job)
+        self._new_worktree(job)
+
+    def _new_worktree(self, job: Job) -> None:
         job.branch = f"deska/ingest-{job.id}"
         job.worktree = str(paths.ingest_dir() / "wt" / job.id)
         Path(job.worktree).parent.mkdir(parents=True, exist_ok=True)
@@ -1674,6 +1831,9 @@ class IngestManager:
         after = self._head(seat.root)
         if self._in_progress(seat.root) or after == before:
             # 沒寫完：把草稿還原成乾淨的狀態，這份來源算失敗，同一組的其他來源照常進行。
+            # 還原之前先把寫到一半的頁面留一份，之後可以手動處理。
+            if self._in_progress(seat.root):
+                self._keep_for_rescue(job, result, seat.root)
             self._restore(seat.root)
             # 附上最後一次沒成功的指令與它的訊息：重試之前先看這裡，原因沒變的話重試的結果也不會變。
             result.error = FINISH_REASONS.get(reason, f"模型沒有做完（{reason}）") + (f"。最後一次沒成功的動作：\n{trouble}" if trouble else "")
@@ -1839,6 +1999,8 @@ class IngestManager:
                     trouble = self._last_trouble.pop(main_seat.key, "")
                 self._check_stop(job)
             if self._in_progress(job.worktree) or self._head(job.worktree) == start:
+                if self._in_progress(job.worktree):
+                    self._keep_for_rescue(job, result, job.worktree)
                 self._restore(job.worktree)
                 detail = trouble or report[-TROUBLE_CHARS:] or output[-TROUBLE_CHARS:]
                 result.ok = False
