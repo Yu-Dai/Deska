@@ -209,6 +209,7 @@ kb test add --terms "<關鍵字,關鍵字>" --expect <頁面代號> [--rank <名
 kb test remove <題號>
 kb undo                撤銷最近一次 ingest 或 commit
 kb source remove <來源檔>  把一份來源從知識庫移除
+kb source rename <目前的來源檔> <新的檔名>  來源改名（文件改版後檔名跟著變時用）
 kb rebuild             重新產生 index.md 與搜尋索引
 ```
 
@@ -218,6 +219,7 @@ kb rebuild             重新產生 index.md 與搜尋索引
   不需要 LLM，每次 `kb ingest commit` 與 `kb commit` 前自動執行，沒過就不 commit。
 - `kb undo` 會新增一筆反向的 commit，不改寫歷史，所以已經推到共享資料夾的變更也能撤銷。
 - `kb source remove raw/<檔名>` 移除一份來源。先處理引用它的頁面：只引用它的頁面刪除；還引用其他來源的頁面，拿掉出自它的內容與 `sources` 裡的引用。再執行指令，它會確認沒有頁面還引用這份來源、格式合格，然後刪除來源檔、清掉處理紀錄、拿掉不再適用的檢索測試題與沒人用的圖片、重建索引，連同頁面的變更一筆 commit。還有頁面引用時不會動任何東西，只列出要處理的頁面，所以可以先執行一次看範圍。這筆變更不能用 `kb undo` 撤銷；要找回內容，把來源檔放回 `raw/` 重新 ingest。
+- `kb source rename raw/<舊檔名> raw/<新檔名>` 把處理過的來源改名，內容不變。文件改版後檔名跟著變（`spec_v1.md` → `spec_v2.md`）時用：指令會搬來源檔、把頁面裡引用舊檔名的地方改成新檔名、處理紀錄跟著搬，一筆 commit。之後把新版存成新檔名再 `kb ingest start`，會認得是同一份來源的新版，只處理有變動的部分。要改回來就反過來再執行一次。
   可以連續執行，一次退一筆。撤銷 ingest 後來源檔仍留在 `raw/`，回到待處理狀態。
 - `log.md` 只增不改：撤銷時原本的紀錄保留，另外附加一筆 undo。
 

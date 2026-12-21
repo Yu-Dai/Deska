@@ -80,6 +80,13 @@ class Api:
         if isinstance(payload, dict):
             self._core.open_viewer(payload)
 
+    def reveal_view(self) -> dict[str, Any]:
+        try:
+            return self._core.reveal_view()
+        except Exception as err:  # noqa: BLE001 - 見模組說明
+            log.exception("reveal_view 失敗")
+            return {"ok": False, "message": f"開啟檔案總管時發生未預期的錯誤：{err}"}
+
     def open_link(self, request: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(request, dict):
             return {"ok": False, "message": "連結格式不正確"}
@@ -214,9 +221,17 @@ class Api:
     def add_clear(self) -> dict[str, Any]:
         return self._core.add_clear()
 
-    def add_submit(self, target: str, mode: str, bundle: bool = False, redo: bool = False, parallel: int | None = None) -> dict[str, Any]:
+    def add_versions(self, target: str) -> dict[str, Any]:
         try:
-            return self._core.add_submit(str(target), str(mode), bool(bundle), bool(redo), parallel)
+            return self._core.add_versions(str(target or ""))
+        except Exception as err:  # noqa: BLE001 - 見模組說明
+            log.exception("add_versions 失敗")
+            return {"ok": False, "error": f"比對檔名時發生未預期的錯誤：{err}", "versions": []}
+
+    def add_submit(self, target: str, mode: str, bundle: bool = False, redo: bool = False, parallel: int | None = None,
+                   replaces: dict[str, str] | None = None) -> dict[str, Any]:
+        try:
+            return self._core.add_submit(str(target), str(mode), bool(bundle), bool(redo), parallel, replaces if isinstance(replaces, dict) else None)
         except Exception as err:  # noqa: BLE001 - 見模組說明
             log.exception("add_submit 失敗")
             return {"ok": False, "error": f"加入時發生未預期的錯誤：{err}"}

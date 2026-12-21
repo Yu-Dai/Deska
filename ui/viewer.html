@@ -49,6 +49,7 @@ body{display:flex;flex-direction:column;overflow:hidden}
 <div class="bar">
   <div class="logo-chip"><div class="logo-slot"><img src="assets/logo.png" alt=""></div></div>
   <b id="title">檢視</b>
+  <button type="button" class="btn btn-secondary btn-sm" id="reveal" data-tip="打開這個檔案所在的資料夾並選取它" hidden>在檔案總管中顯示</button>
   <span class="mono num zoom" id="zoom-label">100%</span>
   <button type="button" class="btn btn-secondary btn-sm zoom" id="zoom-out" data-tip="也可以按住 Ctrl 滾動滑鼠滾輪">縮小</button>
   <button type="button" class="btn btn-secondary btn-sm zoom" id="zoom-in" data-tip="也可以按住 Ctrl 滾動滑鼠滾輪">放大</button>
@@ -120,6 +121,7 @@ body{display:flex;flex-direction:column;overflow:hidden}
     stage.classList.toggle('is-page', isPage);
     document.querySelector('.bar').classList.toggle('is-page', isPage);
     current = payload;
+    document.getElementById('reveal').hidden = !payload.canReveal;
     if (isPage) {
       // 知識庫裡的文字檔：排版後顯示，可以選取文字，頁面裡的連結可以接著點。
       const article = document.createElement('article');
@@ -160,6 +162,10 @@ body{display:flex;flex-direction:column;overflow:hidden}
   window.addEventListener('mousemove', (event) => { if (drag) { stage.scrollLeft = drag.left - (event.clientX - drag.x); stage.scrollTop = drag.top - (event.clientY - drag.y); } });
   window.addEventListener('mouseup', () => { drag = null; stage.classList.remove('is-dragging'); });
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape') Deska.call('hide_window', 'viewer'); });
+  document.getElementById('reveal').addEventListener('click', async () => {
+    const result = await Deska.call('reveal_view').catch((err) => ({ ok: false, message: err.message }));
+    if (result && !result.ok && result.message) SAM.toast(result.message, 6000);
+  });
 
   // 頁面裡的連結：同一個知識庫、相對於這一頁的位置先找。
   canvas.addEventListener('click', async (event) => {

@@ -416,3 +416,30 @@ def test_how_to_turn_thinking_off_is_found_once_and_a_runaway_picture_is_cut_sho
         assert nothink.known(ModelSettings(base_url=broken.url, model="b")) == ""
     finally:
         broken.close()
+
+
+def test_file_names_that_differ_only_by_version_or_date_are_seen_as_the_same_document(tmp_path):
+    from deska import converter, versions
+
+    assert versions.family("NT51929TT_NT51932TT_Touch_ApplicationNote_V3.3_20261006") == versions.family("NT51929TT_NT51932TT_Touch_ApplicationNote_V3.4_20270101") == "nt51929tt_nt51932tt_touch_applicationnote"
+    assert versions.family("AUTO_CmdLine_User_Manual_V1_0_20240401") == versions.family("AUTO_CmdLine_User_Manual_V2_1_20250101")
+    assert versions.family("NT51932_I2C_FW_Protocol_20260909") == "nt51932_i2c_fw_protocol", "晶片型號裡的數字不是版本號"
+    assert versions.family("NT51932_Spec") != versions.family("NT51929_Spec")
+    assert versions.family("spec rev 2 (2026-01-05)") == versions.family("spec_rev3") == "spec"
+
+    def item(name, kind="convert", rel=""):
+        return converter.Item(source=tmp_path / name, kind=kind, rel=rel)
+
+    known = ["Touch_AppNote_V3.3_20261006.md", "I2C_Protocol_20260909.md", "docs/guide_v1.md", "same.md", "dup_v1.md", "dup_v2.md", "v1.md"]
+    found = versions.newer_versions([
+        item("Touch_AppNote_V3.4_20270101.pdf"),          # 新版：檔名只差版本與日期
+        item("I2C_Protocol_20260909.pdf"),                # 檔名一樣：照原本的更新流程，不用問
+        item("guide_v2.md", "text", "docs/guide_v2.md"),  # 資料夾裡的也比，資料夾要一樣
+        item("guide_v3.md", "text"),                      # 不同資料夾：不算
+        item("same.md", "text"),
+        item("dup_v3.md", "text"),                        # 現有兩份都像：不猜
+        item("v2.md", "text"),                            # 拿掉版本號就沒東西了：不比
+        item("Touch_AppNote_V3.5.png", "asset"),
+    ], known)
+    assert [(entry["name"], entry["old"]) for entry in found] == [("Touch_AppNote_V3.4_20270101.md", "Touch_AppNote_V3.3_20261006.md"), ("docs/guide_v2.md", "docs/guide_v1.md")]
+    assert found[0]["path"] == str(tmp_path / "Touch_AppNote_V3.4_20270101.pdf")

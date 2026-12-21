@@ -67,8 +67,9 @@
     },
   };
   const addState = {
-    paths: ['D:\\doc\\uart-timing.pdf', 'D:\\doc\\notes'],
+    paths: ['D:\\doc\\uart-timing.pdf', 'D:\\doc\\gpio_V2_20261201.md', 'D:\\doc\\notes'],
     items: [
+      { name: 'gpio_V2_20261201.md', path: 'D:\\doc\\gpio_V2_20261201.md', rel: 'gpio_V2_20261201.md', kind: 'text', reason: '' },
       { name: 'uart-timing.pdf', path: 'D:\\doc\\uart-timing.pdf', rel: 'uart-timing.pdf', kind: 'convert', reason: '' },
       { name: 'bringup.md', path: 'D:\\doc\\notes\\bringup.md', rel: 'notes/bringup.md', kind: 'text', reason: '' },
       { name: 'wiring.png', path: 'D:\\doc\\notes\\img\\wiring.png', rel: 'notes/img/wiring.png', kind: 'asset', reason: '圖片：被同一批的文件引用時，會一起歸檔到知識庫的 assets' },
@@ -208,6 +209,7 @@
     orb_drag: async () => {},
     reset_positions: async () => ({ ok: true }),
     add_state: async () => addState,
+    add_versions: async (target) => ({ ok: true, versions: target === 'D:\\kb\\sample-kb' && addState.items.some((item) => item.name === 'gpio_V2_20261201.md') ? [{ path: 'D:\\doc\\gpio_V2_20261201.md', name: 'gpio_V2_20261201.md', old: 'gpio.md' }] : [] }),
     add_pick: async () => addState,
     add_remove_path: async (path) => { addState.paths = addState.paths.filter((p) => p !== path); addState.items = addState.items.filter((i) => i.path !== path); return addState; },
     add_clear: async () => { addState.paths = []; addState.items = []; return addState; },

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import {
   buildSearchIndex, checkKb, editCommit, findUndoTarget, git, ingestAbort, ingestCommit, ingestStart, initKb, lintKb, loadKb,
-  queryTestAdd, queryTestRemove, queryTestRun, readProvenance, readQueryTests, runQueryTests, sourceRemove, today, undoLast,
+  queryTestAdd, queryTestRemove, queryTestRun, readProvenance, readQueryTests, runQueryTests, sourceRemove, sourceRename, today, undoLast,
 } from '../src/core/index.js';
 import { CLI, RAW_CODE, RAW_SPEC, SAMPLE_KB, makeKb, makePage } from './helpers.js';
 
@@ -399,4 +399,61 @@ test('source remove：有來源正在處理、或同時動了其他來源時拒�
   assert.match(sourceRemove(root, 'raw/spec.md').text, /其他來源檔被新增、修改或刪除：raw\/new\.md/);
   assert.equal(ingestStart(root, 'raw/new.md').code, 0);
   assert.match(sourceRemove(root, 'raw/spec.md').text, /目前有來源正在處理中/);
+});
+
+// ---- kb source rename ----
+
+test('source rename：來源檔、頁面裡的引用、處理紀錄一起改，之後放新版只處理有變動的部分', () => {
+  const root = twoSourceKb();
+  const before = readProvenance(root).sources['raw/spec.md'];
+  const r = sourceRename(root, 'raw/spec.md', 'raw/spec_v2.md');
+  assert.equal(r.code, 0, r.text);
+  assert.match(r.text, /改了 3 頁的引用：topic\/alpha、topic\/beta、topic\/gamma/);
+  assert.equal(status(root), '');
+  assert.match(commits(root)[0], /^rename: raw\/spec\.md -> raw\/spec_v2\.md \[/);
+  assert.ok(!exists(root, 'raw/spec.md') && read(root, 'raw/spec_v2.md') === RAW_SPEC);
+  const gamma = read(root, 'wiki/topic/gamma.md');
+  assert.ok(gamma.includes('raw/spec_v2.md#2.1') && gamma.includes('raw/code.c:L2-L4') && !gamma.includes('raw/spec.md'));
+  const prov = readProvenance(root);
+  assert.deepEqual(Object.keys(prov.sources), ['raw/code.c', 'raw/spec_v2.md']);
+  assert.deepEqual(prov.sources['raw/spec_v2.md'].ingests, before.ingests, '歷次處理紀錄保留');
+  assert.deepEqual(prov.sources['raw/spec_v2.md'].pages, ['topic/alpha', 'topic/beta', 'topic/gamma']);
+  assert.match(read(root, 'log.md'), /rename \| raw\/spec\.md → raw\/spec_v2\.md/);
+  assert.deepEqual(codes(checkKb(root).issues, 'error'), []);
+  // 改名本身不算有新內容
+  assert.ok(!ingestStart(root).text.includes('raw/spec_v2.md'));
+  // 放新版：走更新流程，不是當成全新的來源
+  put(root, 'raw/spec_v2.md', RAW_SPEC.replace('暫存器內容', '暫存器內容（第二版改了）'));
+  const start = ingestStart(root, 'raw/spec_v2.md');
+  assert.equal(start.code, 0, start.text);
+  assert.match(start.text, /^開始更新來源：raw\/spec_v2\.md/);
+  assert.match(start.text, /第二版改了/);
+});
+
+test('source rename：寫不對、目的地已經有、有來源正在處理時拒絕，什麼都不動', () => {
+  const root = twoSourceKb();
+  const head = git(root, ['rev-parse', 'HEAD']).stdout;
+  assert.match(sourceRename(root, 'raw/nope.md', 'raw/x.md').text, /不是處理過的來源/);
+  assert.match(sourceRename(root, 'raw/spec.md', 'raw/code.c').text, /副檔名不能變/);
+  assert.match(sourceRename(root, 'raw/spec.md', 'raw/spec.md').text, /新舊檔名一樣/);
+  put(root, 'raw/taken.md', '# 佔位\n');
+  assert.match(sourceRename(root, 'raw/spec.md', 'raw/taken.md').text, /尚未 commit 的變更|已經有 raw\/taken\.md/);
+  fs.rmSync(path.join(root, 'raw', 'taken.md'));
+  put(root, 'raw/new.md', '# 新的\n');
+  assert.equal(ingestStart(root, 'raw/new.md').code, 0);
+  assert.match(sourceRename(root, 'raw/spec.md', 'raw/spec_v2.md').text, /目前有來源正在處理中/);
+  assert.equal(git(root, ['rev-parse', 'HEAD']).stdout, head);
+  assert.ok(exists(root, 'raw/spec.md'));
+});
+
+test('source rename：檔名是另一份來源開頭的那一份不會被誤改', () => {
+  const root = twoSourceKb();
+  put(root, 'raw/spec.md.txt', '另一份\n第二行\n');
+  assert.equal(ingestStart(root, 'raw/spec.md.txt').code, 0);
+  put(root, 'wiki/topic/eps.md', draft({ title: '艾普', keywords: '[艾普, eps]', sources: '\n  - raw/spec.md.txt:L1-L2' }, linked('topic/alpha')));
+  const c = ingestCommit(root);
+  assert.equal(c.code, 0, c.text);
+  const r = sourceRename(root, 'raw/spec.md', 'raw/spec_v2.md');
+  assert.equal(r.code, 0, r.text);
+  assert.ok(read(root, 'wiki/topic/eps.md').includes('raw/spec.md.txt:L1-L2'));
 });

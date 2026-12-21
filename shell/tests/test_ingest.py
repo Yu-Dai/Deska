@@ -1349,6 +1349,72 @@ def test_reingest_skips_unchanged_updates_changed_and_adds_new(lab, tmp_path):
     assert git_out(kb_root, "branch", "--list", "deska/*") == ""
 
 
+def version_model(body, index):
+    """和 folder_model 一樣，但頁面檔名固定用 d：d 與它的新版 d_v2 寫的是同一頁。壞掉的那一份永遠寫出不合格的頁面。"""
+    task = first_user_text(body)
+    if "`raw/" in task and not is_checker(task) and "broken" in task.split("`raw/")[1].split(".md`")[0]:
+        script = [{"tool_calls": [{"name": "write_page", "arguments": {"path": "wiki/uart/d.md", "content": "沒有開頭欄位的壞頁面"}}]},
+                  {"tool_calls": [{"name": "kb", "arguments": {"args": "kb ingest commit"}}]}, {"text": "寫不出合格的頁面。"}]
+        return script[min(tool_results(body), len(script) - 1)]
+    reply = folder_model(body, index)
+    for call in reply.get("tool_calls", []):
+        if call["name"] == "write_page" and call["arguments"]["path"].startswith("wiki/uart/d"):
+            call["arguments"]["path"] = "wiki/uart/d.md"
+    return reply
+
+
+def test_new_version_with_new_file_name_replaces_the_old_source(lab, tmp_path):
+    """文件改版後檔名變了：使用者選「取代舊版」時，舊來源改成新檔名、走更新流程，不是當成全新的一份。"""
+    kb_root, _, make = lab
+    folder = docs_folder(tmp_path)
+    manager, fake, _ = make(version_model, parallel_per_kb=3)
+    first_ingest(manager, kb_root, folder)
+    asked = len(fake.requests)
+
+    new = tmp_path / "docs" / "d_v2.md"
+    new.write_text("# d\n\n## 1. 鮑率\n\nd 的鮑率改由 BRR 暫存器設定。\n", encoding="utf-8")
+    (folder / "d.md").unlink()
+    job = wait_for(manager, manager.submit([str(folder)], str(kb_root), "fast", replaces={str(new): "docs/d.md"}).id)
+    assert job["state"] == STATE_READY, job
+    assert job["updated"] == ["docs/d_v2.md"] and job["missing"] == [], job
+    assert any("「docs/d_v2.md」當成「docs/d.md」的新版" in message for message in job["messages"]), job["messages"]
+    update = next(task for task in tasks_of(fake, asked) if is_update(task))
+    assert "開始更新來源：raw/docs/d_v2.md" in update and "BRR" in update, "走的是更新流程：只看變動的部分"
+
+    ok, message = manager.merge(job["id"])
+    assert ok, message
+    assert not (kb_root / "raw" / "docs" / "d.md").exists() and "BRR" in (kb_root / "raw" / "docs" / "d_v2.md").read_text(encoding="utf-8")
+    page = (kb_root / "wiki" / "uart" / "d.md").read_text(encoding="utf-8")
+    assert "raw/docs/d_v2.md" in page and "raw/docs/d.md" not in page and "更新時加的" in page
+    known = json.loads((kb_root / ".kb" / "provenance.json").read_text(encoding="utf-8"))["sources"]
+    assert "raw/docs/d.md" not in known and len(known["raw/docs/d_v2.md"]["ingests"]) == 2, "同一份來源，處理紀錄接著記"
+    assert git_out(kb_root, "status", "--porcelain") == ""
+
+
+def test_new_version_that_fails_leaves_the_old_source_as_it_was(lab, tmp_path):
+    """要取代舊版的那一份沒整理成功：合併其他成果時，舊來源的檔名與內容都維持原樣。"""
+    kb_root, _, make = lab
+    folder = docs_folder(tmp_path)
+    manager, _, _ = make(version_model, parallel_per_kb=3)
+    first_ingest(manager, kb_root, folder)
+
+    new = folder / "d_broken_v2.md"
+    new.write_text("# d\n\n## 1. 鮑率\n\nd 的鮑率改由 BRR 暫存器設定。\n", encoding="utf-8")
+    (folder / "d.md").unlink()
+    (folder / "c.md").write_text("# c\n\n## 1. 鮑率\n\nc 的鮑率由 BAUD 暫存器設定。\n", encoding="utf-8")
+    job = wait_for(manager, manager.submit([str(folder)], str(kb_root), "fast", replaces={str(new): "docs/d.md"}).id)
+    results = {item["name"]: item["ok"] for item in sources_of(job)}
+    assert job["state"] == STATE_READY and results == {"docs/c.md": True, "docs/d_broken_v2.md": False}, job
+
+    ok, message = manager.merge(job["id"])
+    assert ok, message
+    assert "BAUD" in (kb_root / "raw" / "docs" / "d.md").read_text(encoding="utf-8") and not (kb_root / "raw" / "docs" / "d_broken_v2.md").exists()
+    assert "raw/docs/d.md" in (kb_root / "wiki" / "uart" / "d.md").read_text(encoding="utf-8")
+    known = json.loads((kb_root / ".kb" / "provenance.json").read_text(encoding="utf-8"))["sources"]
+    assert "raw/docs/d.md" in known and "raw/docs/d_broken_v2.md" not in known
+    assert git_out(kb_root, "status", "--porcelain") == ""
+
+
 def test_reingest_with_redo_processes_unchanged_sources_again(lab, tmp_path):
     kb_root, _, make = lab
     folder = docs_folder(tmp_path)

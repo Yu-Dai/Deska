@@ -100,7 +100,7 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
       input.id = `target-${index}`;
       input.disabled = !target.writable;
       input.checked = target.target === selectedTarget;
-      input.addEventListener('change', () => { selectedTarget = target.target; loadKnown(state); });
+      input.addEventListener('change', () => { selectedTarget = target.target; loadKnown(state); loadVersions(state); });
       const text = node('span', 'choice-text');
       text.append(node('b', '', target.title), node('small', 'mono', target.target));
       if (!target.writable) text.appendChild(node('small', '', `不能選：${target.reason}`));
@@ -133,6 +133,40 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
     }
     if (selectedTarget === target && lastState) { renderTargets(lastState); renderItems(lastState); }
   }
+  // 清單裡哪些檔案看起來是知識庫現有來源的新版（檔名只差版本或日期）。預設取代舊版，使用者可以取消勾選。
+  let versions = { key: '', list: [] };
+  const keepBoth = new Set();   // 使用者取消勾選的檔案（完整路徑）：當成另一份
+  async function loadVersions(state) {
+    const key = JSON.stringify([selectedTarget, state.paths, state.items.length]);
+    if (key === versions.key) return;
+    versions = { key, list: [] };
+    renderVersions();
+    if (!selectedTarget || state.items.length === 0) return;
+    const result = await Deska.call('add_versions', selectedTarget);
+    if (versions.key !== key) return;   // 等的時候又換了知識庫或檔案
+    versions.list = result && result.versions ? result.versions : [];
+    renderVersions();
+  }
+  function renderVersions() {
+    const box = el('versions');
+    box.textContent = '';
+    el('versions-panel').hidden = versions.list.length === 0;
+    for (const item of versions.list) {
+      const label = node('label', 'check');
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = !keepBoth.has(item.path);
+      input.addEventListener('change', () => { if (input.checked) keepBoth.delete(item.path); else keepBoth.add(item.path); });
+      const text = node('span', 'choice-text');
+      text.append(node('b', 'mono', item.name), node('small', '', `取代舊版：${item.old}`));
+      label.append(input, node('span', 'box'), text);
+      box.appendChild(label);
+    }
+  }
+  function chosenReplacements() {
+    return Object.fromEntries(versions.list.filter((item) => !keepBoth.has(item.path)).map((item) => [item.path, item.old]));
+  }
+
   // 這個檔案放進知識庫之後的名稱：要轉檔的會變成 .md。
   function rawName(item) {
     const name = item.rel || item.name;
@@ -456,6 +490,7 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
     window.__lastAddState = state;   // 介面檢查用
     renderItems(state);
     renderTargets(state);
+    loadVersions(state);
     renderBundle(state);
     renderMode(state);
     renderJobs(state);
@@ -527,13 +562,14 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
     button.setAttribute('aria-disabled', 'true');
     try {
       const result = await Deska.call('add_submit', selectedTarget, selectedMode, lastState ? bundleChoice(lastState) : false, el('redo').checked,
-        selectedMode === 'precise' ? selectedParallel : null);
+        selectedMode === 'precise' ? selectedParallel : null, chosenReplacements());
       if (!result.ok) { fail(result.error); return; }
       fail('');
       selectedMode = DEFAULT_MODE;
       selectedParallel = null;
       selectedBundle = null;
       el('redo').checked = false;
+      keepBoth.clear();
       render(result.state);
       SAM.toast('已開始在背景加入，可以關閉這個視窗。完成後會再開啟請你確認。', 7000);
     } finally {

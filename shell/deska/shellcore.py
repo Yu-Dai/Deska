@@ -11,11 +11,12 @@ import time
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import __version__, autostart, catalog, contextmenu, converter, ingest, kbmanager, links, nothink, packmap, paths, removal, sourcelist
+from . import __version__, autostart, catalog, contextmenu, converter, ingest, kbmanager, links, nothink, packmap, paths, removal, sourcelist, versions
 from . import settings as settings_module
 from .client import ApiError
 from .modeltest import test_model
 from .notes.modelclient import ModelError
+from .notes import osutil as noteos
 from .notes.core import WINDOWS as NOTE_WINDOWS, NotesCore
 from .service import AgentService, ServiceError
 from .settings import AFTER_SEND_ORB, AFTER_SEND_STAY, Settings
@@ -205,6 +206,7 @@ class ShellCore:
     def open_viewer(self, payload: dict[str, Any]) -> None:
         """把一張圖（流程圖的 SVG 或圖片網址）放到可以縮放的大視窗。"""
         self._view = payload
+        self._view_file = None   # 檢視的是知識庫裡的本機檔案時，open_link 會接著填上
         self.ui.show(WINDOW_VIEWER)
         self.ui.emit(WINDOW_VIEWER, "view", payload)
 
@@ -234,17 +236,30 @@ class ShellCore:
         suffix = os.path.splitext(match.path)[1].lower()
         local = links.local_file(match)
         if suffix in links.IMAGE_SUFFIXES and local is not None:
-            self.open_viewer({"kind": "image", "title": title, "content": local.as_uri()})
+            self.open_viewer({"kind": "image", "title": title, "content": local.as_uri(), "canReveal": True})
+            self._view_file = local
             return {"ok": True, "message": ""}
         if suffix in links.TEXT_SUFFIXES or local is None:
             text = links.read_text(match)
             if text is None:
                 return {"ok": False, "message": f"讀不到這個檔案，或檔案太大：{match.path}"}
-            self.open_viewer({"kind": "page", "title": title, "content": text, "kb": match.kb, "path": match.path})
+            # 共享知識庫的檔案是直接從共享位置讀的，本機沒有這個檔案，所以不能在檔案總管裡顯示。
+            self.open_viewer({"kind": "page", "title": title, "content": text, "kb": match.kb, "path": match.path, "canReveal": local is not None})
+            self._view_file = local
             return {"ok": True, "message": ""}
         if not hasattr(os, "startfile"):
             return {"ok": False, "message": f"這個檔案要用其他程式開啟：{local}"}
         os.startfile(str(local))  # noqa: S606 - 路徑是在使用者自己掛載的知識庫底下找到的檔案
+        return {"ok": True, "message": ""}
+
+    def reveal_view(self) -> dict[str, Any]:
+        """在檔案總管中顯示檢視視窗目前開著的檔案。路徑是開啟時記下來的，不收畫面送來的路徑。"""
+        target = getattr(self, "_view_file", None)
+        if target is None or not target.exists():
+            return {"ok": False, "message": "這個檔案不在這台電腦上，或已經被搬走了。"}
+        if not noteos.IS_WINDOWS:
+            return {"ok": False, "message": f"檔案在：{target}"}
+        noteos.reveal_file(target)
         return {"ok": True, "message": ""}
 
     def current_view(self) -> dict[str, Any] | None:
@@ -478,7 +493,16 @@ class ShellCore:
         self._add_paths = []
         return self.add_state()
 
-    def add_submit(self, target: str, mode: str, bundle: bool = False, redo: bool = False, parallel: int | None = None) -> dict[str, Any]:
+    def add_versions(self, target: str) -> dict[str, Any]:
+        """清單裡哪些檔案看起來是這個知識庫現有來源的新版（只看檔名）。讀不到來源紀錄就當作沒有。"""
+        described = sourcelist.of_target(str(target)) if target else {"ok": False}
+        if not described.get("ok"):
+            return {"ok": True, "versions": []}
+        known = [source["path"] for source in described["sources"]]
+        return {"ok": True, "versions": versions.newer_versions(converter.scan(self._add_paths), known)}
+
+    def add_submit(self, target: str, mode: str, bundle: bool = False, redo: bool = False, parallel: int | None = None,
+                   replaces: dict[str, str] | None = None) -> dict[str, Any]:
         if not self._add_paths:
             return {"ok": False, "error": "還沒有選擇要加入的檔案或資料夾"}
         if mode not in (converter.MODE_FAST, converter.MODE_PRECISE):
@@ -492,7 +516,10 @@ class ShellCore:
                 if wanted != self.settings.model.vision_parallel:
                     self.settings.model.vision_parallel = wanted
                     settings_module.save(paths.settings_file(), self.settings)
-            self.ingest.submit(self._add_paths, str(target), mode, bundle, redo)
+            # replaces：使用者同意取代舊版的檔案（完整路徑 → 舊來源的名稱）。只收這次偵測得到的，免得畫面送來別的東西。
+            offered = {item["path"]: item["old"] for item in self.add_versions(target)["versions"]}
+            chosen = {path: old for path, old in (replaces or {}).items() if offered.get(path) == old}
+            self.ingest.submit(self._add_paths, str(target), mode, bundle, redo, replaces=chosen)
         except ingest.IngestError as err:
             return {"ok": False, "error": str(err)}
         self._add_paths = []

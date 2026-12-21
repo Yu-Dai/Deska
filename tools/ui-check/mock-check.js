@@ -311,11 +311,11 @@ const server = http.createServer((req, res) => {
   a.on('pageerror', (e) => problems.push(`addkb: ${e.message}`));
   await a.goto(base + '/addkb.html?mock'); await a.waitForTimeout(500);
   if (await a.locator('#items').isVisible()) problems.push('檔案清單應該預設收起');
-  if (!(await a.locator('#items-count').innerText()).includes('共 4 個檔案')) problems.push('檔案統計不對：' + await a.locator('#items-count').innerText());
-  if (await a.locator('#picked li').count() !== 2) problems.push('上方只列使用者選的 2 個項目');
+  if (!(await a.locator('#items-count').innerText()).includes('共 5 個檔案')) problems.push('檔案統計不對：' + await a.locator('#items-count').innerText());
+  if (await a.locator('#picked li').count() !== 3) problems.push('上方只列使用者選的 3 個項目');
   if (!(await a.locator('#bundle-panel').isVisible()) || !(await a.locator('#bundle-off').isChecked())) problems.push('有兩份以上文件時要能選「各自獨立」或「整包一起看」，沒有建議時預設各自獨立');
   await a.click('#items-toggle'); await a.waitForTimeout(100);
-  if (await a.locator('#items li').count() !== 4) problems.push('展開後應該列出 4 個檔案');
+  if (await a.locator('#items li').count() !== 5) problems.push('展開後應該列出 5 個檔案');
   await a.click('text=顯示轉檔訊息與回報'); await a.waitForTimeout(200);
   if (await a.locator('.report .md strong').count() < 2) problems.push('回報沒有排版成 Markdown');
   if (!(await a.locator('#jobs').innerText()).includes('2 份沒有變，跳過')) problems.push('再加入時沒有顯示和知識庫比對的結果');
@@ -360,7 +360,14 @@ const server = http.createServer((req, res) => {
   if (!(await a.locator('#submit-alert-text').innerText()).includes('選擇要加入哪個知識庫')) problems.push('沒選知識庫時沒有提示');
   if (!(await a.locator('#target-2').isDisabled())) problems.push('共享知識庫應該不能選');
   // 選了知識庫：顯示它已有的來源，清單裡之前加入過的檔案有標示，可以打開來源面板
+  // 檔名只差版本或日期：選了知識庫之後問要不要取代舊版，預設取代，可以取消。
+  if (await a.locator('#versions-panel').isVisible()) problems.push('還沒選知識庫時不應該出現新版的提示');
   await a.locator('#target-0').evaluate((n) => n.click()); await a.waitForTimeout(300);
+  const versionText = await a.locator('#versions-panel').innerText().catch(() => '');
+  if (!versionText.includes('gpio_V2_20261201.md') || !versionText.includes('取代舊版：gpio.md')) problems.push('沒有提示這個檔案看起來是舊來源的新版：' + versionText);
+  if (!(await a.locator('#versions input').first().isChecked())) problems.push('預設應該是取代舊版');
+  await a.locator('#versions-panel').scrollIntoViewIfNeeded();
+  await a.screenshot({ path: path.join(out, 'addkb-versions.png') });
   if (!(await a.locator('#targets .kb-sources').innerText()).includes('4 份來源・9 頁')) problems.push('選了知識庫後沒有顯示它已有幾份來源');
   if (!(await a.locator('#picked').innerText()).includes('之前加入過')) problems.push('之前加入過的檔案沒有標示（要轉檔的以轉檔後的檔名比對）');
   await a.click('#targets .kb-sources button'); await a.waitForTimeout(300);

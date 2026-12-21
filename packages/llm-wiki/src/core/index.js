@@ -19,6 +19,7 @@ export * from './querytest.js';
 export * from './lint.js';
 export * from './undo.js';
 export * from './remove.js';
+export * from './rename.js';
 export * from './trust.js';
 export * from './remote.js';
 export * from './maintainkey.js';

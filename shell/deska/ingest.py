@@ -168,6 +168,9 @@ class Job:
     wait_note: str = ""
     failed_inputs: list[str] = field(default_factory=list)   # 這次轉檔沒成功的檔名
     origins: dict[str, str] = field(default_factory=dict)    # 來源名稱 → 原始檔的完整路徑
+    # 使用者選了「取代舊版」的檔案：原始檔的完整路徑 → 知識庫裡要被取代的來源名稱
+    replace_inputs: dict[str, str] = field(default_factory=dict)
+    replaces: dict[str, str] = field(default_factory=dict)   # 轉檔後才知道的對照：新的來源名稱 → 被取代的來源名稱
     # 再加入之前加入過的檔案：和知識庫裡現有的版本比對的結果（每一份各自比，和它是哪一次加入的無關）。
     redo: bool = False           # 使用者勾了「沒有變的也重新整理」
     compared: bool = False       # 比對做過了
@@ -333,7 +336,7 @@ class IngestManager:
     # ---- 使用者的動作 ----
 
     def submit(self, inputs: list[str], kb_target: str, mode: str, bundle: bool = False, redo: bool = False, partial: bool = False,
-               vision_parallel: int | None = None) -> Job:
+               vision_parallel: int | None = None, replaces: dict[str, str] | None = None) -> Job:
         choice = next((item for item in targets() if item["target"] == kb_target), None)
         if choice is None:
             raise IngestError("找不到這個知識庫，請重新選擇")
@@ -348,7 +351,7 @@ class IngestManager:
                 raise IngestError(f"精準方式目前不能用：{reason}")
         job = Job(id=time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2), kb_name=choice["name"], kb_title=choice["title"],
                   kb_root=kb_target, inputs=[str(item) for item in inputs], mode=mode, bundle=bool(bundle), redo=bool(redo),
-                  partial=bool(partial),
+                  partial=bool(partial), replace_inputs={str(path): str(old) for path, old in (replaces or {}).items()},
                   vision_parallel=converter.clamp_parallel(vision_parallel if vision_parallel is not None else self._get_settings().model.vision_parallel))
         with self._lock:
             self._jobs[job.id] = job
@@ -697,6 +700,11 @@ class IngestManager:
             return False, "知識庫的主工作區有一份來源正在處理中，請先完成或放棄（kb ingest abort）再合併"
         if job.worktree and (Path(job.worktree) / _INGEST_STATE_FILE).exists():
             self._reset_worktree(job)
+        if job.replaces and job.worktree and Path(job.worktree).exists():
+            try:
+                self._undo_unfinished_renames(job)
+            except IngestError as err:
+                return False, str(err)
         code, output = git(root, "merge", "--ff-only", job.branch)
         if code != 0:
             return False, ("無法自動合併：入庫期間，知識庫的主工作區有了其他變更（或有未 commit 的修改）。"
@@ -704,7 +712,8 @@ class IngestManager:
         left = len(job.pending) + sum(1 for item in job.sources if not item.ok and item.kind == KIND_SOURCE)
         merged = {item.name for item in job.sources if item.ok and item.kind == KIND_SOURCE}
         sourcelist.remember_origins(root, {name: path for name, path in job.origins.items() if name in merged})
-        sourcelist.forget_origins(root, [item.name for item in job.sources if item.ok and item.kind == KIND_REMOVE])
+        sourcelist.forget_origins(root, [item.name for item in job.sources if item.ok and item.kind == KIND_REMOVE]
+                                  + [old for new, old in job.replaces.items() if new in merged])
         self._remove_files(job)
         job.state, job.step = STATE_MERGED, "已合併到知識庫"
         self._changed(job)
@@ -1003,6 +1012,7 @@ class IngestManager:
             job.prepared, job.compared = True, False
             job.failed_inputs = list(prepared.failed)
             job.origins.update(prepared.origins)
+            job.replaces = {name: job.replace_inputs[path] for name, path in prepared.origins.items() if path in job.replace_inputs}
             if not job.pending and not finished:
                 job.prepared = False
                 raise IngestError("沒有可以加入的檔案。" + ("原因見下方訊息。" if prepared.messages else ""))
@@ -1337,6 +1347,7 @@ class IngestManager:
         要讓 kb ingest start 做完同樣的改寫再由它判斷；判斷完就放棄，工作區還原成比對前的樣子。
         """
         root, work_raw = job.worktree, paths.ingest_dir() / "work" / job.id / "raw"
+        self._rename_replaced(job)
         try:
             known = json.loads((Path(root) / _PROVENANCE_FILE).read_text(encoding="utf-8")).get("sources", {})
         except (OSError, ValueError):
@@ -1377,6 +1388,40 @@ class IngestManager:
         job.compare_note = "和知識庫裡現有的內容比對：" + "；".join(parts) + "。" if parts else ""
         if parts:
             log.info("ingest: [%s] %s", job.id, job.compare_note)
+
+    def _known_sources(self, root: str) -> dict[str, Any]:
+        try:
+            return json.loads((Path(root) / _PROVENANCE_FILE).read_text(encoding="utf-8")).get("sources", {})
+        except (OSError, ValueError):
+            return {}
+
+    def _rename_replaced(self, job: Job) -> None:
+        """使用者選了「取代舊版」的檔案：先把知識庫裡的舊來源改成新檔名。
+
+        改名之後，新版的內容對 kb 來說就是「同一份來源有更新」，走更新流程：只處理有變動的部分，舊內容被新版取代。
+        改名是整合工作區裡的一筆 commit，放棄這次入庫就跟著不見；這份來源最後沒成功的話，合併前會改回來（見 _undo_unfinished_renames）。
+        """
+        known = self._known_sources(job.worktree)
+        for new, old in job.replaces.items():
+            if f"raw/{new}" in known or f"raw/{old}" not in known:
+                continue  # 已經改過（繼續或重試），或舊的那份已經不在
+            code, output = kb(job.worktree, "source", "rename", f"raw/{old}", f"raw/{new}")
+            if code != 0:
+                # 不退回成「當成另一份」：那樣舊版會悄悄留下來，和使用者選的不一樣。
+                raise IngestError(f"沒辦法把「{old}」換成新版「{new}」：{output.strip()[-400:]}")
+            job.messages.append(f"[提醒] 「{new}」當成「{old}」的新版：只整理有變動的部分，舊版的內容由新版取代。")
+            log.info("ingest: [%s] 來源改名 %s -> %s", job.id, old, new)
+
+    def _undo_unfinished_renames(self, job: Job) -> None:
+        """合併前：要取代舊版、但這次沒整理成功的來源，把檔名改回舊的。不然知識庫裡會是新檔名配舊內容。"""
+        done = {item.name for item in job.sources if item.ok}
+        known = self._known_sources(job.worktree)
+        for new, old in job.replaces.items():
+            if new in done or f"raw/{new}" not in known:
+                continue
+            code, output = kb(job.worktree, "source", "rename", f"raw/{new}", f"raw/{old}")
+            if code != 0:
+                raise IngestError(f"「{new}」沒有整理成功，要把來源改回「{old}」時失敗：{output.strip()[-400:]}")
 
     def _missing(self, job: Job, known: dict[str, Any], work_raw: Path) -> list[str]:
         """這次加入的資料夾裡，知識庫有、這次已經不在的來源。只提醒，不動知識庫裡的頁面。"""

@@ -433,7 +433,7 @@ def test_slow_window_does_not_block_whoever_posts_updates():
     box.stop()
 
 
-def test_relative_links_are_found_in_mounted_knowledge_bases(shell, tmp_path):
+def test_relative_links_are_found_in_mounted_knowledge_bases(shell, tmp_path, monkeypatch):
     """回答裡的來源是知識庫內的相對路徑：由程式到已掛載的知識庫裡找，文字檔在檢視視窗排版顯示。"""
     import shutil
 
@@ -456,6 +456,15 @@ def test_relative_links_are_found_in_mounted_knowledge_bases(shell, tmp_path):
     # 頁面裡的連結：相對於那一頁所在的資料夾
     result = api.open_link({"href": "pin-mux.md", "from": {"kb": view["kb"], "path": "wiki/gpio/other.md"}})
     assert result["ok"] and ui.events(WINDOW_VIEWER, "view")[-1]["path"] == "wiki/gpio/pin-mux.md"
+
+    # 檢視視窗可以在檔案總管中顯示開著的檔案：位置是開啟時記下來的，不是畫面送來的
+    assert ui.events(WINDOW_VIEWER, "view")[-1]["canReveal"] is True
+    shown = []
+    monkeypatch.setattr("deska.notes.osutil.IS_WINDOWS", True)
+    monkeypatch.setattr("deska.notes.osutil.reveal_file", shown.append)
+    assert api.reveal_view()["ok"] and shown == [sample / "wiki" / "gpio" / "pin-mux.md"]
+    api.open_viewer({"kind": "svg", "title": "流程圖", "content": "<svg/>"})
+    assert api.reveal_view()["ok"] is False, "不是知識庫裡的檔案（例如回答裡的流程圖）就沒有位置可以顯示"
 
     missing = api.open_link({"href": "uart/no-such-page"})
     assert missing["ok"] is False and "找不到" in missing["message"] and "wiki/uart/no-such-page.md" in missing["message"]
