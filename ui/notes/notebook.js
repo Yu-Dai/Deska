@@ -361,7 +361,8 @@ function renderPending() {
     el('button', { class: 'iconbtn', id: 'pendNext', 'aria-label': '下一頁', 'data-tip': '下一頁 →', html: icon('right'), disabled: at === list.length - 1, onclick: () => turn(1) }));
   const box = el('div', { class: 'listing' },
     el('div', { class: 'card pend-card' },
-      el('div', { class: 'card-head' }, pager, el('span', { class: 'grow' }), el('button', { class: 'btn btn-sm', textContent: '只整理這一頁', onclick: () => startOrganize({ scope: 'page', pageId: p.id }) })),
+      el('div', { class: 'card-head' }, pager, el('span', { class: 'grow' }), el('button', { class: 'btn btn-sm', textContent: '整理到指定的地方', 'data-tip': '先選好要放進哪個主題或哪個頁面，再請 AI 整理', onclick: () => startOrganize({ scope: 'page', pageId: p.id, pick: true }) }),
+        el('button', { class: 'btn btn-sm', textContent: '只整理這一頁', onclick: () => startOrganize({ scope: 'page', pageId: p.id }) })),
       renderNoteMd(p.md, lib.dataDir)));
   frame({
     title: '待整理的隨手記',
@@ -448,13 +449,33 @@ function occupied() {
   return busy || !!ready;
 }
 
-async function startOrganize({ scope, pageId }) {
+// 開始前先指定要歸到哪裡：省掉整理完才改歸類、又要等一次
+async function pickTarget() {
+  const v = await showDialog({
+    title: '整理到哪裡',
+    message: '指定主題時，要併入這個主題的哪個頁面、或另開新頁面由 AI 決定。指定頁面時，內容全部併進那一頁。',
+    fields: [{ name: 'to', label: '歸到', value: '', choices: [
+      { value: '', label: '讓 AI 決定' },
+      ...(lib.notes.length ? [{ separator: true }] : []),
+      ...categories().map((c) => ({ value: 'c:' + c, label: `主題「${c}」`, hint: '頁面由 AI 決定' })),
+      ...(lib.notes.length ? [{ separator: true }] : []),
+      ...lib.notes.map((n) => ({ value: 'p:' + n.title, label: n.title, hint: `併入這個頁面・${n.category}` })),
+    ] }],
+    confirmText: '開始整理',
+  });
+  if (!v) return null;
+  return v.to.startsWith('c:') ? { category: v.to.slice(2) } : v.to.startsWith('p:') ? { title: v.to.slice(2) } : {};
+}
+
+async function startOrganize({ scope, pageId, pick }) {
   if (occupied()) return;
   if (!(await leaveOk())) return;
   await reload();
+  const target = pick ? await pickTarget() : {};
+  if (!target) return;
   const pageIds = scope === 'page' && pageId ? [pageId] : pending().map((p) => p.id);
   try {
-    const r = await work('正在整理', () => api.organize(pageIds, opts()));
+    const r = await work('正在整理', () => api.organize(pageIds, { ...opts(), target }));
     const result = { results: r.results, pageIds: r.pageIds, cur: 0, level: cfg.level, custom: cfg.customPrompt };
     if (!cfg.skipPreview) return deliver(result);
     // 設定成不預覽、直接存檔：使用者在看別的畫面時照樣存，但不把他帶走。

@@ -208,6 +208,21 @@ def rewrite_limit(settings: Settings) -> int:
     return limit
 
 
+def _fold(groups: list[dict[str, Any]], title: str, category: str) -> dict[str, Any]:
+    """好幾組併成一組：使用者指定全部歸到同一頁時用。"""
+    return {
+        "title": title,
+        "category": category,
+        "tags": list(dict.fromkeys(tag for group in groups for tag in group["tags"]))[:MAX_TAGS_PER_GROUP],
+        "summary": next((group["summary"] for group in groups if group["summary"]), ""),
+        "digest": "；".join(dict.fromkeys(group["digest"] for group in groups if group["digest"])),
+        "items": [item for group in groups for item in group["items"]],
+        "images": list(dict.fromkeys(name for group in groups for name in group["images"])),
+        "reminders": [item for group in groups for item in group["reminders"]],
+        "originals": {name: mark for group in groups for name, mark in (group.get("originals") or {}).items()},
+    }
+
+
 class Organizer:
     def __init__(self, store: Store, settings: Settings, chat: Callable[..., str] = modelclient.chat) -> None:
         self.store = store
@@ -232,7 +247,7 @@ class Organizer:
             extra["cancel"] = self.cancel
         return self._chat(self.settings, [{"role": "system", "content": system}, {"role": "user", "content": content}], **extra)
 
-    def route(self, pages: list[dict[str, Any]], notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def route(self, pages: list[dict[str, Any]], notes: list[dict[str, Any]], wish: str = "") -> list[dict[str, Any]]:
         """頁面 → 主題群組（每個群組帶著要併入的原文與圖片）。"""
         existing = "\n".join(f"- [{note['category']}] {note['title']}：{note['summary']}" for note in notes) or "（目前沒有任何主題）"
         blocks = []
@@ -247,6 +262,8 @@ class Organizer:
             blocks.append(block)
         all_images = [name for page in pages for name in page["images"]]
         task = f"今天是 {_day_label(date_str())}。\n\n# 現有主題\n{existing}\n\n# 便利貼頁面\n\n" + "\n\n=====\n\n".join(blocks)
+        if wish:
+            task += f"\n\n# 使用者的指定\n{wish}"
         data = parse_json(self.chat(ROUTE_SYSTEM, task, all_images))
 
         page_ids = {page["id"] for page in pages}
@@ -400,13 +417,32 @@ class Organizer:
         return {"rel": note["rel"], "title": meta["title"], "category": meta["category"], "tags": meta["tags"], "summary": meta["summary"],
                 "digest": "重新整理整個頁面", "isNew": False, "md": md, "oldMd": old_md, "fallback": fallback, "reminders": [], "group": None, "refine": True}
 
-    def run(self, pages: list[dict[str, Any]], level: int = LEVEL_DEFAULT, custom: str = "", on_progress: Progress | None = None) -> dict[str, Any]:
+    def run(self, pages: list[dict[str, Any]], level: int = LEVEL_DEFAULT, custom: str = "", on_progress: Progress | None = None,
+            target: dict[str, str] | None = None) -> dict[str, Any]:
+        """target：使用者開始前就指定要歸到哪裡。title 是頁面（全部併進這一頁），category 是主題（頁面由模型決定）。
+        指定是事後強制的，不靠模型聽話：模型分錯的也會被放回指定的地方。"""
         progress = on_progress or (lambda _payload: None)
         pages = [page for page in pages if page["md"].strip()]
         if not pages:
             raise ModelError("沒有可以整理的內容。先在隨手記寫點東西。")
         progress({"message": f"正在看 {len(pages)} 頁隨手記該歸到哪裡"})
-        groups = self.route(pages, self.store.list_notes())
+        notes = self.store.list_notes()
+        want_title = str((target or {}).get("title") or "").strip()
+        want_category = str((target or {}).get("category") or "").strip()
+        wish = ""
+        if want_title:
+            home = self.store.find_note(want_title)
+            want_category = home["category"] if home else want_category
+            wish = f"所有內容都歸到同一個主題，title 一律用「{want_title}」，不要拆開。"
+        elif want_category:
+            notes = [note for note in notes if note["category"] == want_category]
+            wish = f"category 一律用「{want_category}」。只能歸入上面列出的現有主題，或建立新主題。"
+        groups = self.route(pages, notes, wish)
+        if want_title and groups:
+            groups = [_fold(groups, want_title, want_category or groups[0]["category"])]
+        elif want_category:
+            for group in groups:
+                group["category"] = want_category
         results = []
         for index, group in enumerate(groups, start=1):
             progress({"message": f"正在整理 {index}/{len(groups)}：{group['title']}"})

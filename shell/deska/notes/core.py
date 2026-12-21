@@ -251,7 +251,8 @@ class NotesCore:
             with self.lock:
                 self.store.absorb_inline_images()
                 pages = [page for page in self.store.list_pages() if page_ids is None or page["id"] in set(page_ids)]
-            return self._organizer().run(pages, level, custom, lambda payload: self.broadcast(EVENT_PROGRESS, payload))
+            target = options.get("target") if isinstance(options, dict) and isinstance(options.get("target"), dict) else None
+            return self._organizer().run(pages, level, custom, lambda payload: self.broadcast(EVENT_PROGRESS, payload), target)
 
         return self._guarded(work)
 

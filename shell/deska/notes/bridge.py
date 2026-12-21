@@ -77,8 +77,8 @@ class NotesApi:
     # ---------- 整理 ----------
 
     @_exposed()
-    def request_organize(self, scope: str, page_id: str | None = None) -> None:
-        self._core.open_notebook({"type": "organize", "scope": str(scope), "pageId": page_id})
+    def request_organize(self, scope: str, page_id: str | None = None, pick: bool = False) -> None:
+        self._core.open_notebook({"type": "organize", "scope": str(scope), "pageId": page_id, "pick": bool(pick)})
 
     @_exposed(locked=False)
     def organize(self, page_ids: list[str] | None, options: dict[str, Any] | None = None) -> dict[str, Any]:

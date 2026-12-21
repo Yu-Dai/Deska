@@ -161,10 +161,13 @@ function showDialog({ title, message, fields = [], confirmText = '好', cancelTe
     fields.forEach((f, i) => {
       const id = `dlg-${f.name}`;
       if (f.choices?.length) {
-        const typed = el('input', { id, class: 'input', value: f.choices.includes(f.value) ? '' : f.value || '', placeholder: f.placeholder || '', spellcheck: false, 'aria-label': f.newLabel });
-        const start = f.choices.includes(f.value) ? f.value : f.value ? PICK_NEW : f.choices[0];
+        // 選項可以只給文字，也可以給 { value, label, hint } 或分隔線；沒給 newLabel 就只能從裡面選
+        const items = f.choices.map((c) => (typeof c === 'string' ? { value: c, label: c } : c));
+        const values = items.filter((c) => !c.separator).map((c) => c.value);
+        const typed = el('input', { id, class: 'input', value: values.includes(f.value) ? '' : f.value || '', placeholder: f.placeholder || '', spellcheck: false, 'aria-label': f.newLabel || f.label });
+        const start = values.includes(f.value) ? f.value : f.value && f.newLabel ? PICK_NEW : values[0];
         const show = (v) => (typed.style.display = v === PICK_NEW ? '' : 'none');
-        const pick = createSelect({ label: f.label, value: start, options: [...f.choices.map((c) => ({ value: c, label: c })), { separator: true }, { value: PICK_NEW, label: f.newLabel }],
+        const pick = createSelect({ label: f.label, value: start, options: [...items, ...(f.newLabel ? [{ separator: true }, { value: PICK_NEW, label: f.newLabel }] : [])],
           onChange: (v) => {
             show(v);
             if (v === PICK_NEW) typed.focus();

@@ -232,6 +232,20 @@ const ROOT = path.join(__dirname, '..', '..');
     await notebook.keyboard.press('Escape');
     await notebook.click('text=取消，先不整理');
 
+    // 開始整理前先指定歸到哪裡：列出主題與頁面，取消就不開始。
+    await notebook.locator('#nav .nav-item', { hasText: '待整理的隨手記' }).click();
+    await notebook.click('text=整理到指定的地方');
+    await notebook.waitForSelector('.dialog .select', { timeout: 5000 }).catch(() => problems.push('「整理到指定的地方」沒有出現選擇的對話框'));
+    await notebook.locator('.dialog .select').click();
+    await notebook.waitForTimeout(200);
+    await shot(notebook, 'notes-pick-target.png');
+    const targets = await notebook.locator('.menu').innerText().catch(() => '');
+    for (const expected of ['讓 AI 決定', '主題「IT」', 'VPN 連線', '週會']) if (!targets.includes(expected)) problems.push(`指定歸類的清單少了「${expected}」`);
+    await notebook.keyboard.press('Escape');
+    await notebook.keyboard.press('Escape');
+    await notebook.waitForTimeout(300);
+    if (await notebook.locator('#workStat').count()) problems.push('取消指定歸類後不應該開始整理');
+
     // 設定頁的筆記分頁。
     const settings = await open('settings', info.base + '/settings.html?dev', { width: 920, height: 760 });
     await settings.waitForTimeout(800);

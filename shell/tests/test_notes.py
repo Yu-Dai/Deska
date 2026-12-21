@@ -289,6 +289,35 @@ class OrganizerTest(unittest.TestCase):
         self.store = Store(Path(self.temp.name))
         self.settings = Settings(base_url="http://x/v1", model="m")
 
+    def test_where_it_goes_can_be_chosen_before_organizing(self) -> None:
+        """開始前就指定歸到哪裡：模型分到別的地方也會被放回指定的頁面或主題，不用整理完再改一次。"""
+        store = self.store
+        store.write_note({"title": "週會", "category": "會議", "tags": [], "summary": "", "md": "## 上週\n\n- 舊的決議"})
+        store.write_note({"title": "VPN", "category": "IT", "tags": [], "summary": "", "md": "舊的 vpn 筆記"})
+        page = store.list_pages()[0]
+        write_page(store, page["id"], "vpn 帳號下週換\n\n報表 12/20 前交")
+        route = {"groups": [
+            {"title": "VPN", "category": "IT", "tags": ["vpn"], "summary": "", "digest": "換帳號", "items": [{"page": page["id"], "text": "vpn 帳號下週換"}]},
+            {"title": "Q1 報表", "category": "專案", "digest": "交期", "items": [{"page": page["id"], "text": "報表 12/20 前交"}]},
+        ]}
+
+        # 指定頁面：兩組併成一組，全部進那一頁
+        chat, calls = scripted(route, {"週會": "## 上週\n\n- 舊的決議\n\n## 這週\n\n- vpn 帳號下週換\n- 報表 12/20 前交"})
+        results = Organizer(store, self.settings, chat).run(store.list_pages(), target={"title": "週會"})["results"]
+        self.assertEqual([(r["title"], r["category"], r["isNew"]) for r in results], [("週會", "會議", False)])
+        self.assertIn("title 一律用「週會」", calls[0]["text"])
+        self.assertIn("vpn 帳號下週換", calls[1]["text"])
+        self.assertIn("報表 12/20 前交", calls[1]["text"])
+        self.assertEqual(len(calls), 2, "只合併一次")
+
+        # 指定主題：頁面由模型決定，但都放在這個主題；別的主題的頁面不給模型看
+        route["groups"][0]["title"] = "VPN 帳號"
+        chat, calls = scripted(route, {"VPN 帳號": "換帳號", "Q1 報表": "交期"})
+        results = Organizer(store, self.settings, chat).run(store.list_pages(), target={"category": "會議"})["results"]
+        self.assertEqual([(r["title"], r["category"]) for r in results], [("VPN 帳號", "會議"), ("Q1 報表", "會議")])
+        self.assertIn("[會議] 週會", calls[0]["text"])
+        self.assertNotIn("[IT] VPN", calls[0]["text"])
+
     def test_route_restores_lost_lines_and_images(self) -> None:
         store = self.store
         first = store.list_pages()[0]

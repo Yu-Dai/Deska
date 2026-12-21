@@ -104,9 +104,9 @@ async function addPage() {
   ed?.focus();
 }
 
-async function organize(scope) {
+async function organize(scope, pick = false) {
   await flush();
-  await api.requestOrganize(scope, page().id);
+  await api.requestOrganize(scope, page().id, pick);
   api.hideSticky();
 }
 
@@ -155,6 +155,7 @@ $('btnOrganize').addEventListener('click', async () => {
   const n = pages.filter(hasContent).length;
   showMenu($('btnOrganize'), [
     { label: '整理這一頁', disabled: !hasContent(page()), onPick: () => organize('page') },
+    { label: '整理這一頁到指定的地方', hint: '先選主題或頁面', disabled: !hasContent(page()), onPick: () => organize('page', true) },
     { label: `整理全部（${n} 頁）`, disabled: !n, onPick: () => organize('all') },
   ], { align: 'right' });
 });
