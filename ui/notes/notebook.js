@@ -517,7 +517,11 @@ async function retarget(title, category) {
     r.group = { ...r.group, title, category: r.category };
     return render();
   }
-  if (!(await confirmRedo())) return render();
+  // 其他情況都要請 AI 再整理一次：先問，免得只是選來看看就開始跑
+  const into = lib.notes.some((n) => sameTitle(n.title, title)) || P.results.some((x, i) => i !== P.cur && sameTitle(x.title, title));
+  const ok = await showDialog({ title: `改歸到「${title}」？`, confirmText: '請 AI 重新整理',
+    message: (into ? '要請 AI 把這次的內容併進這個頁面，需要等一下。' : '要請 AI 只用這次的內容重新整理成新頁面，需要等一下。') + (anyDirty() ? '你在預覽裡改過的文字會被新的整理結果取代。' : '') });
+  if (!ok) return render();
   const other = P.results.findIndex((x, i) => i !== P.cur && sameTitle(x.title, title));
   if (other >= 0) {
     // 這次整理裡已經有同一個主題：兩份合成一份

@@ -212,6 +212,13 @@ const ROOT = path.join(__dirname, '..', '..');
     await notebook.waitForTimeout(400);
     const left = await notebook.evaluate(() => [P.results.map((r) => r.title).join(), P.pageIds.join()]);
     if (left[0] !== '乙頁面' || left[1] !== 'p2') problems.push('「這個先不存」之後剩下的頁面或隨手記不對：' + JSON.stringify(left));
+    // 改歸到別的頁面要請 AI 重新整理：先問，取消就什麼都不做。
+    await notebook.evaluate(() => { retarget('VPN 連線'); });
+    await notebook.waitForSelector('.dialog', { timeout: 5000 }).catch(() => problems.push('改歸到現有頁面前應該先問要不要請 AI 重新整理'));
+    await shot(notebook, 'notes-retarget-ask.png');
+    await notebook.keyboard.press('Escape');
+    await notebook.waitForTimeout(300);
+    if (await notebook.locator('#workStat').count() || (await notebook.evaluate(() => P.results[0].title)) !== '乙頁面') problems.push('取消改歸類後不應該開始整理，也不應該改到歸類');
     // 另存時主題用選的。
     await notebook.evaluate(() => { P.results[0].isNew = false; P.results[0].rel = null; render(); });
     await notebook.click('text=另存成新頁面');
