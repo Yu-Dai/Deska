@@ -33,7 +33,7 @@ function Copy-Tree($from, $to, $excludeDirs) {
 }
 
 # pip 一律信任 pypi.org 與 files.pythonhosted.org（不驗證它們的憑證）：公司網路會替換 HTTPS 憑證，照正常方式一定失敗。
-# npm 先照正常方式裝，失敗才改成不驗證憑證。
+# npm 也一樣，一律加 --strict-ssl=false。
 function Pip-Install($py, $pipArgs) {
     & $py -m pip install --disable-pip-version-check @TrustedHosts @pipArgs
     if ($LASTEXITCODE -ne 0) { Fail "安裝 Python 套件失敗，原因在上面 pip 的訊息裡。連線逾時或找不到套件：請確認這台電腦連得到 pypi.org，或公司有沒有內部的套件來源" }
@@ -50,13 +50,10 @@ function Npm-Ready($folder) {
 }
 
 function Npm-Install($folder) {
-    $npmArgs = @("install", "--omit=dev", "--no-audit", "--no-fund")
+    # 一律加 --strict-ssl=false（不驗證 npm 套件來源的憑證）：公司網路會替換 HTTPS 憑證，照正常方式會失敗。
+    # 用 cmd 執行 npm：PowerShell 直接呼叫時找到的是 npm.ps1，新版的它會把指令拆錯（出現 Unknown command: "pm"）。
     Push-Location $folder
-    & npm @npmArgs
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "npm 安裝失敗，可能是公司網路替換了 HTTPS 憑證。改用 --strict-ssl=false 再試一次（不驗證 npm 套件來源的憑證）。" -ForegroundColor Yellow
-        & npm @npmArgs --strict-ssl=false
-    }
+    cmd /c "npm install --omit=dev --no-audit --no-fund --strict-ssl=false"
     $exit = $LASTEXITCODE
     Pop-Location
     if ($exit -ne 0) { Fail "在 $folder 執行 npm install 失敗。請確認這台電腦連得到 registry.npmjs.org，或公司有沒有內部的套件來源" }

@@ -63,7 +63,7 @@ tools/ui-check 介面的自動化檢查
 
 ```
 cd packages\llm-wiki
-npm install --omit=dev
+npm install --omit=dev --strict-ssl=false
 cd ..\..\shell
 python -m venv .venv
 .venv\Scripts\pip install --trusted-host pypi.org --trusted-host files.pythonhosted.org -r requirements.txt
@@ -74,7 +74,7 @@ python -m venv .venv
 `envcheck` 會逐項寫出通過或未通過，並在最後列出要用眼睛確認的項目（透明視窗、系統匣、熱鍵、螢幕縮放）。
 報告存在 `%LOCALAPPDATA%\Deska\check-report.txt`。
 
-`pip install` 一律加 `--trusted-host pypi.org --trusted-host files.pythonhosted.org`（公司網路會替換 HTTPS 憑證）；`npm install` 失敗時加 `--strict-ssl=false`，或改用公司內部的套件來源。
+`pip install` 一律加 `--trusted-host pypi.org --trusted-host files.pythonhosted.org`（公司網路會替換 HTTPS 憑證）；`npm install` 也一律加 `--strict-ssl=false`，或改用公司內部的套件來源。
 
 想改用別處的 llm-wiki 或 to-markdown 時，用環境變數 `DESKA_LLM_WIKI`、`DESKA_TOMD` 指過去。
 
@@ -389,7 +389,7 @@ node tools\ui-check\notes-check.js python執行檔 輸出資料夾   筆記頁�
 - 不用指定任何資料夾：要帶走的 llm-wiki 與 to-markdown 就是 `packages\` 裡的那兩份。
 - 腳本會先檢查它們的相依套件，缺了才裝：llm-wiki 用 `npm install`（裝在 `packages\llm-wiki\node_modules`），
   to-markdown 的 PDF 套件和 Deska 自己的 Python 套件一起用 `pip` 裝進獨立的環境（`build\venv`）。
-- 公司網路替換憑證讓安裝失敗時，`npm` 會自動改用 `--strict-ssl=false` 重試並在畫面上說明；`pip` 一律用 `--trusted-host pypi.org --trusted-host files.pythonhosted.org` 安裝。
+- 公司網路會替換憑證，所以 `npm` 一律用 `--strict-ssl=false` 安裝；`pip` 一律用 `--trusted-host pypi.org --trusted-host files.pythonhosted.org` 安裝。
 - 接著把這台電腦的 `node.exe`、llm-wiki（含相依套件）、轉檔腳本帶進來，用 PyInstaller 打包。
 - 產物是 `dist\Deska\`（約 250 MB）與 `dist\Deska-<版本>.zip`。
 
