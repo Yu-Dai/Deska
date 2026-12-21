@@ -1,11 +1,11 @@
-"""整理筆記時連模型端點的方式（OpenAI 相容的 /chat/completions）。用的是設定頁「模型」那一份設定，
+"""整理筆記時連模型端點的方式（OpenAI 相容的 /chat/completions，或 Anthropic 格式的 /v1/messages）。用的是設定頁「模型」那一份設定，
 不經過問答與入庫用的 Agent 服務：整理筆記是固定的兩步，不需要工具。做法與 Agent 服務相同：
 
 1. 不經過系統的代理伺服器，直接連模型閘道。
 2. 每個請求都開一條新連線，不重複使用閒置的連線。公司網路的設備常會悄悄切斷閒置連線，
    重複使用時請求會被送進一條已經死掉的連線，等很久才發現。
 3. 連線上超過指定秒數沒有任何資料（還沒回應，或回應到一半停住）就放棄，並自動重試一次。
-4. 金鑰預設放在 Authorization: Bearer；有填 API Key Header 就放在那個 header。
+4. 金鑰預設放在 Authorization: Bearer（Anthropic 格式是 x-api-key）；有填 API Key Header 就放在那個 header。
 5. 模型的思考內容（串流裡的 reasoning_content，或回覆裡的 <think>…</think>）不採用。
 6. 模型正在做什麼（還沒回應、思考了幾個字、回覆了幾個字、最新的一小段）可以即時回報給呼叫的人，
    畫面才不會看起來像卡住。回報的函式必須立刻返回，不能讓讀取模型的速度被畫面拖慢。
@@ -26,7 +26,7 @@ import time
 import urllib.parse
 from typing import Any, Callable
 
-from ..settings import DEFAULT_REQUEST_TIMEOUT_SECONDS, ModelSettings as Settings
+from ..settings import API_ANTHROPIC, DEFAULT_REQUEST_TIMEOUT_SECONDS, ModelSettings as Settings
 
 log = logging.getLogger("deska")
 
@@ -35,12 +35,18 @@ RETRY_WAIT_SECONDS = 2
 TEMPERATURE = 0.2
 _BODY_PREVIEW_CHARS = 300
 _HTTP_OK = 200
-_RETRY_STATUSES = {429, 500, 502, 503, 504}
+_RETRY_STATUSES = {429, 500, 502, 503, 504, 529}
 _STATUS_HINTS = {
     401: "金鑰或 API Key Header 不對",
     403: "金鑰沒有使用這個模型的權限",
-    404: "URL 或模型名稱不對（URL 只填到 /v1）",
+    404: "URL、模型名稱或 API 格式不對（OpenAI 相容格式的 URL 只填到 /v1）",
 }
+ANTHROPIC_VERSION = "2023-06-01"
+# Anthropic 格式一定要給輸出上限。設定頁沒填時用這個值（目前的模型都接受）。
+ANTHROPIC_DEFAULT_MAX_TOKENS = 32_000
+# 思考程度放在 output_config.effort，最低是 low。
+ANTHROPIC_EFFORTS = {"none": "low", "minimal": "low", "low": "low", "medium": "medium", "high": "high"}
+_DATA_URL = re.compile(r"^data:([^;,]+);base64,(.*)$", re.DOTALL)
 ACTIVITY_TAIL_CHARS = 160
 # 回報：{"stage": "waiting" | "thinking" | "replying" | "retrying", "thinking": 字數, "reply": 字數, "tail": 最新的一小段, "note": 說明}
 Activity = Callable[[dict[str, Any]], None]
@@ -104,8 +110,135 @@ def strip_think(text: str) -> str:
     return _THINK.sub("", text or "").strip()
 
 
+def is_anthropic(settings: Settings) -> bool:
+    return settings.api_format == API_ANTHROPIC
+
+
+def endpoint(settings: Settings) -> str:
+    """實際送請求的網址。Anthropic 格式的 URL 填到網域或 /v1 都可以。"""
+    base = settings.base_url.strip().rstrip("/")
+    if not is_anthropic(settings):
+        return base + "/chat/completions"
+    return base + ("/messages" if base.lower().endswith("/v1") else "/v1/messages")
+
+
+def request_headers(settings: Settings) -> dict[str, str]:
+    return _headers(settings)
+
+
+def _anthropic_part(part: Any) -> dict[str, Any]:
+    if isinstance(part, dict) and part.get("type") == "image_url":
+        url = str((part.get("image_url") or {}).get("url", ""))
+        match = _DATA_URL.match(url)
+        if match:
+            return {"type": "image", "source": {"type": "base64", "media_type": match.group(1), "data": match.group(2)}}
+        return {"type": "image", "source": {"type": "url", "url": url}}
+    if isinstance(part, dict) and part.get("type") == "text":
+        return {"type": "text", "text": str(part.get("text", ""))}
+    return {"type": "text", "text": part if isinstance(part, str) else json.dumps(part, ensure_ascii=False)}
+
+
+def anthropic_body(settings: Settings, messages: list[dict[str, Any]], max_tokens: int | None, stream: bool) -> dict[str, Any]:
+    """把 OpenAI 寫法的訊息換成 Anthropic 格式的請求：system 訊息搬到最上層，圖片換成 image 區塊。
+    不帶 temperature（新的模型不接受），也不指定 thinking（由模型自己決定）。"""
+    system: list[str] = []
+    turns: list[dict[str, Any]] = []
+    for message in messages:
+        content = message.get("content")
+        if message.get("role") == "system":
+            system.append(content if isinstance(content, str) else "".join(str(part.get("text", "")) for part in content or [] if isinstance(part, dict)))
+            continue
+        role = "assistant" if message.get("role") == "assistant" else "user"
+        turns.append({"role": role, "content": content if isinstance(content, str) else [_anthropic_part(part) for part in content or []]})
+    body: dict[str, Any] = {"model": settings.model, "max_tokens": max_tokens or settings.max_output_tokens or ANTHROPIC_DEFAULT_MAX_TOKENS, "messages": turns}
+    if system:
+        body["system"] = "\n\n".join(part for part in system if part)
+    if stream:
+        body["stream"] = True
+    effort = ANTHROPIC_EFFORTS.get(settings.reasoning_effort.strip().lower())
+    if effort:
+        body["output_config"] = {"effort": effort}
+    return body
+
+
+_ANTHROPIC_FINISH = {"max_tokens": "length", "model_context_window_exceeded": "length"}
+
+
+def _anthropic_refused(stop: str) -> None:
+    if stop == "refusal":
+        raise ModelError("模型拒絕處理這段內容（Anthropic 的安全機制擋下了）。請換一種說法或拿掉敏感的內容再試。")
+
+
+def _read_anthropic_stream(response: http.client.HTTPResponse, report: Activity | None = None) -> tuple[str, str, int]:
+    """讀 Anthropic 格式的事件流，回傳（內容, 結束原因, 思考的字數）。結束原因換成和 OpenAI 相同的說法（length／stop）。"""
+    parts: list[str] = []
+    thinking = replied = 0
+    recent = ""
+    stop = ""
+    done = False
+    while True:
+        line = response.readline()
+        if not line:
+            break
+        text = line.decode("utf-8", errors="replace").strip()
+        if not text.startswith("data:"):
+            continue
+        try:
+            event = json.loads(text[len("data:"):].strip())
+        except ValueError:
+            continue
+        kind = event.get("type")
+        if kind == "error":
+            error = event.get("error") or {}
+            message = f"模型端點回報錯誤：{str(error.get('message', error))[:_BODY_PREVIEW_CHARS]}"
+            raise (_Retryable if error.get("type") in ("overloaded_error", "api_error", "rate_limit_error") else ModelError)(message)
+        if kind == "content_block_delta":
+            delta = event.get("delta") or {}
+            stage = ""
+            thought = delta.get("thinking") if delta.get("type") == "thinking_delta" else None
+            piece = delta.get("text") if delta.get("type") == "text_delta" else None
+            if isinstance(thought, str) and thought:
+                thinking += len(thought)
+                stage, recent = "thinking", (recent if replied == 0 else "") + thought
+            if isinstance(piece, str) and piece:
+                parts.append(piece)
+                stage, recent = "replying", (recent if replied else "") + piece
+                replied += len(piece)
+            if stage and report:
+                recent = recent[-ACTIVITY_TAIL_CHARS:]
+                report({"stage": stage, "thinking": thinking, "reply": replied, "tail": recent})
+        elif kind == "message_delta":
+            stop = (event.get("delta") or {}).get("stop_reason") or stop
+        elif kind == "message_stop":
+            done = True
+            break
+    if not done and not stop:
+        raise _Retryable("模型的回應到一半中斷了")
+    _anthropic_refused(stop)
+    return "".join(parts), _ANTHROPIC_FINISH.get(stop, "stop"), thinking
+
+
+def _read_anthropic_json(raw: bytes) -> tuple[str, str, int]:
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except ValueError as err:
+        raise ModelError("模型端點回覆的不是 JSON，URL 可能不是 Anthropic 格式的端點") from err
+    blocks = payload.get("content") if isinstance(payload, dict) else None
+    if not isinstance(blocks, list):
+        raise ModelError("模型端點有回覆，但格式不是 Anthropic 的 messages。請確認設定頁的 API 格式")
+    stop = str(payload.get("stop_reason") or "")
+    _anthropic_refused(stop)
+    text = "".join(str(block.get("text", "")) for block in blocks if isinstance(block, dict) and block.get("type") == "text")
+    return text, _ANTHROPIC_FINISH.get(stop, "stop"), 0
+
+
 def _headers(settings: Settings) -> dict[str, str]:
     headers = {"Content-Type": "application/json", "Accept": "text/event-stream, application/json", "Connection": "close"}
+    if is_anthropic(settings):
+        headers["anthropic-version"] = ANTHROPIC_VERSION
+        if settings.api_key:
+            headers[settings.api_key_header or "x-api-key"] = settings.api_key
+        return headers
     if settings.api_key_header:
         headers[settings.api_key_header] = settings.api_key
     elif settings.api_key:
@@ -114,7 +247,7 @@ def _headers(settings: Settings) -> dict[str, str]:
 
 
 def _connect(settings: Settings, timeout: float) -> tuple[http.client.HTTPConnection, str]:
-    url = urllib.parse.urlsplit(settings.base_url.rstrip("/") + "/chat/completions")
+    url = urllib.parse.urlsplit(endpoint(settings))
     if url.scheme == "https":
         connection: http.client.HTTPConnection = http.client.HTTPSConnection(url.netloc, timeout=timeout, context=ssl.create_default_context())
     else:
@@ -207,7 +340,10 @@ def _request(settings: Settings, body: dict[str, Any], timeout: float, serial: i
             detail = response.read().decode("utf-8", errors="replace")[:_BODY_PREVIEW_CHARS]
             message = f"模型端點回覆 HTTP {response.status}。{_STATUS_HINTS.get(response.status, '請確認設定')}。端點的訊息：{detail}"
             raise (_Retryable if response.status in _RETRY_STATUSES else ModelError)(message)
-        if "text/event-stream" in (response.getheader("Content-Type") or "").lower():
+        streamed = "text/event-stream" in (response.getheader("Content-Type") or "").lower()
+        if is_anthropic(settings):
+            result = _read_anthropic_stream(response, report) if streamed else _read_anthropic_json(response.read())
+        elif streamed:
             result = _read_stream(response, report)
         else:
             result = _read_json(response.read())
@@ -241,14 +377,17 @@ def chat(settings: Settings, messages: list[dict[str, Any]], *, max_tokens: int 
     global _serial  # noqa: PLW0603 - 只是記錄檔裡的流水號
     if not settings.is_configured:
         raise ModelError("還沒設定模型。請到設定頁的「模型」填入模型 URL 與模型名稱。")
-    body: dict[str, Any] = {"model": settings.model, "temperature": TEMPERATURE, "messages": messages}
-    if stream:
-        body["stream"] = True
-    if settings.reasoning_effort.strip():
-        body["reasoning_effort"] = settings.reasoning_effort.strip().lower()
-    limit = max_tokens or settings.max_output_tokens
-    if limit:
-        body["max_tokens"] = limit
+    if is_anthropic(settings):
+        body = anthropic_body(settings, messages, max_tokens, stream)
+    else:
+        body = {"model": settings.model, "temperature": TEMPERATURE, "messages": messages}
+        if stream:
+            body["stream"] = True
+        if settings.reasoning_effort.strip():
+            body["reasoning_effort"] = settings.reasoning_effort.strip().lower()
+        limit = max_tokens or settings.max_output_tokens
+        if limit:
+            body["max_tokens"] = limit
     body.update(extra or {})
     idle = float(timeout or settings.request_timeout_seconds or DEFAULT_REQUEST_TIMEOUT_SECONDS)
     for attempt in range(retries + 1):

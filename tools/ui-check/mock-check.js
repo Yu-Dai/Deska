@@ -229,6 +229,16 @@ const server = http.createServer((req, res) => {
   if (!(await s.locator('.busy-bar').isVisible())) problems.push('等待中沒有顯示頂端的進度線');
   await s.waitForTimeout(600);
   if (await s.locator('#m-test.is-busy').count()) problems.push('完成後按鈕沒有恢復');
+  // API 格式與整理用的另一個模型
+  await s.click('#m-format button[data-value="anthropic"]');
+  if (!(await s.locator('#m-base-url-hint').innerText()).includes('/messages')) problems.push('選 Anthropic 格式後，模型 URL 的說明沒有跟著換');
+  await s.click('#m-format button[data-value="openai"]');
+  if (await s.locator('#o-fields').isVisible()) problems.push('沒打開「整理用另一個模型」時不該看到它的欄位');
+  await s.locator('#o-enabled').evaluate((box) => box.click());
+  if (!(await s.locator('#o-model').isVisible())) problems.push('打開「整理用另一個模型」後沒有出現欄位');
+  if ((await s.locator('#o-format button[aria-pressed="true"]').getAttribute('data-value')) !== 'anthropic') problems.push('整理用模型的 API 格式沒有照設定顯示');
+  await s.locator('#o-test').scrollIntoViewIfNeeded();
+  await s.screenshot({ path: path.join(out, 'settings-organize-model.png') });
   if (await s.locator('.busy-bar').isVisible()) problems.push('完成後進度線沒有消失');
   await s.click('#tabbtn-kb');
   // 共享：連結圖示、鎖、更新、推送、分享

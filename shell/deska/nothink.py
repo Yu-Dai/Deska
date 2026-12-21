@@ -16,6 +16,7 @@ log = logging.getLogger(__name__)
 
 NOT_NEEDED = "not_needed"      # 這個模型本來就不思考
 UNSUPPORTED = "unsupported"    # 試過的寫法都關不掉
+BUILT_IN = "built_in"          # Anthropic 格式：思考多寡由模型自己拿捏，不另外關
 # 依序試。每一種是（代號, 要放進請求的欄位, 給使用者看的說明）。
 METHODS: list[tuple[str, dict[str, Any], str]] = [
     ("chat_template_kwargs", {"chat_template_kwargs": {"enable_thinking": False}}, "chat_template_kwargs.enable_thinking=false"),
@@ -47,6 +48,8 @@ def _load() -> dict[str, Any]:
 
 def known(model: ModelSettings) -> str:
     """之前試出來的結果：某一種寫法的代號、NOT_NEEDED、UNSUPPORTED；沒試過回傳空字串。"""
+    if modelclient.is_anthropic(model):
+        return BUILT_IN  # 要試的那幾種寫法都是 OpenAI 相容端點的，Anthropic 格式不用試
     value = _load().get(_key(model))
     return value if isinstance(value, str) else ""
 
@@ -74,6 +77,8 @@ def _thinks(model: ModelSettings, extra: dict[str, Any], cancel: modelclient.Can
 
 def detect(model: ModelSettings, cancel: modelclient.Cancel | None = None, on_step: Callable[[str], None] | None = None) -> str:
     """試出這個端點怎麼關掉思考並記下來。連第一個請求都失敗時丟出 ModelError（什麼都不記，下次再試）。"""
+    if modelclient.is_anthropic(model):
+        return BUILT_IN
     if on_step:
         on_step("看模型平常會不會思考")
     if not _thinks(model, {}, cancel):
@@ -106,6 +111,8 @@ def extra_body(method: str) -> dict[str, Any]:
 def describe(method: str) -> str:
     if method == NOT_NEEDED:
         return "這個模型不會先思考，看圖時不用另外處理。"
+    if method == BUILT_IN:
+        return "Anthropic 格式的模型自己決定要思考多少，看圖時不另外關掉。"
     if method == UNSUPPORTED:
         return "這個端點關不掉模型的思考（試過的寫法都沒有作用）。精準轉檔看圖會比較慢，每張圖有輸出上限，超過的那張不會有描述。"
     label = next((label for name, _, label in METHODS if name == method), "")

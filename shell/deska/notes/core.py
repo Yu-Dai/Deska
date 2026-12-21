@@ -216,7 +216,7 @@ class NotesCore:
             self.broadcast(EVENT_PROGRESS, {"message": ""})
 
     def _organizer(self) -> Organizer:
-        organizer = Organizer(self.store, self._get_settings().model)
+        organizer = Organizer(self.store, self._get_settings().organize_model())
         organizer.on_activity = self._note_activity
         organizer.cancel = self._cancel
         return organizer

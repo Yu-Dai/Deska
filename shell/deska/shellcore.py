@@ -466,7 +466,7 @@ class ShellCore:
             targets, targets_error = ingest.targets(), ""
         except ingest.IngestError as err:
             targets, targets_error = [], str(err)
-        precise, precise_reason = converter.precise_ready(self.settings.model)
+        precise, precise_reason = converter.precise_ready(self.settings.organize_model())
         tomd, tomd_reason = converter.tomd_available()
         return {
             "paths": list(self._add_paths),
@@ -662,11 +662,14 @@ class ShellCore:
 
     def test_model(self, update: dict[str, Any]) -> dict[str, Any]:
         candidate = settings_module.apply_update(self.settings, update if isinstance(update, dict) else {})
-        ok, message = test_model(candidate.model)
-        if ok:
+        # which 是 "organize" 時測整理用的模型（設定頁打開「整理用另一個模型」時那一份）。
+        organize = isinstance(update, dict) and update.get("which") == "organize"
+        target = candidate.organize_model() if organize else candidate.model
+        ok, message = test_model(target)
+        if ok and target == candidate.organize_model():
             # 順便試出這個端點怎麼關掉思考（精準轉檔看圖時用），之後轉檔就不用再試。
             try:
-                message += nothink.describe(nothink.detect(candidate.model))
+                message += nothink.describe(nothink.detect(target))
             except ModelError as err:
                 message += f"（還沒辦法確認怎麼關掉模型的思考：{err}）"
         return {"ok": ok, "message": message}

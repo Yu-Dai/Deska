@@ -13,6 +13,11 @@ import https from 'node:https';
 import { Readable } from 'node:stream';
 import { createOpenAICompatible } from '#deps';
 import type { LanguageModel } from '#deps';
+// @ts-expect-error 打包好的檔案沒有型別宣告（來源與打包方式見 tools/agent-anthropic/）
+import { createAnthropic } from './vendor/anthropic.mjs';
+
+const ANTHROPIC_FORMAT = 'anthropic';
+const ANTHROPIC_EFFORTS: Record<string, string> = { none: 'low', minimal: 'low', low: 'low', medium: 'medium', high: 'high' };
 
 const DEFAULT_IDLE_TIMEOUT_SECONDS = 300;
 const MS_PER_SECOND = 1000;
@@ -100,6 +105,21 @@ export function createModelFetch(options: { idleTimeoutMs: number; log?: (line: 
   });
 }
 
+/** Anthropic 格式（/v1/messages）。網址填到網域或 /v1 都可以。金鑰預設放在 x-api-key；有填 API Key Header 就另外放一份在那個 header。 */
+function createAnthropicModel(options: { baseURL: string; modelId: string; apiKey: string; apiKeyHeader: string; idleTimeoutMs: number; reasoningEffort: string }): LanguageModel {
+  const trimmed = options.baseURL.replace(/\/+$/, '');
+  const baseURL = /\/v1$/i.test(trimmed) ? trimmed : `${trimmed}/v1`;
+  // 思考程度：Anthropic 格式放在 output_config.effort，最低是 low。
+  const effort = ANTHROPIC_EFFORTS[options.reasoningEffort];
+  const custom = options.apiKeyHeader && options.apiKeyHeader.toLowerCase() !== 'x-api-key';
+  const provider = createAnthropic({
+    baseURL, apiKey: options.apiKey || 'none',
+    ...(custom ? { headers: { [options.apiKeyHeader]: options.apiKey } } : {}),
+    fetch: createModelFetch({ idleTimeoutMs: options.idleTimeoutMs, ...(effort ? { extraBody: { output_config: { effort } } } : {}) }),
+  });
+  return provider(options.modelId) as unknown as LanguageModel;
+}
+
 /** 依環境變數建立模型。問答服務與入庫服務共用。 */
 export function createDeskaModel(env: NodeJS.ProcessEnv): LanguageModel | { baseURL: string; modelId: string } {
   const baseURL = env.AGENT_BASE_URL ?? '';
@@ -112,6 +132,9 @@ export function createDeskaModel(env: NodeJS.ProcessEnv): LanguageModel | { base
   const idleTimeoutMs = (Number.isFinite(timeoutSeconds) && timeoutSeconds > 0 ? timeoutSeconds : DEFAULT_IDLE_TIMEOUT_SECONDS) * MS_PER_SECOND;
   // 思考程度：設定頁有填才帶。模型端不支援時通常會忽略這個欄位。
   const reasoningEffort = (env.DESKA_REASONING_EFFORT ?? '').trim();
+  if ((env.AGENT_API_FORMAT ?? '').trim().toLowerCase() === ANTHROPIC_FORMAT) {
+    return createAnthropicModel({ baseURL, modelId, apiKey, apiKeyHeader, idleTimeoutMs, reasoningEffort });
+  }
   const provider = createOpenAICompatible({
     name: 'custom', baseURL, includeUsage: true,
     ...(apiKeyHeader ? { headers: { [apiKeyHeader]: apiKey } } : { apiKey }),

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -29,10 +29,15 @@ DEFAULT_NOTE_HOTKEY = "Alt+`"
 NOTE_LEVEL_DEFAULT = 2
 NOTE_LEVEL_CUSTOM = 5
 NOTE_LEVELS = (1, 2, 3, 4, NOTE_LEVEL_CUSTOM)
+# 模型端點的格式：OpenAI 相容（/chat/completions）或 Anthropic（/v1/messages）。
+API_OPENAI = "openai"
+API_ANTHROPIC = "anthropic"
+API_FORMATS = (API_OPENAI, API_ANTHROPIC)
 
 
 @dataclass
 class ModelSettings:
+    api_format: str = API_OPENAI
     base_url: str = ""
     model: str = ""
     api_key: str = ""
@@ -60,6 +65,26 @@ class ModelSettings:
     @property
     def is_configured(self) -> bool:
         return bool(self.base_url.strip() and self.model.strip())
+
+
+# 整理用的模型可以另外指定的欄位；其餘（時間上限、同時整理幾份…）一律沿用「模型」那一份。
+ORGANIZE_FIELDS = ("api_format", "base_url", "model", "api_key", "api_key_header", "context_length", "max_output_tokens",
+                   "supports_images", "reasoning_effort")
+
+
+@dataclass
+class OrganizeSettings:
+    """整理（加入知識庫、整理筆記、精準轉檔看圖）用的模型。enabled 是 False 時和對話用同一個模型。"""
+    enabled: bool = False
+    api_format: str = API_OPENAI
+    base_url: str = ""
+    model: str = ""
+    api_key: str = ""
+    api_key_header: str = ""
+    context_length: int | None = None
+    max_output_tokens: int | None = None
+    supports_images: bool = True
+    reasoning_effort: str = ""
 
 
 @dataclass
@@ -108,12 +133,25 @@ class Settings:
     model: ModelSettings = field(default_factory=ModelSettings)
     window: WindowSettings = field(default_factory=WindowSettings)
     notes: NoteSettings = field(default_factory=NoteSettings)
+    organize: OrganizeSettings = field(default_factory=OrganizeSettings)
+
+    def organize_model(self) -> ModelSettings:
+        """整理時實際用的模型設定。"""
+        if not self.organize.enabled:
+            return self.model
+        return replace(self.model, **{name: getattr(self.organize, name) for name in ORGANIZE_FIELDS})
+
+    def for_organizing(self) -> "Settings":
+        """給入庫與整理筆記用的設定：model 換成整理用的模型，其餘相同。"""
+        return replace(self, model=self.organize_model()) if self.organize.enabled else self
 
     def public_dict(self) -> dict[str, Any]:
         """給介面用：不含金鑰，只說有沒有設定過。"""
         data = asdict(self)
         data["model"].pop("api_key")
         data["model"]["api_key_set"] = bool(self.model.api_key)
+        data["organize"].pop("api_key")
+        data["organize"]["api_key_set"] = bool(self.organize.api_key)
         data["key_storage_encrypted"] = secretstore.IS_ENCRYPTED
         data["notes"]["notes_dir"] = str(self.notes.notes_path())
         return data
@@ -162,17 +200,27 @@ def validate(settings: Settings) -> list[str]:
     from .hotkey import parse_hotkey  # 延後匯入，避免循環
 
     problems: list[str] = []
-    url = settings.model.base_url.strip()
-    if url and not url.lower().startswith(("http://", "https://")):
-        problems.append("模型 URL 要以 http:// 或 https:// 開頭")
-    if url.rstrip("/").lower().endswith("/chat/completions"):
-        problems.append("模型 URL 只填到 /v1 這一層，不要包含 /chat/completions")
+    checked = [("模型", settings.model)]
+    if settings.organize.enabled:
+        checked.append(("整理用的模型", settings.organize))
+        if not (settings.organize.base_url.strip() and settings.organize.model.strip()):
+            problems.append("整理用的模型要填模型 URL 與模型名稱；不想分開設定就關掉「整理用另一個模型」")
+    for label, item in checked:
+        url = item.base_url.strip()
+        if url and not url.lower().startswith(("http://", "https://")):
+            problems.append(f"{label} URL 要以 http:// 或 https:// 開頭")
+        if item.api_format not in API_FORMATS:
+            problems.append(f"{label}的 API 格式只能是 OpenAI 相容或 Anthropic")
+        if url.rstrip("/").lower().endswith(("/chat/completions", "/messages")):
+            problems.append(f"{label} URL 不要包含 /chat/completions 或 /messages：OpenAI 相容格式填到 /v1 這一層，Anthropic 格式填到網域或 /v1")
+        if item.reasoning_effort.strip().lower() not in REASONING_EFFORTS:
+            problems.append(f"{label}的思考程度只能填 none、minimal、low、medium、high 其中之一，或留空（不指定）")
+        if item.context_length and item.max_output_tokens and item.max_output_tokens >= item.context_length:
+            problems.append(f"{label}的 max output tokens 要小於 context length")
     if settings.window.after_send not in AFTER_SEND_CHOICES:
         problems.append("送出後的行為只能是「縮成呼吸圖示」「縮起」「留在畫面上」其中之一")
     if not settings.model.max_turn_minutes or not settings.model.max_steps:
         problems.append("時間上限與步數上限都要填大於 0 的整數")
-    if settings.model.reasoning_effort.strip().lower() not in REASONING_EFFORTS:
-        problems.append("思考程度只能填 none、minimal、low、medium、high 其中之一，或留空（不指定）")
     if not settings.model.request_timeout_seconds:
         problems.append("模型沒有回應的等待時間要填大於 0 的整數（秒）")
     if not settings.model.max_parallel_ingest or settings.model.max_parallel_ingest > MAX_PARALLEL_INGEST:
@@ -191,10 +239,11 @@ def validate(settings: Settings) -> list[str]:
         problems.append("輸入框和隨手記不能用同一組熱鍵，請改掉其中一組")
     if settings.notes.level not in NOTE_LEVELS:
         problems.append("整理程度不在可選的範圍內")
-    limit, output = settings.model.context_length, settings.model.max_output_tokens
-    if limit and output and output >= limit:
-        problems.append("max output tokens 要小於 context length")
     return problems
+
+
+_SECTIONS = ("model", "window", "notes", "organize")
+_KEY_SECTIONS = ("model", "organize")
 
 
 def load(path: Path) -> Settings:
@@ -205,16 +254,18 @@ def load(path: Path) -> Settings:
         return settings
     if not isinstance(raw, dict):
         return settings
-    for name in ("model", "window", "notes"):
+    for name in _SECTIONS:
         if isinstance(raw.get(name), dict):
             _fill(getattr(settings, name), raw[name])
-    settings.model.api_key = secretstore.unprotect(str(raw.get("model", {}).get("api_key_protected", "")))
+            if name in _KEY_SECTIONS:
+                getattr(settings, name).api_key = secretstore.unprotect(str(raw[name].get("api_key_protected", "")))
     return settings
 
 
 def save(path: Path, settings: Settings) -> None:
     data = asdict(settings)
-    data["model"]["api_key_protected"] = secretstore.protect(data["model"].pop("api_key"))
+    for name in _KEY_SECTIONS:
+        data[name]["api_key_protected"] = secretstore.protect(data[name].pop("api_key"))
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_suffix(".tmp")
     temp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -227,23 +278,26 @@ def apply_update(settings: Settings, update: dict[str, Any]) -> Settings:
         model=ModelSettings(**asdict(settings.model)),
         window=WindowSettings(**asdict(settings.window)),
         notes=NoteSettings(**asdict(settings.notes)),
+        organize=OrganizeSettings(**asdict(settings.organize)),
     )
-    for name in ("model", "window", "notes"):
+    for name in _SECTIONS:
         section = update.get(name)
         if not isinstance(section, dict):
             continue
         section = dict(section)
-        if name == "model":
+        if name in _KEY_SECTIONS:
+            target = getattr(merged, name)
             new_key = section.pop("api_key", "")
             clear = section.pop("clear_api_key", False)
             if clear is True:
-                merged.model.api_key = ""
+                target.api_key = ""
             elif isinstance(new_key, str) and new_key.strip():
-                merged.model.api_key = new_key.strip()
+                target.api_key = new_key.strip()
         _fill(getattr(merged, name), section)
-    merged.model.base_url = merged.model.base_url.strip().rstrip("/")
-    merged.model.model = merged.model.model.strip()
-    merged.model.api_key_header = merged.model.api_key_header.strip()
+    for target in (merged.model, merged.organize):
+        target.base_url = target.base_url.strip().rstrip("/")
+        target.model = target.model.strip()
+        target.api_key_header = target.api_key_header.strip()
     merged.window.hotkey = merged.window.hotkey.strip()
     merged.notes.hotkey = merged.notes.hotkey.strip()
     merged.notes.notes_dir = merged.notes.notes_dir.strip()

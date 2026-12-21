@@ -54,3 +54,10 @@
 
 `src/core/loop.ts`、`src/core/events.ts`：模型的輸出達到長度上限（finishReason 是 `length`）而工具呼叫的參數沒寫完時，
 工具紀錄多一個 `truncated`，回給模型的訊息改成「輸出被截斷，請縮短後再呼叫」。原本只說「工具參數格式錯誤」，模型會原樣重寫、再被截斷，直到用完步數。
+
+## Anthropic 格式
+
+`tools/modelclient.ts`：環境變數 `AGENT_API_FORMAT=anthropic` 時改用 Anthropic 的 Messages API（`/v1/messages`），其餘（每個請求新連線、無回應逾時、記錄時間）相同。
+連線套件是 `tools/vendor/anthropic.mjs`（`@ai-sdk/anthropic` 4.0.110，Apache-2.0，授權見同資料夾的 `LICENSE-ai-sdk-anthropic.txt`），
+版本和 `vendor/VERSIONS.json` 的 `@ai-sdk/provider`、`@ai-sdk/provider-utils` 相同；打包方式在倉庫的 `tools/agent-anthropic/`。沒有改 `src/core/` 與 `vendor/`。
+思考程度（`DESKA_REASONING_EFFORT`）在這個格式送成 `output_config.effort`。

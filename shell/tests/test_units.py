@@ -443,3 +443,102 @@ def test_file_names_that_differ_only_by_version_or_date_are_seen_as_the_same_doc
     ], known)
     assert [(entry["name"], entry["old"]) for entry in found] == [("Touch_AppNote_V3.4_20270101.md", "Touch_AppNote_V3.3_20261006.md"), ("docs/guide_v2.md", "docs/guide_v1.md")]
     assert found[0]["path"] == str(tmp_path / "Touch_AppNote_V3.4_20270101.pdf")
+
+
+def test_anthropic_format_talks_to_the_messages_endpoint(tmp_path, monkeypatch):
+    """Anthropic 格式：打 /v1/messages、金鑰放 x-api-key、system 與圖片換成它的寫法、不帶 temperature，思考不算進回覆。"""
+    from fake_anthropic import FakeAnthropic
+
+    from deska import modeltest, nothink
+    from deska.notes import modelclient
+    from deska.settings import ModelSettings
+
+    monkeypatch.setenv("DESKA_DATA_DIR", str(tmp_path))
+    server = FakeAnthropic(lambda body, index: {"thinking": "先想一下要怎麼回答", "text": "整理好了"})
+    try:
+        model = ModelSettings(api_format="anthropic", base_url=server.origin, model="claude-x", api_key="k1", reasoning_effort="minimal")
+        seen: list[dict] = []
+        picture = {"type": "image_url", "image_url": {"url": "data:image/png;base64,QUJD"}}
+        text = modelclient.chat(model, [{"role": "system", "content": "規則"},
+                                        {"role": "user", "content": [{"type": "text", "text": "看這張圖"}, picture]}], on_activity=seen.append)
+        assert text == "整理好了"
+        request = server.requests[0]
+        assert request["path"] == "/v1/messages"
+        assert request["headers"]["x-api-key"] == "k1" and request["headers"]["anthropic-version"]
+        assert "authorization" not in request["headers"]
+        body = request["body"]
+        assert body["system"] == "規則" and body["stream"] is True and body["max_tokens"] == modelclient.ANTHROPIC_DEFAULT_MAX_TOKENS
+        assert "temperature" not in body and "reasoning_effort" not in body
+        assert body["output_config"] == {"effort": "low"}
+        assert body["messages"] == [{"role": "user", "content": [
+            {"type": "text", "text": "看這張圖"},
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "QUJD"}}]}]
+        assert {item["stage"] for item in seen} >= {"waiting", "thinking", "replying"}
+
+        # 網址填到 /v1、另外指定金鑰 header、自己給輸出上限
+        other = ModelSettings(api_format="anthropic", base_url=server.origin + "/v1", model="claude-x", api_key="k2", api_key_header="api-key", max_output_tokens=900)
+        assert modelclient.chat(other, [{"role": "user", "content": "嗨"}]) == "整理好了"
+        assert server.requests[1]["path"] == "/v1/messages" and server.requests[1]["headers"]["api-key"] == "k2"
+        assert server.requests[1]["body"]["max_tokens"] == 900 and "output_config" not in server.requests[1]["body"]
+
+        # 測試連線走同一個端點；Anthropic 格式不用試怎麼關思考
+        assert modeltest.test_model(model) == (True, "連線成功，模型有回覆。")
+        assert server.requests[-1]["path"] == "/v1/messages" and server.requests[-1]["body"].get("stream") is None
+        count = len(server.requests)
+        assert nothink.detect(model) == nothink.BUILT_IN and nothink.extra_body(nothink.known(model)) == {}
+        assert len(server.requests) == count
+    finally:
+        server.close()
+
+
+def test_anthropic_format_reports_truncation_and_refusal():
+    from fake_anthropic import FakeAnthropic
+
+    from deska.notes import modelclient
+    from deska.settings import ModelSettings
+
+    replies = [{"text": "寫到一半", "stop": "max_tokens"}, {"text": "", "stop": "refusal"}]
+    server = FakeAnthropic(lambda body, index: replies[index])
+    try:
+        model = ModelSettings(api_format="anthropic", base_url=server.origin, model="claude-x", api_key="k")
+        with pytest.raises(modelclient.Truncated):
+            modelclient.chat(model, [{"role": "user", "content": "嗨"}])
+        with pytest.raises(modelclient.ModelError, match="拒絕"):
+            modelclient.chat(model, [{"role": "user", "content": "嗨"}])
+    finally:
+        server.close()
+
+
+def test_organizing_can_use_its_own_model(tmp_path):
+    """整理用的模型預設和對話相同；打開後只換連線那幾項，其餘沿用。金鑰一樣加密存、不交給介面。"""
+    from deska import service
+
+    base = apply_update(Settings(), {"model": {"base_url": "http://gw/v1", "model": "qwen", "api_key": "chat-key", "parallel_per_kb": 2}})
+    assert base.organize_model() is base.model and base.for_organizing() is base
+
+    split = apply_update(base, {"organize": {"enabled": True, "api_format": "anthropic", "base_url": "https://api.anthropic.com/", "model": " claude-sonnet-5-5 ",
+                                             "api_key": "sonnet-key", "max_output_tokens": "8000"}})
+    assert validate(split) == []
+    organize = split.organize_model()
+    assert (organize.api_format, organize.base_url, organize.model, organize.api_key) == ("anthropic", "https://api.anthropic.com", "claude-sonnet-5-5", "sonnet-key")
+    assert organize.max_output_tokens == 8000 and organize.parallel_per_kb == 2
+    assert split.model.model == "qwen" and split.model.api_format == "openai"
+
+    path = tmp_path / "settings.json"
+    save(path, split)
+    assert "sonnet-key" not in path.read_text(encoding="utf-8") and "chat-key" not in path.read_text(encoding="utf-8")
+    loaded = load(path)
+    assert loaded.organize.api_key == "sonnet-key" and loaded.organize.enabled is True
+    public = split.public_dict()
+    assert "api_key" not in public["organize"] and public["organize"]["api_key_set"] is True
+    assert apply_update(split, {"organize": {"api_key": ""}}).organize.api_key == "sonnet-key"
+
+    # 問答服務用對話的模型，入庫服務用整理的模型
+    chat_env = service.build_env(split, "t", with_catalog=False)
+    ingest_env = service.build_ingest_env(split, "t", str(tmp_path))
+    assert (chat_env["AGENT_API_FORMAT"], chat_env["AGENT_MODEL"], chat_env["AGENT_API_KEY"]) == ("openai", "qwen", "chat-key")
+    assert (ingest_env["AGENT_API_FORMAT"], ingest_env["AGENT_MODEL"], ingest_env["AGENT_API_KEY"]) == ("anthropic", "claude-sonnet-5-5", "sonnet-key")
+
+    # 打開了卻沒填，要說清楚
+    empty = apply_update(base, {"organize": {"enabled": True}})
+    assert any("整理用的模型" in problem for problem in validate(empty))

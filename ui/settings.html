@@ -134,13 +134,21 @@ body{overflow-y:auto}
     </div>
 
     <div id="tab-model" class="section" hidden>
+      <div class="field">
+        <span class="label">API 格式</span>
+        <div class="segmented" id="m-format" role="group" aria-label="API 格式">
+          <button type="button" aria-pressed="true" data-value="openai">OpenAI 相容</button>
+          <button type="button" aria-pressed="false" data-value="anthropic">Anthropic</button>
+        </div>
+        <span class="hint" id="m-format-hint"></span>
+      </div>
       <div class="grid">
-        <div class="field" id="f-base-url"><label class="label" for="m-base-url">模型 URL</label><input class="input mono" id="m-base-url" placeholder="https://閘道位址/v1" autocomplete="off" spellcheck="false"><span class="hint">OpenAI 相容端點，填到 /v1 這一層，不含 /chat/completions。</span></div>
+        <div class="field" id="f-base-url"><label class="label" for="m-base-url">模型 URL</label><input class="input mono" id="m-base-url" placeholder="https://閘道位址/v1" autocomplete="off" spellcheck="false"><span class="hint" id="m-base-url-hint"></span></div>
         <div class="field"><label class="label" for="m-model">模型名稱</label><input class="input mono" id="m-model" autocomplete="off" spellcheck="false"><span class="hint">閘道上的模型代號。</span></div>
         <div class="field"><label class="label" for="m-api-key">API Key</label><input class="input mono" id="m-api-key" type="password" autocomplete="off"><span class="hint" id="m-api-key-hint">金鑰會加密後存在這台電腦。</span></div>
-        <div class="field"><label class="label" for="m-api-key-header">API Key Header</label><input class="input mono" id="m-api-key-header" placeholder="api-key" autocomplete="off" spellcheck="false"><span class="hint">金鑰要放在哪個 header。留空表示用標準的 Authorization: Bearer。</span></div>
+        <div class="field"><label class="label" for="m-api-key-header">API Key Header</label><input class="input mono" id="m-api-key-header" placeholder="api-key" autocomplete="off" spellcheck="false"><span class="hint" id="m-api-key-header-hint"></span></div>
         <div class="field" id="f-context"><label class="label" for="m-context">Context length</label><input class="input mono num" id="m-context" inputmode="numeric" placeholder="例如 32000" autocomplete="off"><span class="hint">模型的上下文長度（token）。留空用預設值 80000。</span></div>
-        <div class="field" id="f-output"><label class="label" for="m-output">Max output tokens</label><input class="input mono num" id="m-output" inputmode="numeric" placeholder="例如 4000" autocomplete="off"><span class="hint">單次回覆的上限。留空由模型端決定。</span></div>
+        <div class="field" id="f-output"><label class="label" for="m-output">Max output tokens</label><input class="input mono num" id="m-output" inputmode="numeric" placeholder="例如 4000" autocomplete="off"><span class="hint" id="m-output-hint"></span></div>
       </div>
       <label class="switch"><input type="checkbox" id="m-images" checked><span class="track"></span>這個模型看得懂圖片（關閉後，附圖與知識庫的圖片不會送給模型）</label>
       <label class="switch"><input type="checkbox" id="m-subagents"><span class="track"></span>問整體架構、流程這類要讀很多頁的問題時，分頭查詢再彙整（每一塊交給一段獨立的查詢去讀，只收回摘要，長對話比較不會越來越慢）</label>
@@ -148,12 +156,39 @@ body{overflow-y:auto}
       <div class="grid">
         <div class="field"><label class="label" for="m-minutes">單一問題的時間上限（分鐘）</label><input class="input mono num" id="m-minutes" inputmode="numeric" autocomplete="off"><span class="hint">超過就停下來，可以在對話中請它繼續。預設 30。</span></div>
         <div class="field"><label class="label" for="m-timeout">模型沒有回應時，等多久放棄（秒）</label><input class="input mono num" id="m-timeout" inputmode="numeric" autocomplete="off"><span class="hint">超過這麼久沒收到任何資料，就放棄這一次請求並自動重試。預設 300。紀錄檔常出現「回應到一半停住」時調高；想更快發現卡住時調低。</span></div>
-        <div class="field"><label class="label" for="m-effort">思考程度</label><input class="input mono" id="m-effort" autocomplete="off" placeholder="不指定"><span class="hint">填 low、medium、high（或 none、minimal），會隨每個請求送給模型（reasoning_effort）。留空就不指定。模型思考太久時填 low。有沒有效果要看模型端是否支援：加入知識庫時畫面會顯示思考收到幾個字，可以對照。</span></div>
+        <div class="field"><label class="label" for="m-effort">思考程度</label><input class="input mono" id="m-effort" autocomplete="off" placeholder="不指定"><span class="hint">填 low、medium、high（或 none、minimal），會隨每個請求送給模型（OpenAI 相容格式是 reasoning_effort；Anthropic 格式是 effort，最低是 low）。留空就不指定。模型思考太久時填 low。有沒有效果要看模型端是否支援：加入知識庫時畫面會顯示思考收到幾個字，可以對照。</span></div>
         <div class="field"><label class="label" for="m-parallel">同時整理幾個知識庫</label><input class="input mono num" id="m-parallel" inputmode="numeric" autocomplete="off"><span class="hint">「加入我的知識庫」時，不同的知識庫可以同時整理，1 到 5。模型端回應變慢時可以調低。</span></div>
         <div class="field"><label class="label" for="m-per-kb">每個知識庫同時整理幾份文件</label><input class="input mono num" id="m-per-kb" inputmode="numeric" autocomplete="off"><span class="hint">一次加入好幾份文件時，同時整理幾份，1 到 5，預設 3。所有知識庫加起來最多同時 8 份。模型端回應變慢時可以調低。</span></div>
         <div class="field"><label class="label" for="m-steps">單一問題的步數上限</label><input class="input mono num" id="m-steps" inputmode="numeric" autocomplete="off"><span class="hint">一步是呼叫模型一次（查一次知識庫大約一步）。預設 60。</span></div>
       </div>
       <div class="row"><button type="button" class="btn btn-secondary" id="m-test">測試連線</button><span class="status" id="m-test-result" hidden></span></div>
+      <div class="panel">
+        <div class="panel-head"><h3>進階：整理用另一個模型</h3></div>
+        <div class="panel-body stack">
+          <label class="switch"><input type="checkbox" id="o-enabled"><span class="track"></span>加入知識庫、整理筆記、精準轉檔看圖改用下面這個模型（關閉時和對話用同一個）</label>
+          <div class="stack" id="o-fields" hidden>
+            <div class="field">
+              <span class="label">API 格式</span>
+              <div class="segmented" id="o-format" role="group" aria-label="整理用模型的 API 格式">
+                <button type="button" aria-pressed="true" data-value="openai">OpenAI 相容</button>
+                <button type="button" aria-pressed="false" data-value="anthropic">Anthropic</button>
+              </div>
+              <span class="hint" id="o-format-hint"></span>
+            </div>
+            <div class="grid">
+              <div class="field"><label class="label" for="o-base-url">模型 URL</label><input class="input mono" id="o-base-url" autocomplete="off" spellcheck="false"><span class="hint" id="o-base-url-hint"></span></div>
+              <div class="field"><label class="label" for="o-model">模型名稱</label><input class="input mono" id="o-model" autocomplete="off" spellcheck="false"><span class="hint">例如 claude-sonnet-5-5。</span></div>
+              <div class="field"><label class="label" for="o-api-key">API Key</label><input class="input mono" id="o-api-key" type="password" autocomplete="off"><span class="hint">金鑰會加密後存在這台電腦。</span></div>
+              <div class="field"><label class="label" for="o-api-key-header">API Key Header</label><input class="input mono" id="o-api-key-header" autocomplete="off" spellcheck="false"><span class="hint" id="o-api-key-header-hint"></span></div>
+              <div class="field"><label class="label" for="o-context">Context length</label><input class="input mono num" id="o-context" inputmode="numeric" autocomplete="off"><span class="hint">模型的上下文長度（token）。留空用預設值 80000。</span></div>
+              <div class="field"><label class="label" for="o-output">Max output tokens</label><input class="input mono num" id="o-output" inputmode="numeric" autocomplete="off"><span class="hint" id="o-output-hint"></span></div>
+              <div class="field"><label class="label" for="o-effort">思考程度</label><input class="input mono" id="o-effort" autocomplete="off" placeholder="不指定"><span class="hint">low、medium、high，留空就不指定。</span></div>
+            </div>
+            <label class="switch"><input type="checkbox" id="o-images" checked><span class="track"></span>這個模型看得懂圖片（精準轉檔要請它描述圖片）</label>
+            <div class="row"><button type="button" class="btn btn-secondary" id="o-test">測試整理用的模型</button><span class="status" id="o-test-result" hidden></span></div>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div id="tab-notes" class="section" hidden>

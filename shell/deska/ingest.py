@@ -272,7 +272,8 @@ def targets() -> list[dict[str, Any]]:
 
 class IngestManager:
     def __init__(self, get_settings: Callable[[], Settings], on_change: Callable[[Job], None]) -> None:
-        self._get_settings = get_settings
+        # 入庫一律用「整理用的模型」（沒有另外設定時就是對話用的那一個）。
+        self._get_settings = lambda: get_settings().for_organizing()
         self._on_change = on_change
         self._jobs: dict[str, Job] = {}
         self._lock = threading.RLock()

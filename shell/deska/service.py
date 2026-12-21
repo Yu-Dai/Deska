@@ -29,6 +29,7 @@ def build_env(settings: Settings, token: str, with_catalog: bool = True) -> dict
     model = settings.model
     env = dict(os.environ)
     env.update({
+        "AGENT_API_FORMAT": model.api_format,
         "AGENT_BASE_URL": model.base_url,
         "AGENT_MODEL": model.model,
         "AGENT_API_KEY": model.api_key,
@@ -61,6 +62,7 @@ def build_env(settings: Settings, token: str, with_catalog: bool = True) -> dict
 def build_ingest_env(settings: Settings, token: str, workspace: str) -> dict[str, str]:
     """入庫服務的環境變數：同一組模型設定，加上這一次入庫的工作區。"""
     # 入庫服務不需要目錄，也不能去更新「問答服務目前用的目錄」的紀錄。
+    settings = settings.for_organizing()
     env = build_env(settings, token, with_catalog=False)
     for name in ("DESKA_WIKI_MCP", "DESKA_WIKI_CONFIG", "DESKA_CUSTOM_PROMPT"):
         env.pop(name, None)

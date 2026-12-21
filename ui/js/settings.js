@@ -18,6 +18,31 @@
   // 整理筆記的程度。說明文字和筆記本裡選程度時看到的一致（ui/notes/common.js）。
   const NOTE_LEVEL_HINTS = { 1: '原字不改，只分小節。', 2: '修錯字，讓句子通順，不刪減。', 3: '合併重複，精簡內容，事實全部保留。', 4: '同上，另外可以補充背景說明；AI 補充的內容會另外標示。', 5: '用你自己寫的整理要求。' };
   let noteLevel = 2;
+  // API 格式：對話用（m）與整理用（o）各一個。提示文字跟著格式換。
+  const formats = { m: 'openai', o: 'openai' };
+  const FORMAT_HINTS = {
+    openai: {
+      format: '公司閘道這類 OpenAI 相容的端點（/chat/completions）。',
+      url: '填到 /v1 這一層，不含 /chat/completions。', urlExample: 'https://閘道位址/v1',
+      header: '金鑰要放在哪個 header。留空表示用標準的 Authorization: Bearer。',
+      output: '單次回覆的上限。留空由模型端決定。',
+    },
+    anthropic: {
+      format: 'Anthropic 的 Messages API（/v1/messages），例如用 Claude Sonnet。',
+      url: '填到網域或 /v1 這一層，不含 /messages。', urlExample: 'https://api.anthropic.com',
+      header: '金鑰要放在哪個 header。留空表示用標準的 x-api-key。',
+      output: '單次回覆的上限。留空時整理筆記與看圖用 32000，問答與加入知識庫用該模型的上限；經過閘道、模型名稱不是原本的名字時請自己填。',
+    },
+  };
+  function showFormat(prefix) {
+    const hints = FORMAT_HINTS[formats[prefix]] || FORMAT_HINTS.openai;
+    for (const button of el(`${prefix}-format`).querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.value === formats[prefix]));
+    el(`${prefix}-format-hint`).textContent = hints.format;
+    el(`${prefix}-base-url-hint`).textContent = hints.url;
+    el(`${prefix}-base-url`).placeholder = hints.urlExample;
+    el(`${prefix}-api-key-header-hint`).textContent = hints.header;
+    el(`${prefix}-output-hint`).textContent = hints.output;
+  }
   function showNoteLevel() {
     el('n-level').querySelectorAll('button').forEach((button) => button.setAttribute('aria-pressed', String(Number(button.dataset.value) === noteLevel)));
     el('n-level-hint').textContent = NOTE_LEVEL_HINTS[noteLevel] || '';
@@ -35,6 +60,22 @@
 
   function fill(state) {
     const { model, window: win, notes } = state.settings;
+    const organize = state.settings.organize || {};
+    formats.m = model.api_format || 'openai';
+    formats.o = organize.api_format || 'openai';
+    showFormat('m');
+    showFormat('o');
+    el('o-enabled').checked = organize.enabled === true;
+    el('o-fields').hidden = organize.enabled !== true;
+    el('o-base-url').value = organize.base_url || '';
+    el('o-model').value = organize.model || '';
+    el('o-api-key').value = '';
+    el('o-api-key').placeholder = organize.api_key_set ? '已設定，留空表示不變更' : '';
+    el('o-api-key-header').value = organize.api_key_header || '';
+    el('o-context').value = organize.context_length || '';
+    el('o-output').value = organize.max_output_tokens || '';
+    el('o-effort').value = organize.reasoning_effort || '';
+    el('o-images').checked = organize.supports_images !== false;
     el('m-base-url').value = model.base_url;
     el('m-model').value = model.model;
     el('m-api-key').value = '';
@@ -76,8 +117,13 @@
 
   function collect() {
     return {
+      organize: {
+        enabled: el('o-enabled').checked, api_format: formats.o, base_url: el('o-base-url').value, model: el('o-model').value, api_key: el('o-api-key').value,
+        api_key_header: el('o-api-key-header').value, context_length: el('o-context').value, max_output_tokens: el('o-output').value,
+        reasoning_effort: el('o-effort').value.trim().toLowerCase(), supports_images: el('o-images').checked,
+      },
       model: {
-        base_url: el('m-base-url').value, model: el('m-model').value, api_key: el('m-api-key').value,
+        api_format: formats.m, base_url: el('m-base-url').value, model: el('m-model').value, api_key: el('m-api-key').value,
         api_key_header: el('m-api-key-header').value, context_length: el('m-context').value,
         max_output_tokens: el('m-output').value, supports_images: el('m-images').checked, use_subagents: el('m-subagents').checked, custom_prompt: el('m-prompt').value,
         max_turn_minutes: el('m-minutes').value, max_steps: el('m-steps').value, request_timeout_seconds: el('m-timeout').value, reasoning_effort: el('m-effort').value.trim().toLowerCase(), max_parallel_ingest: el('m-parallel').value, parallel_per_kb: el('m-per-kb').value,
@@ -100,16 +146,22 @@
     SAM.toast(result.warning ? `已儲存設定。${result.warning}` : '已儲存設定', result.warning ? 9000 : undefined);
   }));
 
-  el('m-test').addEventListener('click', () => busy(el('m-test'), async () => {
-    const badge = el('m-test-result');
-    badge.hidden = false;
-    badge.className = 'status info';
-    badge.textContent = '測試中';
-    const result = await Deska.call('test_model', collect());
-    badge.className = 'status ' + (result.ok ? 'ok' : 'bad');
-    badge.textContent = result.ok ? '連線成功' : '連線失敗';
-    SAM.toast(result.message, result.ok ? 3600 : 12000);
-  }));
+  function testButton(prefix, which) {
+    el(`${prefix}-test`).addEventListener('click', () => busy(el(`${prefix}-test`), async () => {
+      const badge = el(`${prefix}-test-result`);
+      badge.hidden = false;
+      badge.className = 'status info';
+      badge.textContent = '測試中';
+      const result = await Deska.call('test_model', { ...collect(), which });
+      badge.className = 'status ' + (result.ok ? 'ok' : 'bad');
+      badge.textContent = result.ok ? '連線成功' : '連線失敗';
+      SAM.toast(result.message, result.ok ? 3600 : 12000);
+    }));
+  }
+  testButton('m', 'chat');
+  testButton('o', 'organize');
+  for (const prefix of ['m', 'o']) el(`${prefix}-format`).addEventListener('change', (event) => { formats[prefix] = event.detail; showFormat(prefix); });
+  el('o-enabled').addEventListener('change', () => { el('o-fields').hidden = !el('o-enabled').checked; });
 
   el('w-reset').addEventListener('click', async () => { await Deska.call('reset_positions'); SAM.toast('已放回預設位置'); });
   el('w-after').addEventListener('change', (event) => { afterSend = event.detail; showAfterSend(); });
