@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from ..settings import NOTE_LEVEL_DEFAULT as LEVEL_DEFAULT, NoteSettings, Settings
-from . import kblink, osutil
+from . import kblink, modelclient, osutil
 from .organizer import Organizer
 from .store import DUE_FORMAT, Store
 
@@ -24,6 +24,7 @@ WINDOW_ALERT = "alert"  # 提醒時間到了跳出來的小視窗
 WINDOWS = (WINDOW_STICKY, WINDOW_NOTEBOOK, WINDOW_ALERT)
 
 EVENT_PROGRESS = "organize:progress"
+ACTIVITY_SEND_SECONDS = 0.4   # 模型的動靜多久送一次到畫面
 EVENT_DATA_CHANGED = "data:changed"
 EVENT_STICKY_SHOWN = "sticky:shown"
 EVENT_COMMAND = "notebook:command"
@@ -63,6 +64,8 @@ class NotesCore:
         self._store: Store | None = None
         self.hotkey_error: str | None = None
         self._organizing = False
+        self._activity: dict[str, Any] | None = None  # 整理時模型最新的動靜
+        self._cancel: modelclient.Cancel | None = None
         self._sticky_focused = False
         self._stop = threading.Event()
 
@@ -203,14 +206,37 @@ class NotesCore:
             if self._organizing:
                 raise ValueError("上一次整理還在進行，請等它完成。")
             self._organizing = True
+        self._activity, self._cancel, done = None, modelclient.Cancel(), threading.Event()
+        threading.Thread(target=self._pump_activity, args=(done,), name="deska-note-activity", daemon=True).start()
         try:
             return work()
         finally:
+            done.set()
             self._organizing = False
             self.broadcast(EVENT_PROGRESS, {"message": ""})
 
     def _organizer(self) -> Organizer:
-        return Organizer(self.store, self._get_settings().model)
+        organizer = Organizer(self.store, self._get_settings().model)
+        organizer.on_activity = self._note_activity
+        organizer.cancel = self._cancel
+        return organizer
+
+    def cancel_organize(self) -> None:
+        """使用者不想等了：中止正在進行的整理。沒有在整理時不做事。"""
+        if self._organizing and self._cancel is not None:
+            self._cancel.stop()
+
+    def _note_activity(self, activity: dict[str, Any]) -> None:
+        # 讀模型的那條執行緒呼叫的：只記下最新的一筆就返回，送到畫面是另一條執行緒的事，畫面慢不會拖慢讀取。
+        self._activity = activity
+
+    def _pump_activity(self, done: threading.Event) -> None:
+        sent = None
+        while not done.wait(ACTIVITY_SEND_SECONDS):
+            latest = self._activity
+            if latest is not None and latest is not sent:
+                sent = latest
+                self.ui.emit(WINDOW_NOTEBOOK, EVENT_PROGRESS, {"activity": latest})
 
     @staticmethod
     def _options(options: Any) -> tuple[int, str]:

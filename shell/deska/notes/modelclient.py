@@ -7,20 +7,24 @@
 3. 連線上超過指定秒數沒有任何資料（還沒回應，或回應到一半停住）就放棄，並自動重試一次。
 4. 金鑰預設放在 Authorization: Bearer；有填 API Key Header 就放在那個 header。
 5. 模型的思考內容（串流裡的 reasoning_content，或回覆裡的 <think>…</think>）不採用。
+6. 模型正在做什麼（還沒回應、思考了幾個字、回覆了幾個字、最新的一小段）可以即時回報給呼叫的人，
+   畫面才不會看起來像卡住。回報的函式必須立刻返回，不能讓讀取模型的速度被畫面拖慢。
 
 每個請求的時間會寫進記錄檔，回應慢的時候可以對照。
 """
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import logging
 import re
 import socket
 import ssl
+import threading
 import time
 import urllib.parse
-from typing import Any
+from typing import Any, Callable
 
 from ..settings import DEFAULT_REQUEST_TIMEOUT_SECONDS, ModelSettings as Settings
 
@@ -37,12 +41,47 @@ _STATUS_HINTS = {
     403: "金鑰沒有使用這個模型的權限",
     404: "URL 或模型名稱不對（URL 只填到 /v1）",
 }
+ACTIVITY_TAIL_CHARS = 160
+# 回報：{"stage": "waiting" | "thinking" | "replying" | "retrying", "thinking": 字數, "reply": 字數, "tail": 最新的一小段, "note": 說明}
+Activity = Callable[[dict[str, Any]], None]
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _serial = 0
 
 
 class ModelError(Exception):
     """給使用者看的錯誤：訊息要說明發生什麼事與怎麼處理。"""
+
+
+class Cancelled(ModelError):
+    """使用者按了取消。"""
+
+
+class Cancel:
+    """讓別的執行緒可以中止進行中的請求：關掉連線，正在等資料的那一邊會立刻醒來。"""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._socket: socket.socket | None = None
+        self.stopped = False
+
+    def attach(self, connection: http.client.HTTPConnection | None) -> None:
+        # 現在就把 socket 記下來：收到回應的標頭後，http.client 會放掉它對 socket 的參照，之後就拿不到了。
+        with self._lock:
+            self._socket = connection.sock if connection is not None else None
+        if self.stopped and connection is not None:
+            self.stop()
+
+    def stop(self) -> None:
+        with self._lock:
+            self.stopped = True
+            sock = self._socket
+        if sock is not None:
+            with contextlib.suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+
+    def check(self) -> None:
+        if self.stopped:
+            raise Cancelled("已取消整理。")
 
 
 class _Retryable(Exception):
@@ -71,9 +110,11 @@ def _connect(settings: Settings, timeout: float) -> tuple[http.client.HTTPConnec
     return connection, url.path + (f"?{url.query}" if url.query else "")
 
 
-def _read_stream(response: http.client.HTTPResponse) -> tuple[str, str]:
-    """讀事件流，回傳（內容, 結束原因）。思考內容（reasoning_content）不收。"""
+def _read_stream(response: http.client.HTTPResponse, report: Activity | None = None) -> tuple[str, str, int]:
+    """讀事件流，回傳（內容, 結束原因, 思考的字數）。思考內容（reasoning_content）不收，只回報進度。"""
     parts: list[str] = []
+    thinking = replied = 0
+    recent = ""
     finish = ""
     done = False
     while True:
@@ -94,14 +135,25 @@ def _read_stream(response: http.client.HTTPResponse) -> tuple[str, str]:
         if isinstance(chunk.get("error"), dict):
             raise ModelError(f"模型端點回報錯誤：{str(chunk['error'].get('message', chunk['error']))[:_BODY_PREVIEW_CHARS]}")
         for choice in chunk.get("choices") or []:
-            piece = (choice.get("delta") or {}).get("content")
-            if isinstance(piece, str):
+            delta = choice.get("delta") or {}
+            piece = delta.get("content")
+            thought = delta.get("reasoning_content") or delta.get("reasoning")
+            stage = ""
+            if isinstance(thought, str) and thought:
+                thinking += len(thought)
+                stage, recent = "thinking", (recent if replied == 0 else "") + thought
+            if isinstance(piece, str) and piece:
                 parts.append(piece)
+                stage, recent = "replying", (recent if replied else "") + piece
+                replied += len(piece)
+            if stage and report:
+                recent = recent[-ACTIVITY_TAIL_CHARS:]
+                report({"stage": stage, "thinking": thinking, "reply": replied, "tail": recent})
             finish = choice.get("finish_reason") or finish
     if not done and not finish:
         # 沒有結束記號就斷線：內容只到一半，不能當成完整的回覆。
         raise _Retryable("模型的回應到一半中斷了")
-    return "".join(parts), finish
+    return "".join(parts), finish, thinking
 
 
 def _read_json(raw: bytes) -> tuple[str, str]:
@@ -113,15 +165,28 @@ def _read_json(raw: bytes) -> tuple[str, str]:
     if not isinstance(choices, list) or not choices:
         raise ModelError("模型端點有回覆，但格式不是 OpenAI 相容的 chat completions")
     content = (choices[0].get("message") or {}).get("content")
-    return (content if isinstance(content, str) else ""), choices[0].get("finish_reason") or ""
+    return (content if isinstance(content, str) else ""), choices[0].get("finish_reason") or "", 0
 
 
-def _once(settings: Settings, body: dict[str, Any], timeout: float, serial: int) -> tuple[str, str]:
+def _once(settings: Settings, body: dict[str, Any], timeout: float, serial: int, report: Activity | None = None,
+          cancel: Cancel | None = None) -> tuple[str, str, int]:
+    try:
+        return _request(settings, body, timeout, serial, report, cancel)
+    except (ModelError, _Retryable):
+        if cancel:
+            cancel.check()  # 取消時連線是我們自己關的：不算連線失敗，也不重試
+        raise
+
+
+def _request(settings: Settings, body: dict[str, Any], timeout: float, serial: int, report: Activity | None, cancel: Cancel | None) -> tuple[str, str, int]:
     started = time.monotonic()
     elapsed = lambda: f"{time.monotonic() - started:.1f}"  # noqa: E731
     connection, path = _connect(settings, timeout)
     answered = False
     try:
+        if cancel:
+            connection.connect()
+            cancel.attach(connection)
         connection.request("POST", path, body=json.dumps(body, ensure_ascii=False).encode("utf-8"), headers=_headers(settings))
         response = connection.getresponse()
         answered = True
@@ -131,10 +196,10 @@ def _once(settings: Settings, body: dict[str, Any], timeout: float, serial: int)
             message = f"模型端點回覆 HTTP {response.status}。{_STATUS_HINTS.get(response.status, '請確認設定')}。端點的訊息：{detail}"
             raise (_Retryable if response.status in _RETRY_STATUSES else ModelError)(message)
         if "text/event-stream" in (response.getheader("Content-Type") or "").lower():
-            result = _read_stream(response)
+            result = _read_stream(response, report)
         else:
             result = _read_json(response.read())
-        log.info("[model #%d] 完成，共 %s 秒", serial, elapsed())
+        log.info("[model #%d] 完成，共 %s 秒（思考 %d 字、回覆 %d 字）", serial, elapsed(), result[2], len(result[0]))
         return result
     except (socket.timeout, TimeoutError) as err:
         state = "回應到一半停住" if answered else "送出請求後沒有任何回應"
@@ -147,12 +212,16 @@ def _once(settings: Settings, body: dict[str, Any], timeout: float, serial: int)
             raise _Retryable(f"模型的回應到一半中斷了：{err}") from err
         raise _Retryable(f"連不上模型端點：{err}。請確認 URL 與網路。注意 Deska 連模型時不經過代理伺服器") from err
     finally:
+        if cancel:
+            cancel.attach(None)
         connection.close()
 
 
 def chat(settings: Settings, messages: list[dict[str, Any]], *, max_tokens: int | None = None, stream: bool = True,
-         timeout: float | None = None, retries: int = RETRY_COUNT) -> str:
-    """送一次對話，回傳模型的回覆（已去掉思考內容）。失敗時丟出 ModelError。"""
+         timeout: float | None = None, retries: int = RETRY_COUNT, on_activity: Activity | None = None,
+         cancel: Cancel | None = None) -> str:
+    """送一次對話，回傳模型的回覆（已去掉思考內容）。失敗時丟出 ModelError。
+    on_activity：模型有動靜時呼叫，內容見 Activity；必須立刻返回。cancel：別的執行緒呼叫它的 stop() 可以中止，這裡會丟出 Cancelled。"""
     global _serial  # noqa: PLW0603 - 只是記錄檔裡的流水號
     if not settings.is_configured:
         raise ModelError("還沒設定模型。請到設定頁的「模型」填入模型 URL 與模型名稱。")
@@ -167,17 +236,26 @@ def chat(settings: Settings, messages: list[dict[str, Any]], *, max_tokens: int 
     idle = float(timeout or settings.request_timeout_seconds or DEFAULT_REQUEST_TIMEOUT_SECONDS)
     for attempt in range(retries + 1):
         _serial += 1
+        if on_activity:
+            on_activity({"stage": "waiting", "thinking": 0, "reply": 0, "tail": ""})
         try:
-            content, finish = _once(settings, body, idle, _serial)
+            if cancel:
+                cancel.check()
+            content, finish, thinking = _once(settings, body, idle, _serial, on_activity, cancel)
         except _Retryable as err:
             if attempt < retries:
+                if on_activity:
+                    on_activity({"stage": "retrying", "thinking": 0, "reply": 0, "tail": "", "note": f"{err}，重新送出一次"})
                 time.sleep(RETRY_WAIT_SECONDS)
                 continue
             raise ModelError(str(err)) from err
         text = strip_think(content)
         if finish == "length" and not max_tokens:
-            raise ModelError("模型的輸出被長度上限截斷了，內容不完整。請到設定調高 max output tokens，或一次整理少一點內容。")
+            used = f"（思考用掉了 {thinking} 個字）" if thinking else ""
+            raise ModelError(f"模型的輸出被長度上限截斷了，內容不完整{used}。請到設定頁的「模型」調高最大輸出長度或把思考程度調低，或一次整理少一點內容。")
         if not text and not max_tokens:
+            if thinking:
+                raise ModelError(f"模型思考了 {thinking} 個字，但沒有寫出回覆。請到設定頁的「模型」把思考程度調低或調高最大輸出長度，再試一次。")
             raise ModelError("模型有回應，但沒有內容。請再試一次；一直發生的話請確認模型名稱。")
         return text
     raise ModelError("模型沒有回應")  # 走不到這裡，只是讓型別檢查知道一定有回傳

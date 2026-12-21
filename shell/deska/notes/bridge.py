@@ -96,6 +96,10 @@ class NotesApi:
         self._core.reminders_changed()
         return saved
 
+    @_exposed(locked=False)
+    def cancel_organize(self) -> None:
+        self._core.cancel_organize()
+
     # ---------- 加入知識庫 ----------
 
     @_exposed(locked=False)

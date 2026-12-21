@@ -40,6 +40,10 @@ const ROOT = path.join(__dirname, '..', '..');
 
     await sticky.click('#btnOrganize');
     await sticky.click('text=整理這一頁');
+    // 整理中要看得到模型在做什麼，不能只有一個轉圈。
+    await notebook.waitForFunction(() => /思考 \d+ 字/.test(document.querySelector('#workStat')?.textContent || ''), null, { timeout: 8000 }).catch(() => problems.push('整理中沒有顯示模型思考的進度'));
+    if (!(await notebook.locator('#workTail').innerText().catch(() => '')).includes('VPN')) problems.push('整理中沒有顯示模型最新的輸出');
+    await shot(notebook, 'notes-working.png');
     await notebook.waitForSelector('text=取消，先不整理', { timeout: 20000 }).catch(() => problems.push('筆記本沒有出現整理結果的預覽'));
     await notebook.waitForTimeout(600);
     const preview = await notebook.locator('#main').innerText();
@@ -94,6 +98,19 @@ const ROOT = path.join(__dirname, '..', '..');
       await notebook.waitForFunction(() => document.querySelector('#kbActions')?.innerText.includes('正在加入「團隊手冊」'), null, { timeout: 8000 }).catch(() => problems.push('存檔後沒有自動送去知識庫'));
       if (!(await notebook.evaluate(() => window.api.listNotes())).addAfterSave) problems.push('「存檔後加入」沒有記住');
     }
+
+    // 取消整理：模型還在想的時候按取消，回到待整理，隨手記的內容還在。
+    await sticky.click('.ProseMirror');
+    await sticky.keyboard.type('再記一筆');
+    await sticky.waitForTimeout(1200);
+    await sticky.click('#btnOrganize');
+    await sticky.click('text=整理這一頁');
+    await notebook.waitForSelector('text=取消整理', { timeout: 8000 });
+    await notebook.waitForTimeout(600);
+    await notebook.click('text=取消整理');
+    await notebook.waitForFunction(() => !document.querySelector('#workStat'), null, { timeout: 8000 }).catch(() => problems.push('按了取消整理，畫面還停在整理中'));
+    if (!(await notebook.locator('.toast').last().innerText()).includes('已取消整理')) problems.push('取消後沒有提示');
+    if (!JSON.parse(fs.readFileSync(path.join(info.notes, 'pages.json'), 'utf8')).some((p) => p.md.includes('再記一筆'))) problems.push('取消後隨手記的內容不見了');
 
     // 提醒視窗：加一筆已經到期的。
     const alert = await open('alert', info.base + '/notes/alert.html', { width: 380, height: 300 });

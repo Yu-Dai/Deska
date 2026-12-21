@@ -59,6 +59,7 @@ class FakeOpenAI:
 
                 if spec.get("reasoning"):
                     event({"reasoning_content": spec["reasoning"]})
+                    time.sleep(spec.get("slow", 0))   # 思考完停一下再開始寫，畫面的檢查才看得到
                 half = len(content) // 2
                 event({"content": content[:half]})
                 if spec.get("cut"):

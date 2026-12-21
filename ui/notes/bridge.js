@@ -73,6 +73,7 @@
     organize: method('organize'),
     remerge: method('remerge'),
     commit: method('commit'),
+    cancelOrganize: method('cancel_organize'),
     kbTargets: method('kb_targets'),
     addToKb: method('add_to_kb'),
     setAddAfterSave: method('set_add_after_save'),

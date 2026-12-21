@@ -15,7 +15,7 @@ let closedCats = new Set(); // 側邊欄收起來的分類
 const hasContent = (p) => p.md.trim();
 const pending = () => lib.pages.filter(hasContent);
 const sameTitle = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
-const fail = (e) => toast(e.message || String(e), { kind: 'error' });
+const fail = (e) => (/^已取消/.test(e.message || '') ? toast(e.message) : toast(e.message || String(e), { kind: 'error' }));
 const categories = () => [...new Set(lib.notes.map((n) => n.category))];
 
 async function reload() {
@@ -309,7 +309,9 @@ function render() {
   pv = null;
   for (const box of main.querySelectorAll('.note-view')) box.dispose?.(); // 唯讀內容用的編輯器一併收掉
   renderNav();
-  if (view.type === 'working') return frame({ title: '整理中', body: center(el('span', { class: 'spinner' }), el('h2', { id: 'workMsg', textContent: view.message || '正在整理' }), el('p', { textContent: '視內容多寡，可能需要一兩分鐘。' })) });
+  if (view.type === 'working') return frame({ title: '整理中', body: center(el('span', { class: 'spinner' }), el('h2', { id: 'workMsg', textContent: view.message || '正在整理' }),
+    el('p', { id: 'workStat', role: 'status', textContent: workStat() }), el('div', { class: 'work-tail', id: 'workTail', 'aria-label': '模型最新的輸出', hidden: true }),
+    el('button', { class: 'btn btn-sm', textContent: '取消整理', 'data-tip': '不等了。隨手記的內容不會變', onclick: () => api.cancelOrganize().catch(fail) })) });
   if (view.type === 'preview' && P) return renderPreview();
   if (view.type === 'log') return renderLog();
   if (view.type === 'trash') return renderTrash();
@@ -346,9 +348,38 @@ function renderPending() {
 // ---------- 整理 ----------
 const opts = () => ({ level: P ? P.level : cfg.level, custom: P ? P.custom : cfg.customPrompt });
 
+// 整理時模型在做什麼：殼層每隔一小段時間送來最新的狀態，秒數由這裡自己算，沒有新消息時畫面也在動。
+let working = null; // { started, step, activity }
+const STAGE_TEXT = { waiting: '等模型開始回應', thinking: '模型思考中', replying: '模型正在寫', retrying: '重新送出' };
+const seconds = (since) => Math.max(0, Math.round((Date.now() - since) / 1000));
+function workStat() {
+  if (!working) return '';
+  const a = working.activity;
+  const parts = [`已經 ${seconds(working.started)} 秒`];
+  if (!a) parts.push('準備中');
+  else {
+    parts.push(a.stage === 'waiting' ? `${STAGE_TEXT.waiting}（${seconds(working.step)} 秒）` : STAGE_TEXT[a.stage] || '');
+    if (a.thinking) parts.push(`思考 ${a.thinking.toLocaleString()} 字`);
+    if (a.reply) parts.push(`已寫 ${a.reply.toLocaleString()} 字`);
+  }
+  return parts.filter(Boolean).join(' · ');
+}
+function drawWork() {
+  const stat = $('workStat');
+  if (!stat || !working) return;
+  stat.textContent = workStat();
+  const tail = $('workTail');
+  const a = working.activity;
+  const text = a ? a.note || a.tail || '' : '';
+  tail.hidden = !text;
+  tail.textContent = text;
+}
+
 async function work(message, fn) {
   const back = view;
   busy = true;
+  working = { started: Date.now(), step: Date.now(), activity: null };
+  const timer = setInterval(drawWork, 1000);
   view = { type: 'working', message };
   render();
   try {
@@ -357,6 +388,8 @@ async function work(message, fn) {
     view = back.type === 'working' ? { type: 'pending' } : back;
     throw e;
   } finally {
+    clearInterval(timer);
+    working = null;
     busy = false;
   }
 }
@@ -894,6 +927,13 @@ addEventListener('beforeunload', () => {
 api.onProgress((p) => {
   const m = $('workMsg');
   if (m && p.message) m.textContent = p.message;
+  if (!working) return;
+  if (p.message) working.activity = null; // 換下一步了
+  if (p.activity) {
+    if (p.activity.stage === 'waiting') working.step = Date.now();
+    working.activity = p.activity;
+  }
+  drawWork();
 });
 api.onDataChanged(async () => {
   await reload();

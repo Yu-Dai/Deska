@@ -722,3 +722,44 @@ def test_note_goes_into_a_knowledge_base_and_can_be_updated(tmp_path):
     finally:
         core.shutdown()
         fake.close()
+
+
+def test_model_activity_is_reported_while_organizing():
+    """整理時要知道模型在做什麼：等回應、思考了幾個字、寫了幾個字；重試與思考用光輸出也要說清楚。"""
+    seen: list[dict] = []
+    fake = FakeOpenAI(lambda body: {"reasoning": "先想一下要怎麼分類", "content": "整理好的內容"})
+    try:
+        text = modelclient.chat(Settings(base_url=fake.url, model="m"), [{"role": "user", "content": "x"}], on_activity=seen.append)
+    finally:
+        fake.close()
+    assert text == "整理好的內容"
+    assert [item["stage"] for item in seen] == ["waiting", "thinking", "replying", "replying"]
+    assert seen[1]["thinking"] == len("先想一下要怎麼分類") and seen[1]["tail"] == "先想一下要怎麼分類"
+    assert seen[-1] == {"stage": "replying", "thinking": 9, "reply": 6, "tail": "整理好的內容"}
+
+    answers = iter([{"status": 503, "body": "busy"}, {"reasoning": "想了很久", "content": ""}])
+    fake = FakeOpenAI(lambda body: next(answers))
+    seen.clear()
+    try:
+        with mock.patch.object(modelclient, "RETRY_WAIT_SECONDS", 0), unittest.TestCase().assertRaisesRegex(ModelError, "思考了 4 個字，但沒有寫出回覆"):
+            modelclient.chat(Settings(base_url=fake.url, model="m"), [{"role": "user", "content": "x"}], on_activity=seen.append)
+    finally:
+        fake.close()
+    assert "retrying" in [item["stage"] for item in seen] and "重新送出一次" in next(item["note"] for item in seen if item["stage"] == "retrying")
+
+
+def test_organizing_can_be_cancelled_while_the_model_is_silent():
+    """模型很久沒有動靜時可以取消：立刻停下來，不重試，也不當成連線失敗。"""
+    import threading
+
+    fake = FakeOpenAI(lambda body: {"stall": 8})
+    cancel = modelclient.Cancel()
+    threading.Timer(0.5, cancel.stop).start()
+    started = time.monotonic()
+    try:
+        with unittest.TestCase().assertRaisesRegex(modelclient.Cancelled, "已取消整理"):
+            modelclient.chat(Settings(base_url=fake.url, model="m"), [{"role": "user", "content": "x"}], cancel=cancel)
+        took = time.monotonic() - started
+    finally:
+        threading.Thread(target=fake.close, daemon=True).start()   # 假端點那邊還在裝睡，不等它
+    assert took < 5 and len(fake.requests) == 1

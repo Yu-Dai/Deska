@@ -213,6 +213,8 @@ class Organizer:
         self.store = store
         self.settings = settings
         self._chat = chat  # 測試時可以換成假的
+        self.on_activity: modelclient.Activity | None = None  # 模型有動靜時呼叫（見 modelclient.Activity）
+        self.cancel: modelclient.Cancel | None = None           # 使用者可以中途取消
 
     def chat(self, system: str, text: str, images: list[str] | None = None) -> str:
         content: Any = text
@@ -225,7 +227,10 @@ class Organizer:
                 kind = file.suffix.lstrip(".").lower()
                 data = base64.b64encode(file.read_bytes()).decode("ascii")
                 content.append({"type": "image_url", "image_url": {"url": f"data:image/{_IMAGE_TYPES.get(kind, kind)};base64,{data}"}})
-        return self._chat(self.settings, [{"role": "system", "content": system}, {"role": "user", "content": content}])
+        extra: dict[str, Any] = {"on_activity": self.on_activity} if self.on_activity else {}
+        if self.cancel:
+            extra["cancel"] = self.cancel
+        return self._chat(self.settings, [{"role": "system", "content": system}, {"role": "user", "content": content}], **extra)
 
     def route(self, pages: list[dict[str, Any]], notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """頁面 → 主題群組（每個群組帶著要併入的原文與圖片）。"""
