@@ -8,12 +8,14 @@ API 採 OpenAI 相容的 chat completions 格式。金鑰放在哪個 header 由
 """
 
 import base64
+import concurrent.futures
 import hashlib
 import io
 import json
 import os
 import re
 import struct
+import threading
 import urllib.error
 import urllib.request
 
@@ -25,6 +27,7 @@ _MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 _CONTEXT_LIMIT = 3000
 _MIN_SIDE_PX = 48
 _MAX_FAILURES = 3
+_MAX_WORKERS = 5             # 同時最多請模型看幾張圖
 _NEARBY_LINES = 3            # 緊鄰圖片的前幾行文字一定放進提示（例如圖片所在列、圖片位置）
 _DECORATIVE_RE = re.compile(r"^\W*類型\W*裝飾\W*$")
 _SLIDE_RE = re.compile(r"^!\[slide-\d+\]\(")
@@ -226,15 +229,52 @@ def _quote(mark, text, inline):
     return "\n".join(["> " + mark, ">"] + [("> " + line).rstrip() for line in lines])
 
 
-def annotate(markdown, out_dir, config, warnings):
-    """回傳 (加上 AI 內容的 Markdown, 統計)。"""
-    client = Client(config)
-    lines = markdown.split("\n")
-    stats = {"ai_calls": 0, "ai_cached": 0, "ai_skipped": 0, "ai_decorative": 0}
-    cache_path, cache = None, {}
-    failures = 0
-    stopped = False
+class Job:
+    """一份文件裡要請模型看的圖。plan() 建立，run() 填入模型的回答，render() 組回 Markdown。
 
+    拆成三步是為了讓呼叫的人在問模型之前就知道總共幾張（pending），
+    也讓好幾份文件的圖可以放在一起、同時問好幾張。
+    """
+
+    def __init__(self, lines, targets, cache_path, cache, warnings, skipped):
+        self.lines = lines
+        self.targets = targets          # 依出現順序。每個：index、link、kind、path、mime、key、prompt、answer
+        self.cache_path = cache_path
+        self.cache = cache
+        self.warnings = warnings
+        self.stats = {"ai_calls": 0, "ai_cached": sum(1 for t in targets if t["answer"] is not None),
+                      "ai_skipped": skipped, "ai_decorative": 0}
+
+    @property
+    def pending(self):
+        """還沒有答案、要問模型的圖。"""
+        return [target for target in self.targets if target["answer"] is None]
+
+    def render(self):
+        """回傳 (加上 AI 內容的 Markdown, 統計)。"""
+        answers = {target["index"]: target for target in self.targets if target["answer"]}
+        out = []
+        for index, line in enumerate(self.lines):
+            out.append(line)
+            target = answers.get(index)
+            if target is None:
+                continue
+            if target["kind"] == "describe" and _DECORATIVE_RE.match(target["answer"]):
+                self.stats["ai_decorative"] += 1     # 商標、icon、浮水印：不寫描述
+                continue
+            mark = MARK_TRANSCRIBE if target["kind"] == "transcribe" else MARK_DESCRIBE
+            out.append("")
+            out.append(_quote(mark, target["answer"], inline=False))
+        return "\n".join(out), self.stats
+
+
+def plan(markdown, out_dir, model, warnings, cache_path=None):
+    """找出這份 Markdown 裡要請模型看的圖，回傳 Job。不會呼叫模型。
+
+    model 是模型名稱，用來認快取：同一張圖、同一種看法、同一個模型問過就不再問。
+    cache_path 沒給時，快取放在圖片資料夾裡的 vision_cache.json。
+    """
+    lines = markdown.split("\n")
     # 每個圖片所在段落（以 ## 標題為界）的文字，當作提示的對照資料
     section_of, sections, current = {}, {}, 0
     for index, line in enumerate(lines):
@@ -246,9 +286,8 @@ def annotate(markdown, out_dir, config, warnings):
     # 有整頁截圖的投影片：整頁看一次就好，頁內的圖片不再各看一次
     whole_slide = {section_of[index] for index, line in enumerate(lines) if _SLIDE_RE.match(line)}
 
-    out = []
+    targets, cache, skipped = [], None, 0
     for index, line in enumerate(lines):
-        out.append(line)
         page = _PAGE_RE.match(line)
         image = _IMAGE_RE.match(line)
         if not page and not image:
@@ -272,50 +311,123 @@ def annotate(markdown, out_dir, config, warnings):
             continue
         size = _image_size(data)
         if mime is None or (size and max(size) < _MIN_SIDE_PX):
-            stats["ai_skipped"] += 1
+            skipped += 1
             continue
 
-        if cache_path is None:
-            cache_path = os.path.join(os.path.dirname(path), "vision_cache.json")
+        if cache is None:
+            cache_path = cache_path or os.path.join(os.path.dirname(path), "vision_cache.json")
             try:
                 with open(cache_path, encoding="utf-8") as handle:
                     cache = json.load(handle)
             except (OSError, ValueError):
                 cache = {}
-        key = "%s:%s:%s" % (hashlib.sha1(data).hexdigest(), kind, client.model)
+        key = "%s:%s:%s" % (hashlib.sha1(data).hexdigest(), kind, model)
+        targets.append({
+            "index": index, "link": link, "kind": kind, "path": path, "mime": mime, "key": key,
+            "prompt": _build_prompt(kind, lines, index, sections.get(section_of[index], [])),
+            "answer": cache.get(key),
+        })
+    return Job(lines, targets, cache_path, cache or {}, warnings, skipped)
 
-        if key in cache:
-            answer = cache[key]
-            stats["ai_cached"] += 1
-        elif stopped:
-            continue
-        else:
-            prompt = _build_prompt(kind, lines, index, sections.get(section_of[index], []))
-            try:
-                answer = client.ask(prompt, data, mime)
-                failures = 0
-                stats["ai_calls"] += 1
-            except VisionError as error:
-                failures += 1
-                warnings.append("看圖 API 呼叫失敗（%s）：%s" % (link, error))
-                if failures >= _MAX_FAILURES:
-                    stopped = True
-                    warnings.append("連續失敗 %d 次，其餘圖片不再呼叫 API" % failures)
-                continue
+
+def _unique_pending(jobs):
+    """要問模型的圖。同一份文件裡同一張圖出現好幾次只問一次，其餘的用它的答案。"""
+    todo, seen = [], set()
+    for job in jobs:
+        for target in job.pending:
+            if (id(job), target["key"]) not in seen:
+                seen.add((id(job), target["key"]))
+                todo.append((job, target))
+    return todo
+
+
+def count_pending(jobs):
+    """還要請模型看幾張圖（已經有快取的不算）。"""
+    return len(_unique_pending(jobs))
+
+
+def run(jobs, client, workers=1, on_progress=None, should_stop=None):
+    """替 jobs 裡還沒有答案的圖問模型，同時最多問 workers 張。回傳 (問了幾張, 總共幾張要問)。
+
+    on_progress(done, total)：每問完一張呼叫一次（成功或失敗都算）。
+    should_stop()：回傳 True 時不再送出新的請求；已經送出的會等它回來。
+    client.ask 丟出 VisionError 以外的例外時，同樣不再送新的請求，等已送出的結束後把例外往外丟。
+    連續 _MAX_FAILURES 張失敗就不再問剩下的圖（閘道壞掉時不要每張都等到逾時）。
+    """
+    todo = _unique_pending(jobs)
+    total = len(todo)
+    lock = threading.Lock()
+    state = {"done": 0, "failures": 0, "halted": False, "error": None}
+
+    def one(job, target):
+        with lock:
+            if state["halted"] or state["error"] or (should_stop and should_stop()):
+                return
+        try:
+            with open(target["path"], "rb") as handle:
+                data = handle.read()
+            answer = client.ask(target["prompt"], data, target["mime"])
+        except (VisionError, OSError) as error:
+            with lock:
+                state["failures"] += 1
+                job.warnings.append("看圖 API 呼叫失敗（%s）：%s" % (target["link"], error))
+                if state["failures"] >= _MAX_FAILURES and not state["halted"]:
+                    state["halted"] = True
+                    job.warnings.append("連續失敗 %d 次，其餘圖片不再呼叫 API" % state["failures"])
+            return
+        except BaseException as error:  # 呼叫的人用例外表示要中止：停下來，等一下往外丟
+            with lock:
+                state["error"] = state["error"] or error
+            return
+        with lock:
+            state["failures"] = 0
+            job.stats["ai_calls"] += 1
             if not answer:
-                warnings.append("看圖模型對 %s 回傳空白，這張圖沒有描述" % link)
-                continue
-            cache[key] = answer
-            with open(cache_path, "w", encoding="utf-8") as handle:
-                json.dump(cache, handle, ensure_ascii=False, indent=1)
+                job.warnings.append("看圖模型對 %s 回傳空白，這張圖沒有描述" % target["link"])
+                return
+            job.cache[target["key"]] = answer
+            if job.cache_path:
+                folder = os.path.dirname(job.cache_path)
+                if folder:
+                    os.makedirs(folder, exist_ok=True)
+                with open(job.cache_path, "w", encoding="utf-8") as handle:
+                    json.dump(job.cache, handle, ensure_ascii=False, indent=1)
 
-        if kind == "describe" and _DECORATIVE_RE.match(answer):
-            stats["ai_decorative"] += 1     # 商標、icon、浮水印：不寫描述
-            continue
-        mark = MARK_TRANSCRIBE if kind == "transcribe" else MARK_DESCRIBE
-        out.append("")
-        out.append(_quote(mark, answer, inline=False))
-    return "\n".join(out), stats
+    def tracked(job, target):
+        one(job, target)
+        with lock:
+            state["done"] += 1
+            done = state["done"]
+        if on_progress:
+            on_progress(done, total)
+
+    workers = max(1, min(int(workers or 1), _MAX_WORKERS, total or 1))
+    if workers == 1:
+        for job, target in todo:
+            tracked(job, target)
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(lambda pair: tracked(*pair), todo))
+    for job in jobs:
+        for target in job.targets:
+            if target["answer"] is None:
+                target["answer"] = job.cache.get(target["key"])
+    if state["error"]:
+        raise state["error"]
+    return sum(job.stats["ai_calls"] for job in jobs), total
+
+
+def annotate(markdown, out_dir, config, warnings, client=None, workers=None, on_progress=None, should_stop=None):
+    """回傳 (加上 AI 內容的 Markdown, 統計)。
+
+    workers 沒給時用設定檔 vision.parallel（預設 1，最多 5）：同時請模型看幾張圖。
+    """
+    client = client or Client(config)
+    if workers is None:
+        workers = (config.get("vision") or {}).get("parallel", 1)
+    job = plan(markdown, out_dir, client.model, warnings)
+    run([job], client, workers, on_progress, should_stop)
+    return job.render()
 
 
 def _build_prompt(kind, lines, index, section):

@@ -80,7 +80,7 @@
       { name: 'my-notes', title: '我的筆記', target: 'D:\\kb\\my-notes', kind: 'local', enabled: true, writable: true, reason: '' },
       { name: 'touch-driver', title: '觸控驅動移植', target: '\\\\fileserver\\share\\kb\\touch-driver.git', kind: 'shared', enabled: true, writable: false, reason: '共享知識庫是唯讀的。要加入內容，請先用 kb clone 取得工作複本，再把那個資料夾加入 Deska' },
     ],
-    converter: { available: true, reason: '' }, precise: { available: true, reason: '' },
+    converter: { available: true, reason: '' }, precise: { available: true, reason: '', parallel: 3, parallelMax: 5 },
     jobs: [{
       id: 'j-demo', kb_title: '我的筆記', state: 'ready', step: '完成 1 份，等你確認是否合併', error: '', pending: [], stop_reason: '', queue_note: '', workers: [],
       messages: ['[完成] gpio.docx -> gpio.md（tables=1，paragraphs=15，images=1）', '  [檢查] 文字覆蓋通過'],

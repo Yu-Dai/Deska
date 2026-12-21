@@ -13,7 +13,6 @@ import contextlib
 import hashlib
 import importlib
 import io
-import json
 import logging
 import os
 import re
@@ -67,16 +66,43 @@ class ConversionStopped(BaseException):
     """使用者按了停止。繼承 BaseException：轉檔工具會接住一般的例外繼續做下一張圖，這個要直接穿出去。"""
 
 
-@dataclass
 class Control:
     """轉檔期間讓呼叫的人知道進度、中途停下。兩個回報函式都必須立刻返回。"""
-    progress: Callable[[str], None] = lambda step: None    # 換了一個檔案
-    activity: Callable[[str], None] = lambda text: None    # 同一個檔案裡的小進度（請模型看第幾張圖、模型在做什麼）
-    cancel: modelclient.Cancel = field(default_factory=modelclient.Cancel)
+
+    def __init__(self, progress: Callable[[str], None] = lambda step: None,
+                 activity: Callable[[str], None] = lambda text: None) -> None:
+        self.progress = progress    # 換了一個階段或一個檔案
+        self.activity = activity    # 同一個階段裡的小進度（看完幾張圖、模型在做什麼）
+        self.stopped = False
+        self._lock = threading.Lock()
+        self._requests: set[modelclient.Cancel] = set()   # 正在等模型的請求（同時看好幾張圖時不只一個）
+
+    def stop(self) -> None:
+        """使用者按了停止：正在等模型的請求全部立刻中斷，之後不再開始新的。"""
+        with self._lock:
+            self.stopped = True
+            requests = list(self._requests)
+        for request in requests:
+            request.stop()
 
     def check(self) -> None:
-        if self.cancel.stopped:
+        if self.stopped:
             raise ConversionStopped()
+
+    @contextlib.contextmanager
+    def request(self):
+        """一次對模型的請求。離開時自動登出；期間按停止，這個請求會被中斷。"""
+        cancel = modelclient.Cancel()
+        with self._lock:
+            self._requests.add(cancel)
+            stopped = self.stopped
+        if stopped:
+            cancel.stop()
+        try:
+            yield cancel
+        finally:
+            with self._lock:
+                self._requests.discard(cancel)
 
 
 def _is_text(path: Path) -> bool:
@@ -147,65 +173,135 @@ def tomd_available() -> tuple[bool, str]:
 
 
 _STAGE_TEXT = {"waiting": "等模型開始回應", "thinking": "模型思考中", "replying": "模型正在寫", "retrying": "重新送出"}
+VISION_PARALLEL_MAX = 5        # 與轉檔工具的上限相同
+VISION_PARALLEL_DEFAULT = 3
+_VISION_MAX_SIDE = 1600        # 送給模型前，圖片最長邊縮到這個大小以內（與轉檔工具的預設相同）
 
 
-def _vision_client(vision: Any, model: ModelSettings, control: Control) -> type:
-    """精準方式請模型看圖時，改用 Deska 自己連模型的方式（notes.modelclient），不用轉檔工具內建的那一個。
-    這樣和問答、入庫、整理筆記用的是同一份模型設定：思考程度、最大輸出長度、等待秒數都照設定頁，
-    不經過系統的代理伺服器，回應用串流讀（看得到模型在做什麼），而且可以中途停下。"""
-
-    class Client(vision.Client):
-        def __init__(self, config: dict[str, Any]) -> None:
-            super().__init__(config)
-            self._asked = 0
-
-        def ask(self, prompt: str, data: bytes, mime: str) -> str:
-            control.check()
-            self._asked += 1
-            head = f"請模型看第 {self._asked} 張圖"
-            control.activity(head)
-            data, mime = vision._shrink(data, mime, self.max_side)
-            picture = {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"}}
-
-            def report(activity: dict[str, Any]) -> None:
-                parts = [_STAGE_TEXT.get(activity.get("stage", ""), "")]
-                if activity.get("thinking"):
-                    parts.append(f"思考 {activity['thinking']} 字")
-                if activity.get("reply"):
-                    parts.append(f"已寫 {activity['reply']} 字")
-                control.activity(f"{head}（{'、'.join(part for part in parts if part)}）")
-
-            try:
-                return modelclient.chat(model, [{"role": "user", "content": [{"type": "text", "text": prompt}, picture]}],
-                                        on_activity=report, cancel=control.cancel)
-            except modelclient.Cancelled:
-                raise ConversionStopped() from None
-            except modelclient.ModelError as err:
-                # 轉檔工具認得這種錯誤：這張圖記成警告，繼續下一張；連續幾張都失敗才不再問。
-                raise vision.VisionError(str(err)) from err
-
-    return Client
+def clamp_parallel(value: Any) -> int:
+    try:
+        return max(1, min(VISION_PARALLEL_MAX, int(value)))
+    except (TypeError, ValueError):
+        return VISION_PARALLEL_DEFAULT
 
 
-def _run_tomd(arguments: list[str], api_key: str, model: ModelSettings | None = None, control: Control | None = None) -> tuple[int, str]:
-    """在同一個行程內執行 to-markdown 的進入點（打包後沒有獨立的 python 可以呼叫）。
-    它用 sys.argv 讀參數、用 print 回報，所以執行期間要獨佔這兩樣東西。
-    給了 model 與 control 時，請模型看圖的部分換成 Deska 自己的連線方式（見 _vision_client）。"""
+def _tomd_module() -> Any:
     scripts = str(paths.tomd_dir() / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    return importlib.import_module("to_markdown")
+
+
+class _Watching:
+    """精準方式請模型看圖。交給轉檔工具的 vision.run 當作 client 用，可以同時被好幾條執行緒呼叫。
+
+    用的是 Deska 自己連模型的方式（notes.modelclient），和問答、入庫、整理筆記同一份模型設定：
+    思考程度、最大輸出長度、等待秒數都照設定頁，不經過系統的代理伺服器，回應用串流讀，而且可以中途停下。"""
+
+    def __init__(self, vision: Any, model: ModelSettings, control: Control, total: int, parallel: int) -> None:
+        self.model = model.model    # 轉檔工具用模型名稱認快取：換了模型，圖要重新看
+        self._vision, self._settings, self._control = vision, model, control
+        self._total, self._parallel = total, parallel
+        self._lock = threading.Lock()
+        self._done = 0
+        self._stages: dict[int, str] = {}   # 正在看的每一張：模型目前在做什麼
+
+    def _show(self) -> None:
+        with self._lock:
+            stages = [stage for stage in self._stages.values() if stage]
+            done = self._done
+        text = f"已完成 {done}/{self._total} 張"
+        if stages:
+            counts = {stage: stages.count(stage) for stage in dict.fromkeys(stages)}
+            text += "，正在看 %d 張（%s）" % (len(stages), "、".join(
+                name if len(stages) == 1 else f"{name} {count} 張" for name, count in counts.items()))
+        self._control.activity(text)
+
+    def finished(self, done: int, total: int) -> None:
+        with self._lock:
+            self._done = done
+        self._show()
+
+    def ask(self, prompt: str, data: bytes, mime: str) -> str:
+        self._control.check()
+        ticket = threading.get_ident()
+        data, mime = self._vision._shrink(data, mime, _VISION_MAX_SIDE)
+        picture = {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"}}
+
+        def report(activity: dict[str, Any]) -> None:
+            stage = _STAGE_TEXT.get(activity.get("stage", ""), "")
+            with self._lock:
+                changed = self._stages.get(ticket) != stage
+                self._stages[ticket] = stage
+            if changed:
+                self._show()
+
+        with self._lock:
+            self._stages[ticket] = _STAGE_TEXT["waiting"]
+        self._show()
+        try:
+            with self._control.request() as cancel:
+                return modelclient.chat(self._settings, [{"role": "user", "content": [{"type": "text", "text": prompt}, picture]}],
+                                        on_activity=report, cancel=cancel)
+        except modelclient.Cancelled:
+            raise ConversionStopped() from None
+        except modelclient.ModelError as err:
+            if self._control.stopped:
+                raise ConversionStopped() from None
+            # 轉檔工具認得這種錯誤：這張圖記成警告，繼續下一張；連續幾張都失敗才不再問。
+            raise self._vision.VisionError(str(err)) from err
+        finally:
+            with self._lock:
+                self._stages.pop(ticket, None)
+
+
+def _look_at_pictures(documents: list[tuple[Path, Path, str]], model: ModelSettings, control: Control, parallel: int) -> list[str]:
+    """精準方式的第二階段：所有文件要看的圖放在一起，同時請模型看 parallel 張，描述寫回各自的文件。
+
+    documents 的每一項是（轉好的 .md、這份文件的看圖紀錄要存在哪裡、來源檔名）。回傳要給使用者看的訊息。
+    看過的圖記在紀錄裡：停止後再繼續、或重試時，同一張圖不用再問一次。"""
+    vision = _tomd_module().vision
+    jobs = []
+    for document, cache, name in documents:
+        warnings: list[str] = []
+        job = vision.plan(document.read_text(encoding="utf-8"), str(document.parent), model.model, warnings, cache_path=str(cache))
+        jobs.append((document, name, job, warnings))
+    total = vision.count_pending([job for _, _, job, _ in jobs])
+    known = sum(job.stats["ai_cached"] for _, _, job, _ in jobs)
+    if total:
+        parallel = min(clamp_parallel(parallel), total)
+        control.progress(f"請模型看圖：共 {total} 張，同時看 {parallel} 張" + (f"（另有 {known} 張之前看過，不用再看）" if known else ""))
+        watching = _Watching(vision, model, control, total, parallel)
+        control.activity(f"已完成 0/{total} 張")
+        vision.run([job for _, _, job, _ in jobs], watching, workers=parallel, on_progress=watching.finished,
+                   should_stop=lambda: control.stopped)
+        control.check()
+    messages = []
+    for document, name, job, warnings in jobs:
+        markdown, stats = job.render()
+        document.write_text(markdown, encoding="utf-8", newline="\n")
+        if stats["ai_calls"] or stats["ai_cached"] or stats["ai_skipped"] or warnings:
+            parts = [f"模型看了 {stats['ai_calls']} 張圖"]
+            if stats["ai_cached"]:
+                parts.append(f"{stats['ai_cached']} 張之前看過")
+            if stats["ai_decorative"]:
+                parts.append(f"{stats['ai_decorative']} 張是商標這類裝飾圖，不寫描述")
+            if stats["ai_skipped"]:
+                parts.append(f"{stats['ai_skipped']} 張太小或格式不能看，略過")
+            messages.append(f"[看圖] {name}：" + "，".join(parts))
+        messages += [f"  [警告] {warning}" for warning in warnings]
+    return messages
+
+
+def _run_tomd(arguments: list[str]) -> tuple[int, str]:
+    """在同一個行程內執行 to-markdown 的進入點（打包後沒有獨立的 python 可以呼叫）。
+    它用 sys.argv 讀參數、用 print 回報，所以執行期間要獨佔這兩樣東西。"""
     output = io.StringIO()
     with _tomd_lock:
-        saved_argv, saved_key = sys.argv, os.environ.get("TOMD_API_KEY")
-        if scripts not in sys.path:
-            sys.path.insert(0, scripts)
-        vision = original_client = None
+        saved_argv = sys.argv
         try:
-            module = importlib.import_module("to_markdown")
-            if model is not None and control is not None:
-                vision = module.vision
-                original_client, vision.Client = vision.Client, _vision_client(vision, model, control)
+            module = _tomd_module()
             sys.argv = ["to_markdown.py", *arguments]
-            if api_key:
-                os.environ["TOMD_API_KEY"] = api_key
             with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
                 try:
                     code = module.main()
@@ -214,13 +310,7 @@ def _run_tomd(arguments: list[str], api_key: str, model: ModelSettings | None = 
         except Exception as err:  # noqa: BLE001 - 轉檔工具的任何錯誤都要變成給使用者看的訊息
             return 1, f"{output.getvalue()}\n[失敗] 轉檔工具發生錯誤：{err!r}"
         finally:
-            if vision is not None:
-                vision.Client = original_client
             sys.argv = saved_argv
-            if saved_key is None:
-                os.environ.pop("TOMD_API_KEY", None)
-            else:
-                os.environ["TOMD_API_KEY"] = saved_key
     return int(code or 0), output.getvalue()
 
 
@@ -230,18 +320,6 @@ def precise_ready(model: ModelSettings) -> tuple[bool, str]:
     if not model.supports_images:
         return False, "設定頁標示這個模型看不懂圖片。精準方式要請模型描述圖片"
     return True, ""
-
-
-def _vision_config(model: ModelSettings, folder: Path) -> Path:
-    """精準方式用 Deska 的模型設定。金鑰不寫進這個檔案，改用環境變數交給轉檔工具。"""
-    config = {"vision": {
-        "base_url": model.base_url, "model": model.model, "api_key": "",
-        "api_key_header": model.api_key_header or "Authorization",
-        "api_key_prefix": "" if model.api_key_header else "Bearer ",
-    }}
-    target = folder / "tomd-config.json"
-    target.write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
-    return target
 
 
 def _unique_name(folder: Path, name: str) -> str:
@@ -254,12 +332,11 @@ def _unique_name(folder: Path, name: str) -> str:
     return candidate
 
 
-_VISION_CACHE = "vision_cache.json"   # 轉檔工具放在圖片資料夾裡的紀錄：哪張圖模型已經描述過、寫了什麼
-
-
-def prepare(items: list[Item], work_dir: Path, mode: str, model: ModelSettings, control: Control | None = None) -> Prepared:
+def prepare(items: list[Item], work_dir: Path, mode: str, model: ModelSettings, control: Control | None = None,
+            parallel: int = VISION_PARALLEL_DEFAULT) -> Prepared:
     """把一批檔案準備到 work_dir/raw。轉檔失敗的檔案列在 failed，其他檔案照常進行。
-    要轉檔的檔案一個一個轉：每換一個檔案回報一次進度，也在這時候看使用者有沒有按停止（丟出 ConversionStopped）。"""
+    要轉檔的檔案一個一個轉：每換一個檔案回報一次進度，也在這時候看使用者有沒有按停止（丟出 ConversionStopped）。
+    精準方式最後請模型看圖，同時看 parallel 張。"""
     control = control or Control()
     out = work_dir / "raw"
     if out.exists():
@@ -296,35 +373,22 @@ def prepare(items: list[Item], work_dir: Path, mode: str, model: ModelSettings, 
     if converted.exists():
         shutil.rmtree(converted)
     precise = mode == MODE_PRECISE
-    if precise:
-        config, api_key = _vision_config(model, work_dir), model.api_key or "-"   # 轉檔工具要求有金鑰才肯開始；實際連線用的是設定頁的
-    else:
-        # 快速方式不需要設定檔；給一個空的，避免讀到技能資料夾裡使用者自己的 config.json。
-        config, api_key = work_dir / "tomd-config.json", ""
-        config.write_text("{}", encoding="utf-8")
-    # 模型描述過的圖記在這裡，留在工作區：停止後再繼續、或重試時，同一張圖不用再問一次。
-    cache_dir = work_dir / "vision-cache"
+    # 不用轉檔工具自己的設定檔；給一個空的，避免讀到技能資料夾裡使用者自己的 config.json。
+    config = work_dir / "tomd-config.json"
+    config.write_text("{}", encoding="utf-8")
+    # 精準方式分兩個階段：這裡先用程式把每個檔的內容抽出來（不問模型），全部抽完再一起請模型看圖。
+    arguments = ["--mode", mode, "--config", str(config)] + (["--defer-vision"] if precise else [])
+    cache_dir = work_dir / "vision-cache"   # 模型描述過的圖記在這裡，留在工作區
+    to_watch: list[tuple[Path, Path, str]] = []
 
     for number, item in enumerate(to_convert, start=1):
         control.check()
-        control.progress(f"轉檔 {number}/{len(to_convert)}：{item.source.name}" + ("（精準方式，會請模型看圖）" if precise else ""))
+        control.progress(f"{'抽取內容' if precise else '轉檔'} {number}/{len(to_convert)}：{item.source.name}")
         target = converted / str(number)
         stem = item.source.stem
-        saved = cache_dir / (hashlib.sha1(str(item.source).encode("utf-8")).hexdigest() + ".json")
-        if precise and saved.is_file():
-            (target / f"{stem}_assets").mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(saved, target / f"{stem}_assets" / _VISION_CACHE)
-        try:
-            _, log = _run_tomd([str(item.source), "-o", str(target), "--mode", mode, "--config", str(config)], api_key,
-                               model if precise else None, control if precise else None)
-        finally:
-            # 這個檔不是圖片，不能跟著進知識庫；被停下來時也要收好。
-            cache = target / f"{stem}_assets" / _VISION_CACHE
-            if cache.is_file():
-                cache_dir.mkdir(exist_ok=True)
-                shutil.move(str(cache), saved)
+        _, output = _run_tomd([str(item.source), "-o", str(target), *arguments])
         # 最後一行是整批的統計（完成幾個、輸出資料夾），一個檔一行沒有意義。
-        prepared.messages += [line for line in log.splitlines() if line.strip() and "輸出資料夾：" not in line]
+        prepared.messages += [line for line in output.splitlines() if line.strip() and "輸出資料夾：" not in line]
 
         produced = target / f"{stem}.md"
         if not produced.exists():
@@ -344,10 +408,14 @@ def prepare(items: list[Item], work_dir: Path, mode: str, model: ModelSettings, 
         shutil.move(str(produced), out / name)
         prepared.sources.append(name)
         prepared.origins[name] = str(item.source)
+        to_watch.append((out / name, cache_dir / (hashlib.sha1(str(item.source).encode("utf-8")).hexdigest() + ".json"), item.source.name))
     control.check()
     # 轉檔產生的圖片與資料夾裡帶進來的圖片，都在這裡一起檢查格式與大小。
+    # 先做這一步再請模型看圖：EMF、WMF、TIFF、BMP 轉成 PNG 之後模型才看得到。
     prepared.messages += usable_images(out)
     prepared.messages += shrink_images(out)
+    if precise and to_watch:
+        prepared.messages += _look_at_pictures(to_watch, model, control, parallel)
     return prepared
 
 

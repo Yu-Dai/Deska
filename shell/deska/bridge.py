@@ -214,9 +214,9 @@ class Api:
     def add_clear(self) -> dict[str, Any]:
         return self._core.add_clear()
 
-    def add_submit(self, target: str, mode: str, bundle: bool = False, redo: bool = False) -> dict[str, Any]:
+    def add_submit(self, target: str, mode: str, bundle: bool = False, redo: bool = False, parallel: int | None = None) -> dict[str, Any]:
         try:
-            return self._core.add_submit(str(target), str(mode), bool(bundle), bool(redo))
+            return self._core.add_submit(str(target), str(mode), bool(bundle), bool(redo), parallel)
         except Exception as err:  # noqa: BLE001 - 見模組說明
             log.exception("add_submit 失敗")
             return {"ok": False, "error": f"加入時發生未預期的錯誤：{err}"}

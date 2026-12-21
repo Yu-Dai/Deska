@@ -22,6 +22,7 @@ DEFAULT_REQUEST_TIMEOUT_SECONDS = 300
 REASONING_EFFORTS = ("", "none", "minimal", "low", "medium", "high")
 MAX_PARALLEL_INGEST = 5
 DEFAULT_PARALLEL_PER_KB = 3
+DEFAULT_VISION_PARALLEL = 3
 DEFAULT_HOTKEY = "Ctrl+Alt+Space"
 DEFAULT_NOTE_HOTKEY = "Alt+`"
 # 整理筆記的程度：1 只排版歸類、2 修正語句、3 濃縮改寫、4 可自行補充、5 自訂 Prompt。
@@ -53,6 +54,8 @@ class ModelSettings:
     max_parallel_ingest: int | None = MAX_PARALLEL_INGEST
     # 一次加入好幾份文件時，同一個知識庫裡同時整理幾份。
     parallel_per_kb: int | None = DEFAULT_PARALLEL_PER_KB
+    # 精準轉檔時同時請模型看幾張圖。在加入知識庫的視窗選，記住上次選的。
+    vision_parallel: int = DEFAULT_VISION_PARALLEL
 
     @property
     def is_configured(self) -> bool:

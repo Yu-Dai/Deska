@@ -1,5 +1,5 @@
 {
-  "_說明": "複製成 config.json 後填入實際值。config.json 不會進版控。只有精準模式（--mode precise）會用到 vision 區塊。金鑰也可以改用環境變數 TOMD_API_KEY 提供。標準 OpenAI 格式請把 api_key_header 設為 Authorization、api_key_prefix 設為 Bearer 加一個空白。 max_output_tokens 是每張圖的輸出上限。extra_body 是每次請求都附加的欄位；retry_extra_body 是模型回傳空白時重試才附加的欄位，用來關掉模型的思考（會思考的模型偶爾把額度全用在思考而回傳空白），寫法依閘道而定：OpenRouter 是 {\"reasoning\": {\"enabled\": false}}，vLLM 是 {\"chat_template_kwargs\": {\"enable_thinking\": false}}，不需要就留空。",
+  "_說明": "複製成 config.json 後填入實際值。config.json 不會進版控。只有精準模式（--mode precise）會用到 vision 區塊。金鑰也可以改用環境變數 TOMD_API_KEY 提供。標準 OpenAI 格式請把 api_key_header 設為 Authorization、api_key_prefix 設為 Bearer 加一個空白。 max_output_tokens 是每張圖的輸出上限。parallel 是同時請模型看幾張圖（1 到 5），閘道撐得住再調高。extra_body 是每次請求都附加的欄位；retry_extra_body 是模型回傳空白時重試才附加的欄位，用來關掉模型的思考（會思考的模型偶爾把額度全用在思考而回傳空白），寫法依閘道而定：OpenRouter 是 {\"reasoning\": {\"enabled\": false}}，vLLM 是 {\"chat_template_kwargs\": {\"enable_thinking\": false}}，不需要就留空。",
   "vision": {
     "base_url": "https://你的閘道位址/路徑",
     "model": "模型名稱",
@@ -9,6 +9,7 @@
     "timeout_seconds": 120,
     "max_image_side_px": 1600,
     "max_output_tokens": 6000,
+    "parallel": 1,
     "extra_body": {},
     "retry_extra_body": {}
   },

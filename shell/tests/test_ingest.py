@@ -1909,16 +1909,50 @@ def test_precise_conversion_shows_progress_and_stops_at_once(lab, tmp_path):
 
         pause = threading.Event()
         for _ in range(100):
-            if "請模型看第 1 張圖" in shown()["activity"]:
+            if "正在看 1 張" in shown()["activity"]:
                 break
             pause.wait(0.1)
         current = shown()
-        assert current["state"] == "converting" and current["step"] == "轉檔 1/1：guide.docx（精準方式，會請模型看圖）", current
-        assert "請模型看第 1 張圖" in current["activity"]
+        assert current["state"] == "converting" and current["step"] == "請模型看圖：共 1 張，同時看 1 張", current
+        assert current["activity"].startswith("已完成 0/1 張，正在看 1 張"), current
         started = time.monotonic()
         assert manager.stop(job.id)[0]
         assert wait_for(manager, job.id)["state"] == STATE_STOPPED
         assert time.monotonic() - started < 4, "停止要立刻生效，不是等模型逾時"
     finally:
         manager.stop_all()
+        threading.Thread(target=slow.close, daemon=True).start()
+
+
+def test_how_many_pictures_at_once_is_chosen_when_adding_and_remembered(lab, tmp_path):
+    """選精準時可以選同時請模型看幾張圖（最多 5 張），選過的會記住，下次預設就是它。"""
+    from fake_note_model import FakeOpenAI as PlainModel
+    from test_shellcore import FakeUi
+    from test_units import _docx_with_picture
+
+    from deska import paths
+    from deska import settings as settings_module
+    from deska.bridge import Api
+    from deska.shellcore import ShellCore
+
+    kb_root, _, _ = lab
+    document = _docx_with_picture(tmp_path)
+    slow = PlainModel(lambda body: {"stall": 8})
+    core = ShellCore(FakeUi())
+    api = Api(core)
+    try:
+        assert api.save_settings({"model": {"base_url": slow.url, "model": "fake", "api_key": "k"}})["ok"]
+        core.open_add([str(document)])
+        core._add_arrived_at = 0.0
+        assert api.add_state()["precise"] == {"available": True, "reason": "", "parallel": 3, "parallelMax": 5}
+        assert api.add_submit(str(kb_root), "precise", False, False, 9)["ok"]
+        job = api.add_state()["jobs"][0]
+        assert job["vision_parallel"] == 5
+        assert api.add_state()["precise"]["parallel"] == 5
+        assert settings_module.load(paths.settings_file()).model.vision_parallel == 5
+        # 設定頁儲存別的東西不會把它蓋掉
+        assert api.save_settings({"window": {}})["ok"] and api.add_state()["precise"]["parallel"] == 5
+    finally:
+        core.ingest.stop_all()
+        core.shutdown()
         threading.Thread(target=slow.close, daemon=True).start()

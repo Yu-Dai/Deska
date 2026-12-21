@@ -13,6 +13,7 @@
   // 沒有變、或已經不存在的來源，展開時最多列出幾份。
   const LISTED_NAMES = 30;
   let selectedMode = DEFAULT_MODE;
+  let selectedParallel = null;   // 精準方式同時看幾張圖。null：還沒選，用上次記住的
   // 整包一起看：null 表示使用者還沒選，照程式的建議。
   let selectedBundle = null;
   const openLogs = new Set();
@@ -154,6 +155,7 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
     }
     el('mode-fast').checked = selectedMode === 'fast';
     precise.checked = selectedMode === 'precise';
+    renderParallel(state);
     el('converter-alert').hidden = state.converter.available || !state.needsConversion;
     el('converter-alert-text').textContent = state.converter.reason || '';
   }
@@ -447,21 +449,41 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
   el('items-toggle').addEventListener('click', () => { itemsOpen = !itemsOpen; if (lastState) renderItems(lastState); });
   el('bundle-on').addEventListener('change', () => { selectedBundle = true; });
   el('bundle-off').addEventListener('change', () => { selectedBundle = false; });
-  el('mode-fast').addEventListener('change', () => { selectedMode = 'fast'; });
-  el('mode-precise').addEventListener('change', () => { selectedMode = 'precise'; });
+  el('mode-fast').addEventListener('change', () => { selectedMode = 'fast'; if (lastState) renderParallel(lastState); });
+  el('mode-precise').addEventListener('change', () => { selectedMode = 'precise'; if (lastState) renderParallel(lastState); });
   el('pick-files').addEventListener('click', async () => render(await Deska.call('add_pick', false)));
   el('pick-folder').addEventListener('click', async () => render(await Deska.call('add_pick', true)));
   el('clear').addEventListener('click', async () => { fail(''); selectedBundle = null; render(await Deska.call('add_clear')); });
+  // 選了精準才展開：同時請模型看幾張圖。預設是上次選的。
+  function renderParallel(state) {
+    const row = el('parallel-row');
+    row.hidden = selectedMode !== 'precise' || !state.precise.available;
+    if (row.hidden) return;
+    const max = state.precise.parallelMax || 5;
+    if (selectedParallel === null) selectedParallel = state.precise.parallel || 1;
+    const group = el('parallel');
+    group.replaceChildren();
+    for (let count = 1; count <= max; count += 1) {
+      const button = node('button', '', `${count} 張`);
+      button.type = 'button';
+      button.setAttribute('aria-pressed', String(count === selectedParallel));
+      button.addEventListener('click', () => { selectedParallel = count; renderParallel(state); });
+      group.appendChild(button);
+    }
+  }
+
   el('submit').addEventListener('click', async () => {
     if (!selectedTarget) { fail('請先選擇要加入哪個知識庫。'); return; }
     const button = el('submit');
     if (button.getAttribute('aria-disabled') === 'true') return;
     button.setAttribute('aria-disabled', 'true');
     try {
-      const result = await Deska.call('add_submit', selectedTarget, selectedMode, lastState ? bundleChoice(lastState) : false, el('redo').checked);
+      const result = await Deska.call('add_submit', selectedTarget, selectedMode, lastState ? bundleChoice(lastState) : false, el('redo').checked,
+        selectedMode === 'precise' ? selectedParallel : null);
       if (!result.ok) { fail(result.error); return; }
       fail('');
       selectedMode = DEFAULT_MODE;
+      selectedParallel = null;
       selectedBundle = null;
       el('redo').checked = false;
       render(result.state);

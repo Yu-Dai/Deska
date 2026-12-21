@@ -449,7 +449,8 @@ class ShellCore:
             "needsConversion": any(item.kind == "convert" for item in items),
             "bundle": self._bundle_hint(items),
             "converter": {"available": tomd, "reason": tomd_reason},
-            "precise": {"available": precise, "reason": precise_reason},
+            "precise": {"available": precise, "reason": precise_reason,
+                        "parallel": converter.clamp_parallel(self.settings.model.vision_parallel), "parallelMax": converter.VISION_PARALLEL_MAX},
             "jobs": self.ingest.jobs(),
             "receiving": self._receiving(),
         }
@@ -476,7 +477,7 @@ class ShellCore:
         self._add_paths = []
         return self.add_state()
 
-    def add_submit(self, target: str, mode: str, bundle: bool = False, redo: bool = False) -> dict[str, Any]:
+    def add_submit(self, target: str, mode: str, bundle: bool = False, redo: bool = False, parallel: int | None = None) -> dict[str, Any]:
         if not self._add_paths:
             return {"ok": False, "error": "還沒有選擇要加入的檔案或資料夾"}
         if mode not in (converter.MODE_FAST, converter.MODE_PRECISE):
@@ -484,6 +485,12 @@ class ShellCore:
         if self._receiving()["waitMs"] > 0:
             return {"ok": False, "error": "檔案還在陸續進來，請等清單不再增加後再按一次。"}
         try:
+            if mode == converter.MODE_PRECISE and parallel is not None:
+                # 同時看幾張圖：記住這次選的，下次預設就是它。
+                wanted = converter.clamp_parallel(parallel)
+                if wanted != self.settings.model.vision_parallel:
+                    self.settings.model.vision_parallel = wanted
+                    settings_module.save(paths.settings_file(), self.settings)
             self.ingest.submit(self._add_paths, str(target), mode, bundle, redo)
         except ingest.IngestError as err:
             return {"ok": False, "error": str(err)}

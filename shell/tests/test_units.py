@@ -170,15 +170,19 @@ def test_precise_conversion_uses_deska_model_settings_reports_progress_and_can_s
         request = fake.requests[0]
         assert request["headers"]["api-key"] == "k" and request["body"]["model"] == "vision-m"
         assert request["body"]["reasoning_effort"] == "low" and request["body"]["max_tokens"] == 4321 and request["body"]["stream"] is True
-        assert steps == ["轉檔 1/1：guide.docx（精準方式，會請模型看圖）"]
-        assert activity[0] == "請模型看第 1 張圖" and any("思考 6 字" in line for line in activity), activity
+        assert steps == ["抽取內容 1/1：guide.docx", "請模型看圖：共 1 張，同時看 1 張"]
+        assert activity[0] == "已完成 0/1 張" and "已完成 0/1 張，正在看 1 張（模型思考中）" in activity and activity[-1] == "已完成 1/1 張", activity
+        assert "[看圖] guide.docx：模型看了 1 張圖" in prepared.messages, prepared.messages
+        assert "mode: precise" in text
         assets = prepared.folder / "guide_assets"
         assert sorted(path.suffix for path in assets.iterdir()) == [".png"], "模型的紀錄檔不能跟著進知識庫"
         assert not any("無法轉成 PNG" in line for line in prepared.messages), prepared.messages
 
         # 再做一次（停止後繼續、重試）：看過的圖不用再問模型。
-        asked = len(fake.requests)
-        again = converter.prepare(converter.scan([str(document)]), tmp_path / "work", "precise", model, converter.Control())
+        asked, steps[:] = len(fake.requests), []
+        again = converter.prepare(converter.scan([str(document)]), tmp_path / "work", "precise", model, control)
+        assert steps == ["抽取內容 1/1：guide.docx"], "沒有要看的圖就不顯示看圖這一步"
+        assert "[看圖] guide.docx：模型看了 0 張圖，1 張之前看過" in again.messages, again.messages
         assert len(fake.requests) == asked and "驅動程式的架構" in (again.folder / "guide.md").read_text(encoding="utf-8")
     finally:
         fake.close()
@@ -186,7 +190,7 @@ def test_precise_conversion_uses_deska_model_settings_reports_progress_and_can_s
     # 模型一直不回的時候按停止：馬上停，不是等它逾時。
     slow = FakeOpenAI(lambda body: {"stall": 6})
     control = converter.Control()
-    threading.Timer(0.5, control.cancel.stop).start()
+    threading.Timer(0.5, control.stop).start()
     started = time.monotonic()
     try:
         with pytest.raises(converter.ConversionStopped):
@@ -197,8 +201,142 @@ def test_precise_conversion_uses_deska_model_settings_reports_progress_and_can_s
 
     # 一個檔案轉完才輪到下一個：這時候發現要停就不再往下做。
     control = converter.Control()
-    control.progress = lambda step: control.cancel.stop() if step.startswith("轉檔 1/2") else None
+    control.progress = lambda step: control.stop() if step.startswith("轉檔 1/2") else None
     second = _docx_with_picture(tmp_path, "second.docx")
     with pytest.raises(converter.ConversionStopped):
         converter.prepare(converter.scan([str(document), str(second)]), tmp_path / "work3", "fast", ModelSettings(), control)
     assert not (tmp_path / "work3" / "converted" / "2").exists()
+
+
+def _docx_with_pictures(tmp_path, count, name="many.docx"):
+    """一份有 count 張不同圖片的 docx（用轉檔工具的範例改）。"""
+    import io
+    import re
+    import zipfile
+
+    from PIL import Image
+
+    from deska import paths
+
+    sample = paths.tomd_dir() / "tests" / "samples" / "driver_guide_demo.docx"
+    target = tmp_path / name
+    with zipfile.ZipFile(sample) as source, zipfile.ZipFile(target, "w") as out:
+        names = source.namelist()
+        media = next(item for item in names if item.startswith("word/media/"))
+        extension = media.rsplit(".", 1)[1]
+        rels = source.read("word/_rels/document.xml.rels").decode("utf-8")
+        document = source.read("word/document.xml").decode("utf-8")
+        relation = re.search(r'<Relationship [^>]*Id="([^"]+)"[^>]*Target="media/[^"]+"[^>]*/>', rels)
+        drawing = re.search(r"<w:p\b(?:(?!</w:p>).)*<w:drawing>.*?</w:drawing>.*?</w:p>", document, re.S).group(0)
+        extra_rels, extra_body = "", ""
+        for number in range(1, count):
+            extra_rels += relation.group(0).replace(relation.group(1), f"rIdX{number}").replace(media.split("/")[-1], f"extra{number}.{extension}")
+            extra_body += drawing.replace(f'"{relation.group(1)}"', f'"rIdX{number}"')
+            buffer = io.BytesIO()
+            Image.new("RGB", (64, 64), (number * 20, 40, 90)).save(buffer, "PNG")
+            out.writestr(f"word/media/extra{number}.{extension}", buffer.getvalue())
+        first = io.BytesIO()
+        Image.new("RGB", (64, 64), "navy").save(first, "PNG")
+        for item in source.infolist():
+            data = source.read(item.filename)
+            if item.filename == media:
+                data = first.getvalue()
+            elif item.filename == "word/_rels/document.xml.rels":
+                data = rels.replace("</Relationships>", extra_rels + "</Relationships>").encode("utf-8")
+            elif item.filename == "word/document.xml":
+                data = document.replace(drawing, drawing + extra_body, 1).encode("utf-8")
+            out.writestr(item, data)
+    return target
+
+
+def test_precise_conversion_looks_at_several_pictures_at_once_and_reports_the_total(tmp_path):
+    """精準方式：先把每個檔的內容抽完，再把所有檔案的圖放在一起，同時請模型看好幾張；看得到總共幾張、完成幾張。"""
+    import threading
+
+    from fake_note_model import FakeOpenAI
+
+    from deska import converter
+    from deska.settings import ModelSettings
+
+    first = _docx_with_pictures(tmp_path, 4, "first.docx")
+    second = _docx_with_pictures(tmp_path, 3, "second.docx")
+    lock, running, most = threading.Lock(), [0], [0]
+
+    def reply(body):
+        with lock:
+            running[0] += 1
+            most[0] = max(most[0], running[0])
+        time.sleep(0.4)
+        with lock:
+            running[0] -= 1
+        return {"content": "類型：方塊圖\n摘要：一張圖"}
+
+    fake = FakeOpenAI(reply)
+    model = ModelSettings(base_url=fake.url, model="vision-m", api_key="k")
+    steps, activity = [], []
+    control = converter.Control(progress=steps.append, activity=activity.append)
+    try:
+        prepared = converter.prepare(converter.scan([str(first), str(second)]), tmp_path / "work", "precise", model, control, parallel=3)
+        assert prepared.sources == ["first.md", "second.md"] and not prepared.failed, prepared.messages
+        assert steps == ["抽取內容 1/2：first.docx", "抽取內容 2/2：second.docx", "請模型看圖：共 7 張，同時看 3 張"]
+        assert len(fake.requests) == 7 and 1 < most[0] <= 3, most
+        assert activity[-1] == "已完成 7/7 張" and any("正在看 3 張" in line for line in activity), activity
+        assert (prepared.folder / "first.md").read_text(encoding="utf-8").count("[AI 描述，請對照原圖]") == 4
+        assert (prepared.folder / "second.md").read_text(encoding="utf-8").count("[AI 描述，請對照原圖]") == 3
+        assert "[看圖] first.docx：模型看了 4 張圖" in prepared.messages and "[看圖] second.docx：模型看了 3 張圖" in prepared.messages
+        assert converter.clamp_parallel(9) == 5 and converter.clamp_parallel(0) == 1 and converter.clamp_parallel("x") == 3
+    finally:
+        fake.close()
+
+    # 同時在等好幾張的時候按停止：全部一起中斷。
+    slow = FakeOpenAI(lambda body: {"stall": 6})
+    control = converter.Control()
+    threading.Timer(0.6, control.stop).start()
+    started = time.monotonic()
+    try:
+        with pytest.raises(converter.ConversionStopped):
+            converter.prepare(converter.scan([str(first)]), tmp_path / "work2", "precise", ModelSettings(base_url=slow.url, model="m", api_key="k"), control, parallel=4)
+        assert time.monotonic() - started < 4
+        assert len(slow.requests) <= 4
+    finally:
+        threading.Thread(target=slow.close, daemon=True).start()
+
+
+def test_pictures_in_formats_the_model_cannot_read_become_png_before_it_looks(tmp_path):
+    """BMP 這類格式先轉成 PNG 再請模型看（EMF、WMF 走同一條路）。"""
+    import io
+    import zipfile
+
+    from fake_note_model import FakeOpenAI
+    from PIL import Image
+
+    from deska import converter, paths
+    from deska.settings import ModelSettings
+
+    sample = paths.tomd_dir() / "tests" / "samples" / "driver_guide_demo.docx"
+    target = tmp_path / "old.docx"
+    buffer = io.BytesIO()
+    Image.new("RGB", (80, 80), "teal").save(buffer, "TIFF")
+    with zipfile.ZipFile(sample) as source, zipfile.ZipFile(target, "w") as out:
+        media = next(item for item in source.namelist() if item.startswith("word/media/"))
+        renamed = media.rsplit(".", 1)[0] + ".tiff"
+        for item in source.infolist():
+            data = source.read(item.filename)
+            if item.filename == media:
+                out.writestr(renamed, buffer.getvalue())
+                continue
+            if item.filename == "word/_rels/document.xml.rels":
+                data = data.replace(media.split("/")[-1].encode(), renamed.split("/")[-1].encode())
+            elif item.filename == "[Content_Types].xml" and b'Extension="tiff"' not in data:
+                data = data.replace(b"</Types>", b'<Default Extension="tiff" ContentType="image/tiff"/></Types>')
+            out.writestr(item.filename, data)
+    fake = FakeOpenAI(lambda body: {"content": "類型：照片\n摘要：一張圖"})
+    try:
+        prepared = converter.prepare(converter.scan([str(target)]), tmp_path / "work", "precise", ModelSettings(base_url=fake.url, model="m", api_key="k"))
+        assert not prepared.failed, prepared.messages
+        assert len(fake.requests) == 1, prepared.messages
+        url = fake.requests[0]["body"]["messages"][0]["content"][1]["image_url"]["url"]
+        assert url.startswith("data:image/png;base64,")
+        assert "[AI 描述，請對照原圖]" in (prepared.folder / "old.md").read_text(encoding="utf-8")
+    finally:
+        fake.close()

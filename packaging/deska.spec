@@ -80,7 +80,8 @@ analysis = Analysis(
     # 轉檔腳本（runtime/to-markdown）是執行時才從磁碟載入的，PyInstaller 看不到它用了哪些模組，所以在這裡列出。
     hiddenimports=["pystray._win32", "webview.platforms.winforms", "webview.platforms.edgechromium",
                    "pdfplumber", "pypdfium2", "PIL", "csv", "zipfile", "xml.etree.ElementTree", "collections", "argparse",
-                   "urllib.request", "base64", "decimal", "fractions", "datetime", "html", "posixpath", "tempfile"],
+                   "urllib.request", "base64", "decimal", "fractions", "datetime", "html", "posixpath", "tempfile",
+                   "concurrent.futures", "threading", "hashlib", "struct", "json", "statistics", "subprocess", "shutil"],
     excludes=["tkinter", "pytest"],
 )
 pyz = PYZ(analysis.pure)

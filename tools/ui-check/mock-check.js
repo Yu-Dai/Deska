@@ -374,6 +374,20 @@ const server = http.createServer((req, res) => {
   await a.screenshot({ path: path.join(out, 'addkb-sources.png') });
   await a.keyboard.press('Escape'); await a.waitForTimeout(100);
   if (await a.locator('.sources-dialog.is-open').count()) problems.push('來源面板按 Esc 沒有關閉');
+  // 選精準才展開「同時請模型看幾張圖」，預設是上次記住的
+  if (await a.locator('#mode-panel').isVisible()) {
+    if (await a.locator('#parallel-row').isVisible()) problems.push('沒選精準時不應該出現同時看幾張圖的選項');
+    await a.locator('#mode-precise').evaluate((n) => n.click()); await a.waitForTimeout(100);
+    if (!(await a.locator('#parallel-row').isVisible())) problems.push('選了精準應該展開同時看幾張圖的選項');
+    if (await a.locator('#parallel button').count() !== 5) problems.push('同時看幾張圖應該有 1 到 5 張可以選');
+    if ((await a.locator('#parallel button[aria-pressed="true"]').innerText()) !== '3 張') problems.push('同時看幾張圖應該預設上次選的 3 張');
+    await a.locator('#parallel button').nth(4).click(); await a.waitForTimeout(100);
+    if ((await a.locator('#parallel button[aria-pressed="true"]').innerText()) !== '5 張') problems.push('同時看幾張圖點了沒有換');
+    await a.locator('#parallel-row').scrollIntoViewIfNeeded();
+    await a.screenshot({ path: path.join(out, 'addkb-parallel.png') });
+    await a.locator('#mode-fast').evaluate((n) => n.click()); await a.waitForTimeout(100);
+    if (await a.locator('#parallel-row').isVisible()) problems.push('改回快速後同時看幾張圖的選項應該收起');
+  } else problems.push('範例清單裡有要轉檔的檔案，應該出現轉檔方式');
   await a.locator('#target-0').evaluate((n) => n.click()); await a.click('#submit'); await a.waitForTimeout(300);
   if (!(await a.locator('#mode-fast').isChecked())) problems.push('轉檔方式應該預設選快速');
   await a.waitForTimeout(200);

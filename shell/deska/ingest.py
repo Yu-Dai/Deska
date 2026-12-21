@@ -136,6 +136,7 @@ class Job:
     kb_root: str
     inputs: list[str]
     mode: str
+    vision_parallel: int = converter.VISION_PARALLEL_DEFAULT   # 精準轉檔時同時請模型看幾張圖
     state: str = STATE_QUEUED
     step: str = "排隊中"
     # 讓使用者看得出來還在動：目前這一步從什麼時候開始、模型最近做了什麼。
@@ -324,7 +325,8 @@ class IngestManager:
 
     # ---- 使用者的動作 ----
 
-    def submit(self, inputs: list[str], kb_target: str, mode: str, bundle: bool = False, redo: bool = False, partial: bool = False) -> Job:
+    def submit(self, inputs: list[str], kb_target: str, mode: str, bundle: bool = False, redo: bool = False, partial: bool = False,
+               vision_parallel: int | None = None) -> Job:
         choice = next((item for item in targets() if item["target"] == kb_target), None)
         if choice is None:
             raise IngestError("找不到這個知識庫，請重新選擇")
@@ -339,7 +341,8 @@ class IngestManager:
                 raise IngestError(f"精準方式目前不能用：{reason}")
         job = Job(id=time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2), kb_name=choice["name"], kb_title=choice["title"],
                   kb_root=kb_target, inputs=[str(item) for item in inputs], mode=mode, bundle=bool(bundle), redo=bool(redo),
-                  partial=bool(partial))
+                  partial=bool(partial),
+                  vision_parallel=converter.clamp_parallel(vision_parallel if vision_parallel is not None else self._get_settings().model.vision_parallel))
         with self._lock:
             self._jobs[job.id] = job
         self._changed(job)
@@ -474,10 +477,10 @@ class IngestManager:
             else:
                 self._stop_requests.add(job_id)
                 job.step = "正在停止"
-        # 還在轉檔：正在等模型看圖就立刻中斷；正在用程式抽取內容的那一個檔案做完就停。
+        # 還在轉檔：正在等模型看的圖全部立刻中斷；正在用程式抽取內容的那一個檔案做完就停。
         control = self._converting.get(job_id)
         if control is not None:
-            control.cancel.stop()
+            control.stop()
         # 直接結束這筆工作的所有入庫服務，正在等模型的那一步會立刻中斷。
         for service in list(self._services.get(job_id, [])):
             service.stop()
@@ -586,7 +589,7 @@ class IngestManager:
         self._stopping = True
         self._ticker_stop.set()
         for control in list(self._converting.values()):
-            control.cancel.stop()
+            control.stop()
         for services in list(self._services.values()):
             for service in list(services):
                 service.stop()
@@ -829,7 +832,7 @@ class IngestManager:
             with self._lock:
                 self._converting[job.id] = control
             try:
-                prepared = converter.prepare(converter.scan(job.inputs), work_dir, job.mode, settings.model, control)
+                prepared = converter.prepare(converter.scan(job.inputs), work_dir, job.mode, settings.model, control, job.vision_parallel)
             except converter.ConversionStopped:
                 raise _Stopped() from None
             finally:
