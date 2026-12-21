@@ -100,7 +100,7 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
       input.id = `target-${index}`;
       input.disabled = !target.writable;
       input.checked = target.target === selectedTarget;
-      input.addEventListener('change', () => { selectedTarget = target.target; loadKnown(state); loadVersions(state); });
+      input.addEventListener('change', () => { selectedTarget = target.target; loadKnown(state); loadVersions(state); renderDuplicates(); });
       const text = node('span', 'choice-text');
       text.append(node('b', '', target.title), node('small', 'mono', target.target));
       if (!target.writable) text.appendChild(node('small', '', `不能選：${target.reason}`));
@@ -133,6 +133,67 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
     }
     if (selectedTarget === target && lastState) { renderTargets(lastState); renderItems(lastState); }
   }
+  // 清單裡的檔案是不是已經在某個知識庫裡（自己掛載的與團隊共享位置上的）。比對要先把檔案轉成文字，在背景做，好了會通知。
+  let duplicates = { key: '', checking: false, items: [], note: '' };
+  async function loadDuplicates(state) {
+    const key = JSON.stringify([state.paths, state.items.length]);
+    if (key === duplicates.key) return;
+    duplicates = { key, checking: state.items.length > 0, items: [], note: '' };
+    renderDuplicates();
+    if (state.items.length === 0) return;
+    const result = await Deska.call('add_duplicates');
+    if (duplicates.key === key && result && !result.checking) showDuplicates(result);
+  }
+  function showDuplicates(result) {
+    duplicates = { ...duplicates, checking: false, items: result.items || [], note: result.note || '' };
+    renderDuplicates();
+    // 內容對得上、檔名不同的也可以當成新版取代：重新問一次。
+    versions.key = '';
+    if (lastState) loadVersions(lastState);
+  }
+  function matchText(match) {
+    const where = `「${match.title || match.kb}」的 ${match.source}`;
+    if (match.exact) return `同一個檔案已經在${where}`;
+    if (match.level === 'same') return `內容幾乎相同（${Math.round(match.ratio * 100)}%）：${where}`;
+    if (match.level === 'partial') {
+      const amount = match.total < 8 ? `有 ${match.shared} 段相同` : `有 ${Math.round(match.ratio * 100)}% 內容相同`;
+      return `${amount}，可能是改版：${where}`;
+    }
+    return `檔名相近（抽不出文字，沒辦法比內容）：${where}`;
+  }
+  function renderDuplicates() {
+    const box = el('duplicates');
+    box.textContent = '';
+    // 要加進去的那個知識庫裡同名的來源不用提醒：那是更新同一份，下面的清單本來就會標示。
+    const shown = duplicates.items
+      .map((item) => ({ ...item, matches: item.matches.filter((match) => !(match.sameName && match.target && match.target === selectedTarget)) }))
+      .filter((item) => item.matches.length > 0);
+    el('duplicates-panel').hidden = !duplicates.checking && shown.length === 0 && !duplicates.note;
+    el('duplicates-status').textContent = duplicates.checking ? '正在和現有的知識庫比對…' : duplicates.note;
+    el('duplicates-note').hidden = shown.length === 0;
+    for (const item of shown) {
+      const row = node('div', 'dup-row');
+      const main = node('div', 'dup-main');
+      main.appendChild(node('b', 'mono', item.name));
+      for (const match of item.matches.slice(0, 3)) {
+        const line = node('div', 'dup-match');
+        line.appendChild(node('span', 'status ' + (match.level === 'same' ? 'warn' : 'info'), match.level === 'same' ? '已經有了' : match.level === 'partial' ? '部分相同' : '檔名相近'));
+        line.appendChild(node('span', '', matchText(match) + (match.date ? `（${match.date} 加入）` : '')));
+        if (!match.target) line.appendChild(node('span', 'tag', '團隊的知識庫，還沒加入'));
+        main.appendChild(line);
+      }
+      if (item.matches.length > 3) main.appendChild(node('small', 'muted', `還有 ${item.matches.length - 3} 個地方也對得上。`));
+      row.appendChild(main);
+      if (lastState && lastState.paths.includes(item.path)) {
+        const skip = node('button', 'btn btn-secondary btn-sm', '不加入這份');
+        skip.type = 'button';
+        skip.addEventListener('click', async () => render(await Deska.call('add_remove_path', item.path)));
+        row.appendChild(skip);
+      }
+      box.appendChild(row);
+    }
+  }
+
   // 清單裡哪些檔案看起來是知識庫現有來源的新版（檔名只差版本或日期）。預設取代舊版，使用者可以取消勾選。
   let versions = { key: '', list: [] };
   const keepBoth = new Set();   // 使用者取消勾選的檔案（完整路徑）：當成另一份
@@ -158,7 +219,7 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
       input.checked = !keepBoth.has(item.path);
       input.addEventListener('change', () => { if (input.checked) keepBoth.delete(item.path); else keepBoth.add(item.path); });
       const text = node('span', 'choice-text');
-      text.append(node('b', 'mono', item.name), node('small', '', `取代舊版：${item.old}`));
+      text.append(node('b', 'mono', item.name), node('small', '', `取代舊版：${item.old}${item.ratio ? `（有 ${Math.round(item.ratio * 100)}% 內容相同）` : ''}`));
       label.append(input, node('span', 'box'), text);
       box.appendChild(label);
     }
@@ -491,6 +552,7 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
     renderItems(state);
     renderTargets(state);
     loadVersions(state);
+    loadDuplicates(state);
     renderBundle(state);
     renderMode(state);
     renderJobs(state);
@@ -578,6 +640,7 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
   });
 
   Deska.on('add-state', render);
+  Deska.on('add-duplicates', (result) => { if (!result.checking) showDuplicates(result); });
   // 進行中的進度更新只帶有變動的那一筆工作：只重畫工作的部分，表單與知識庫清單不動。
   Deska.on('add-job', (job) => {
     if (!lastState) return;

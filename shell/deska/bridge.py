@@ -154,6 +154,27 @@ class Api:
     def kb_remove(self, target: str) -> dict[str, Any]:
         return self._core.kb_remove(target)
 
+    def team_state(self) -> dict[str, Any]:
+        return self._core.team_state()
+
+    def team_set_roots(self, roots: list[str]) -> dict[str, Any]:
+        return self._core.team_set_roots(roots)
+
+    def team_refresh(self) -> dict[str, Any]:
+        return self._core.team_refresh()
+
+    def team_trust(self, root: str) -> dict[str, Any]:
+        return self._core.team_trust(root)
+
+    def team_sources(self, path: str) -> dict[str, Any]:
+        return self._core.team_sources(path)
+
+    def kb_similar(self, form: dict[str, Any]) -> dict[str, Any]:
+        return self._core.kb_similar(form)
+
+    def add_duplicates(self) -> dict[str, Any]:
+        return self._core.add_duplicates()
+
     def kb_browse(self) -> str | None:
         return self._core.ui.pick_folder()
 

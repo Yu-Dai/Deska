@@ -24,6 +24,11 @@ body{overflow-y:auto}
 /* 失敗原因裡有 kb 的多行訊息，要保留換行才看得懂 */
 .job-sources .item-note{white-space:pre-wrap;max-height:220px;overflow-y:auto}
 .choice{align-items:flex-start}
+.dup-row{display:flex;align-items:flex-start;gap:12px;padding:12px;border:1px solid var(--line);border-radius:var(--r-control)}
+.dup-main{display:flex;flex-direction:column;gap:6px;min-width:0;flex:1}
+.dup-main b{overflow-wrap:anywhere}
+.dup-match{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:13px;color:var(--ink-2);overflow-wrap:anywhere}
+.dup-row .btn{flex:none}
 .choice-text{display:flex;flex-direction:column;gap:2px;min-width:0}
 .choice-text small{font-size:12px;color:var(--ink-3);overflow-wrap:anywhere}
 .choice.is-disabled{color:var(--ink-3);cursor:not-allowed}
@@ -104,10 +109,18 @@ body{overflow-y:auto}
       <div class="panel-body stack" id="targets"></div>
     </div>
 
+    <div class="panel" id="duplicates-panel" hidden>
+      <div class="panel-head"><h3>知識庫裡可能已經有了</h3><span class="faint" id="duplicates-status"></span></div>
+      <div class="panel-body stack">
+        <p class="muted" id="duplicates-note">這些檔案和現有知識庫裡的來源對得上（包含團隊共享位置上還沒加入的知識庫）。已經有的可以不用再加；確定要加就不用理會，照常按開始。</p>
+        <div class="stack" id="duplicates"></div>
+      </div>
+    </div>
+
     <div class="panel" id="versions-panel" hidden>
       <div class="panel-head"><h3>看起來是舊文件的新版</h3></div>
       <div class="panel-body stack">
-        <p class="muted">這些檔案的檔名和知識庫裡現有的來源只差在版本或日期。勾選的會取代舊版：只整理有變動的部分，舊版的內容由新版取代。不勾就當成另一份，兩個版本都留著。</p>
+        <p class="muted">這些檔案的檔名和知識庫裡現有的來源只差在版本或日期，或是內容大部分相同。勾選的會取代舊版：只整理有變動的部分，舊版的內容由新版取代。不勾就當成另一份，兩個版本都留著。</p>
         <div class="stack" id="versions"></div>
       </div>
     </div>

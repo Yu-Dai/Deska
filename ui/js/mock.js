@@ -71,6 +71,12 @@
       notes: { hotkey: 'Alt+`', notes_dir: 'C:\\Users\\you\\Deska\\筆記', level: 2, custom_prompt: '', skip_preview: false },
     },
   };
+  const TEAM_ENTRIES = [
+    { ok: true, path: '\\\\fileserver\\team-kb\\bsp\\bsp-notes.git', name: 'bsp-notes', title: 'BSP 開機流程筆記', description: '各平台 bring-up 的步驟、常見問題與量測紀錄。', owner: 'kevin', category: '韌體', count: 18, pages: 46, last: '2026-12-10', mounted: true, problem: '', untrusted: false },
+    { ok: true, path: '\\\\fileserver\\team-kb\\db1-uart.git', name: 'db1-uart', title: 'DB1 UART 範例知識庫', description: 'DB1 平台 UART 的暫存器、時序與除錯筆記。', owner: 'kevin', category: '韌體', count: 2, pages: 7, last: '2026-11-03', mounted: false, problem: '', untrusted: false },
+    { ok: false, path: '\\\\fileserver\\team-kb\\pmic-spec.git', name: '', title: '', description: '', owner: '', category: '', count: 0, pages: 0, last: '', mounted: false, problem: '這個位置是別人建立的，git 還不信任它，所以讀不到內容。', untrusted: true },
+  ];
+  const teamState = { ok: true, roots: ['\\\\fileserver\\team-kb'], entries: TEAM_ENTRIES.slice(), problems: [], scanning: false, scannedAt: 1 };
   const addState = {
     paths: ['D:\\doc\\uart-timing.pdf', 'D:\\doc\\gpio_V2_20261201.md', 'D:\\doc\\notes'],
     items: [
@@ -146,6 +152,12 @@
     },
     test_model: async () => { await wait(600); return { ok: true, message: '連線成功，模型有回覆。' }; },
     kb_list: async () => ({ ok: true, knowledgeBases }),
+    team_state: async () => teamState,
+    team_set_roots: async (roots) => { teamState.roots = roots; teamState.entries = roots.length ? TEAM_ENTRIES.filter((entry) => roots.some((root) => entry.path.startsWith(root))) : []; teamState.problems = []; return teamState; },
+    team_refresh: async () => teamState,
+    team_trust: async (path) => { const entry = teamState.entries.find((item) => item.path === path); Object.assign(entry, { ok: true, untrusted: false, problem: '', name: 'pmic-spec', title: 'PMIC 規格整理', description: '電源管理 IC 的規格書與應用筆記。', owner: 'amy', category: '硬體', count: 12, pages: 40, last: '2026-12-01', mounted: false }); return { ok: true, state: teamState }; },
+    team_sources: async (path) => ({ ok: true, kb: 'db1-uart', title: 'DB1 UART 範例知識庫', target: path, count: 2, pages: 7, last: '2026-11-03', sources: [{ path: 'uart-timing.md', date: '2026-11-03', pages: ['uart/timing'], state: 'done' }, { path: 'uart-register-map.md', date: '2026-10-28', pages: ['uart/registers', 'uart/overview'], state: 'done' }] }),
+    kb_similar: async (form) => ({ ok: true, similar: /uart/i.test([form.name, form.title, form.description].join(' ')) ? [{ name: 'db1-uart', title: 'DB1 UART 範例知識庫', description: 'DB1 平台 UART 的暫存器、時序與除錯筆記。', owner: 'kevin', path: '\\\\fileserver\\team-kb\\db1-uart.git', mounted: false, count: 2 }] : [] }),
     kb_sources: async (target) => (target === 'D:\\kb\\my-notes' ? { ok: true, kb: 'my-notes', title: '我的筆記', target, count: 0, pages: 0, last: '', sources: [] } : {
       ok: true, kb: 'sample-uart', title: 'DB1 UART 範例知識庫', target, count: 4, pages: 9, last: '2026-12-17',
       removable: true, removing: [],
@@ -217,6 +229,15 @@
     orb_drag: async () => {},
     reset_positions: async () => ({ ok: true }),
     add_state: async () => addState,
+    add_duplicates: async () => ({ ok: true, checking: false, note: '', items: [
+      { path: 'D:\\doc\\uart-timing.pdf', name: 'uart-timing.md', matches: [
+        { kb: 'db1-uart', title: 'DB1 UART 範例知識庫', repo: '\\\\fileserver\\team-kb\\db1-uart.git', source: 'uart-timing.md', date: '2026-11-03', level: 'same', ratio: 1, shared: 42, total: 42, exact: true, target: '', sameName: true },
+        { kb: 'sample-kb', title: '範例知識庫', repo: 'D:\\kb\\sample-kb\\.git', source: 'uart/timing-notes.md', date: '2026-10-12', level: 'partial', ratio: 0.46, shared: 19, total: 42, exact: false, target: 'D:\\kb\\sample-kb', sameName: false },
+      ] },
+      { path: 'D:\\doc\\notes\\bringup.md', name: 'notes/bringup.md', matches: [
+        { kb: 'bsp-notes', title: 'BSP 開機流程筆記', repo: '\\\\fileserver\\team-kb\\bsp\\bsp-notes.git', source: 'bringup-checklist.md', date: '2026-09-20', level: 'partial', ratio: 0.5, shared: 3, total: 6, exact: false, target: '', sameName: false },
+      ] },
+    ].filter((item) => addState.paths.some((p) => item.path === p || item.path.startsWith(p + '\\'))) }),
     add_versions: async (target) => ({ ok: true, versions: target === 'D:\\kb\\sample-kb' && addState.items.some((item) => item.name === 'gpio_V2_20261201.md') ? [{ path: 'D:\\doc\\gpio_V2_20261201.md', name: 'gpio_V2_20261201.md', old: 'gpio.md' }] : [] }),
     add_pick: async () => addState,
     add_remove_path: async (path) => { addState.paths = addState.paths.filter((p) => p !== path); addState.items = addState.items.filter((i) => i.path !== path); return addState; },

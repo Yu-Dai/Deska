@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import __version__, autostart, catalog, contextmenu, converter, ingest, kbmanager, links, nothink, packmap, paths, removal, sourcelist, versions
+from . import __version__, autostart, catalog, contextmenu, converter, ingest, kbmanager, links, nothink, packmap, paths, removal, sourcelist, teamdir, versions
 from . import settings as settings_module
 from .client import ApiError
 from .modeltest import test_model
@@ -37,6 +37,7 @@ WINDOW_SETTINGS = "settings"
 WINDOW_ADD = "addkb"
 # 每隔多久檢查一次知識庫的目錄有沒有在 Deska 以外被更新。只看檔案的修改時間，成本很低。
 CATALOG_CHECK_SECONDS = 60
+DUPLICATE_CHECK_MAX_FILES = 50  # 加入檔案時最多比對幾份（每一份都要先很快地轉成文字）
 
 
 class Ui(Protocol):
@@ -121,6 +122,14 @@ class ShellCore:
         self._initial_tab: str | None = None
         self._restart_lock = threading.Lock()
         self.ingest = ingest.IngestManager(lambda: self.settings, self._on_ingest_change)
+        # 團隊知識庫目錄（共享位置上有哪些知識庫）與加入檔案時的查重。
+        self.team = teamdir.Directory()
+        self.team.on_change = lambda: self.ui.emit(WINDOW_SETTINGS, "team", self.team_state())
+        self._dup_lock = threading.Lock()
+        self._dup_key: tuple = ()
+        self._dup_result: dict[str, Any] | None = None
+        self._dup_running: tuple | None = None
+        self._dup_texts: dict[tuple, dict[str, Any]] = {}
         self._add_paths: list[str] = []
         # 右鍵多選時，檔案總管一個檔案啟動一次，路徑是陸續進來的：記下最後一個什麼時候到、這一批到了幾個。
         self._add_arrived_at = 0.0
@@ -143,6 +152,8 @@ class ShellCore:
         contextmenu.refresh()
         self._hotkey_error = self.ui.set_hotkey(self.settings.window.hotkey)
         self.notes.start()
+        if self.settings.team_roots:
+            self.team.refresh(self.settings.team_roots)
         if self.settings.window.auto_launch:
             autostart.apply(True)  # 資料夾搬過位置的話，把登錄檔裡的路徑更新成現在的
         if self.settings.model.is_configured:
@@ -505,12 +516,117 @@ class ShellCore:
         return self.add_state()
 
     def add_versions(self, target: str) -> dict[str, Any]:
-        """清單裡哪些檔案看起來是這個知識庫現有來源的新版（只看檔名）。讀不到來源紀錄就當作沒有。"""
+        """清單裡哪些檔案看起來是這個知識庫現有來源的新版：檔名拿掉版本與日期後一樣，或查重發現內容大部分相同但檔名不同。
+        讀不到來源紀錄就當作沒有。"""
         described = sourcelist.of_target(str(target)) if target else {"ok": False}
         if not described.get("ok"):
             return {"ok": True, "versions": []}
         known = [source["path"] for source in described["sources"]]
-        return {"ok": True, "versions": versions.newer_versions(converter.scan(self._add_paths), known)}
+        items = converter.scan(self._add_paths)
+        found = versions.newer_versions(items, known)
+        # 查重（見 add_duplicates）已經有結果時，內容對得上、檔名不同的也算：只配還沒被配走的舊來源，一份舊來源只配一個新檔。
+        taken = {item["old"] for item in found}
+        listed = {item["path"] for item in found}
+        incoming = {versions.raw_name(item) for item in items}
+        with self._dup_lock:
+            duplicates = list((self._dup_result or {}).get("items", [])) if self._dup_key == self._dup_signature(items) else []
+        for entry in duplicates:
+            best = next((match for match in entry["matches"] if match["level"] != teamdir.LEVEL_NAME and teamdir.same_place(match.get("target", ""), str(target))), None)
+            if not best or entry["path"] in listed or best["source"] in taken or best["source"] in incoming or best["source"] not in known:
+                continue
+            taken.add(best["source"])
+            found.append({"path": entry["path"], "name": entry["name"], "old": best["source"], "ratio": best["ratio"]})
+        return {"ok": True, "versions": found}
+
+    # ---- 查重：這些檔案是不是已經在某個知識庫裡 ----
+
+    @staticmethod
+    def _dup_signature(items: list[converter.Item]) -> tuple:
+        found = []
+        for item in items:
+            if item.kind not in ("text", "convert"):
+                continue
+            try:
+                stat = item.source.stat()
+            except OSError:
+                continue
+            found.append((str(item.source), stat.st_size, int(stat.st_mtime)))
+        return tuple(found)
+
+    def add_duplicates(self) -> dict[str, Any]:
+        """清單裡的檔案有沒有已經在知識庫裡的（自己掛載的，加上團隊共享位置上還沒掛載的）。
+        要先把檔案很快地轉成文字再比，放在背景做：還沒好時回傳 checking，好了會通知加入視窗。"""
+        items = converter.scan(self._add_paths)
+        key = self._dup_signature(items)
+        with self._dup_lock:
+            if self._dup_key == key and self._dup_result is not None:
+                return {"ok": True, "checking": False, **self._dup_result}
+            if not key:
+                self._dup_key, self._dup_result = key, {"items": [], "note": ""}
+                return {"ok": True, "checking": False, **self._dup_result}
+            if self._dup_running != key:
+                self._dup_running = key
+                threading.Thread(target=self._find_duplicates, args=(key, items), name="deska-duplicates", daemon=True).start()
+        return {"ok": True, "checking": True, "items": [], "note": ""}
+
+    def _known_repos(self) -> list[dict[str, Any]]:
+        """查重要比的知識庫：團隊共享位置上的，加上自己掛載的。每一筆的 target 是它在這台電腦掛載的位置（沒掛載是空字串）。"""
+        if self.settings.team_roots and not self.team.state()["scannedAt"]:
+            self.team.refresh(self.settings.team_roots, wait=True)
+        entries = [dict(entry) for entry in self.team.entries()]
+        mounted, _ = kbmanager.list_knowledge_bases()
+        extra: dict[str, str] = {}
+        for kb in mounted:
+            if kb.problem:
+                continue
+            origin = ((kbmanager.link_state(kb.target) or {}).get("origin", "") if kb.kind == "local" else kb.target)
+            entry = next((item for item in entries if teamdir.same_place(item["path"], origin)), None)
+            if entry is not None and kb.kind == "shared":
+                entry["target"] = kb.target
+            else:
+                # 本機的複本可能有還沒推送的來源，所以連著共享位置的也讀本機這一份；共享位置那一份就不重複比。
+                if entry is not None:
+                    entries.remove(entry)
+                extra[str(Path(kb.target) / ".git") if kb.kind == "local" else kb.target] = kb.target
+        for entry in self.team.read_extra(list(extra)):
+            entries.append({**entry, "target": extra[entry["path"]]})
+        return entries
+
+    def _find_duplicates(self, key: tuple, items: list[converter.Item]) -> None:
+        note = ""
+        try:
+            wanted = [item for item in items if item.kind in ("text", "convert")]
+            if len(wanted) > DUPLICATE_CHECK_MAX_FILES:
+                note = f"檔案很多，只比對了前 {DUPLICATE_CHECK_MAX_FILES} 份。"
+                wanted = wanted[:DUPLICATE_CHECK_MAX_FILES]
+            work = paths.data_dir() / "duplicate-check"
+            candidates = []
+            for index, item in enumerate(wanted):
+                try:
+                    stat = item.source.stat()
+                    text_key = (str(item.source), stat.st_size, int(stat.st_mtime))
+                    if text_key not in self._dup_texts:
+                        text = converter.quick_text(item, work / str(index))
+                        self._dup_texts[text_key] = {"origin": teamdir.fingerprint(item.source), "units": teamdir.units(text)}
+                except OSError:
+                    continue
+                candidates.append({"path": str(item.source), "name": versions.raw_name(item), **self._dup_texts[text_key]})
+            repos = self._known_repos()
+            found = teamdir.compare(candidates, repos, self.team.sketch)
+            targets = {repo["path"]: repo.get("target", "") for repo in repos}
+            for entry in found:
+                for match in entry["matches"]:
+                    match["target"] = targets.get(match["repo"], "")
+                    match["sameName"] = match["source"] == entry["name"]
+            result = {"items": found, "note": note}
+        except Exception:  # noqa: BLE001 - 背景工作：照實告訴畫面沒比成，不能讓它一直顯示「比對中」
+            log.exception("比對知識庫裡有沒有相同的文件時發生錯誤")
+            result = {"items": [], "note": "沒辦法比對知識庫裡有沒有相同的文件，詳細內容在記錄檔。"}
+        with self._dup_lock:
+            self._dup_key, self._dup_result = key, result
+            if self._dup_running == key:
+                self._dup_running = None
+        self.ui.emit(WINDOW_ADD, "add-duplicates", {"ok": True, "checking": False, **result})
 
     def add_submit(self, target: str, mode: str, bundle: bool = False, redo: bool = False, parallel: int | None = None,
                    replaces: dict[str, str] | None = None) -> dict[str, Any]:
@@ -528,7 +644,7 @@ class ShellCore:
                     self.settings.model.vision_parallel = wanted
                     settings_module.save(paths.settings_file(), self.settings)
             # replaces：使用者同意取代舊版的檔案（完整路徑 → 舊來源的名稱）。只收這次偵測得到的，免得畫面送來別的東西。
-            offered = {item["path"]: item["old"] for item in self.add_versions(target)["versions"]}
+            offered = {item["path"]: item["old"] for item in self.add_versions(target)["versions"]}  # 內容相同、檔名不同的也在裡面
             chosen = {path: old for path, old in (replaces or {}).items() if offered.get(path) == old}
             self.ingest.submit(self._add_paths, str(target), mode, bundle, redo, replaces=chosen)
         except ingest.IngestError as err:
@@ -750,6 +866,62 @@ class ShellCore:
             state["notice"] = result["message"]
             self.ui.emit(WINDOW_ADD, "add-state", state)
             self.ui.show(WINDOW_ADD, focus=False)
+
+    # ---- 團隊知識庫目錄 ----
+
+    def team_state(self) -> dict[str, Any]:
+        """共享位置上有哪些知識庫。mounted 是這台電腦已經加入的（直接掛載，或取回了可編輯的複本）。"""
+        state = self.team.state()
+        state["roots"] = list(self.settings.team_roots)
+        mounted, _ = kbmanager.list_knowledge_bases()
+        places = []
+        for kb in mounted:
+            places.append(kb.target)
+            if kb.kind == "local" and not kb.problem:
+                places.append((kbmanager.link_state(kb.target) or {}).get("origin", ""))
+        for entry in state["entries"]:
+            entry["mounted"] = any(teamdir.same_place(entry["path"], place) for place in places)
+            entry["count"] = len(entry.pop("sources", []))
+        return state
+
+    def team_set_roots(self, roots: list[str]) -> dict[str, Any]:
+        """改共享位置的清單並重新掃描。和知識庫的其他變更一樣立即生效，不用按儲存。"""
+        self.settings = settings_module.apply_update(self.settings, {"team_roots": roots if isinstance(roots, list) else []})
+        settings_module.save(paths.settings_file(), self.settings)
+        self.team.refresh(self.settings.team_roots)
+        self._forget_duplicates()
+        return self.team_state()
+
+    def team_refresh(self) -> dict[str, Any]:
+        self.team.refresh(self.settings.team_roots)
+        self._forget_duplicates()
+        return self.team_state()
+
+    def team_trust(self, root: str) -> dict[str, Any]:
+        """git 以無法確認擁有者為由拒絕讀取（常見於網路磁碟機）時，把這個位置加進信任清單再掃一次。"""
+        result = kbmanager.trust(str(root))
+        if result.ok:
+            self.team.refresh(self.settings.team_roots)
+        return {"ok": result.ok, "message": result.message, "state": self.team_state()}
+
+    def team_sources(self, path: str) -> dict[str, Any]:
+        """目錄裡某個知識庫入庫過哪些來源。不用掛載。"""
+        entry = next((item for item in self.team.entries() if item["path"] == str(path)), None)
+        if entry is None:
+            return {"ok": False, "error": "目錄裡沒有這個知識庫，請重新整理"}
+        kb = kbmanager.KnowledgeBase(name=entry["name"], kind="shared", target=entry["path"], title=entry["title"],
+                                     confidentiality=entry["confidentiality"], enabled=False, problem="", note="")
+        return sourcelist.describe(kb)
+
+    def kb_similar(self, form: dict[str, Any]) -> dict[str, Any]:
+        """要建立的知識庫和團隊目錄裡哪些看起來是同一類。只比字，立刻回來。"""
+        text = lambda key: str((form or {}).get(key) or "")  # noqa: E731
+        found = teamdir.similar(self.team.entries(), text("name"), text("title"), text("description"), text("category"))
+        return {"ok": True, "similar": [{key: entry[key] for key in ("path", "name", "title", "description", "owner", "category")} for entry in found]}
+
+    def _forget_duplicates(self) -> None:
+        with self._dup_lock:
+            self._dup_key, self._dup_result = (), None
 
     def kb_create_defaults(self) -> dict[str, Any]:
         import getpass

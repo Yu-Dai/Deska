@@ -199,14 +199,15 @@
   }
 
   let parts = null;
-  async function open(target, title) {
+  // method：預設看自己掛載的知識庫；團隊目錄裡還沒掛載的用 'team_sources'。
+  async function open(target, title, method) {
     if (!parts) parts = build();
     lastFocus = document.activeElement;
     parts.title.textContent = `「${title}」入庫過的來源`;
     parts.body.textContent = '';
     parts.body.appendChild(node('p', 'muted', '讀取中…'));
     backdrop.classList.add('is-open');
-    render(parts.body, await Deska.call('kb_sources', target));
+    render(parts.body, await Deska.call(method || 'kb_sources', target));
   }
 
   document.addEventListener('keydown', (event) => {

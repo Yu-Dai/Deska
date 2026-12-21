@@ -21,6 +21,11 @@ body{overflow-y:auto}
 .kb-item{display:flex;align-items:flex-start;gap:14px;padding:14px 16px;border-top:1px solid var(--line)}
 .kb-item:first-child{border-top:0}
 .kb-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.team-roots{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
+.team-roots li{display:flex;align-items:center;gap:8px;font-size:13px;overflow-wrap:anywhere}
+.team-roots li span{flex:1;min-width:0}
+#c-similar b{display:block}
+.team-similar{display:flex;flex-direction:column;gap:4px;margin:6px 0 0;padding:0;list-style:none}
 .kb-path{font-size:12px;color:var(--ink-3);overflow-wrap:anywhere}
 .kb-item .switch{flex:none;margin-top:2px}
 .add-row{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px}
@@ -120,6 +125,22 @@ body{overflow-y:auto}
         <div class="empty" id="kb-empty" hidden><svg class="icon"><use href="#i-book"/></svg><b>還沒有加入任何知識庫</b><span class="muted">在上面填入知識庫位置後按「加入知識庫」。</span></div>
       </div>
       <p class="hint">開關知識庫會立即生效。進行中的回答會在背景接續，不會中斷。</p>
+
+      <div class="panel">
+        <div class="panel-head"><h3>團隊知識庫</h3><span class="faint" id="team-count"></span><button type="button" class="btn btn-ghost btn-sm" id="team-refresh">重新整理</button></div>
+        <div class="panel-body stack">
+          <span class="hint">填入團隊放共享知識庫的資料夾，Deska 會列出底下有哪些知識庫、各收了什麼文件。加入檔案與建立知識庫時也會先和它們比對，避免重複。</span>
+          <ul class="team-roots" id="team-roots"></ul>
+          <div class="add-row">
+            <div class="field"><label class="label" for="team-root">團隊共享位置</label><input class="input mono" id="team-root" placeholder="\\fileserver\share\kb" autocomplete="off" spellcheck="false"></div>
+            <button type="button" class="btn btn-secondary" id="team-browse">選擇資料夾</button>
+            <button type="button" class="btn btn-secondary" id="team-add"><svg class="icon"><use href="#i-plus"/></svg>加入位置</button>
+          </div>
+          <div class="alert warn" id="team-problems" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="team-problems-text"></div></div>
+          <div class="field" id="team-search-field" hidden><input class="input" id="team-search" placeholder="搜尋名稱、描述、擁有者、分類" autocomplete="off" aria-label="搜尋團隊知識庫"></div>
+        </div>
+        <ul class="kb-list" id="team-list"></ul>
+      </div>
 
       <div class="panel">
         <div class="panel-head"><h3>把檔案加入知識庫</h3></div>
@@ -270,6 +291,7 @@ body{overflow-y:auto}
           <div class="field"><label class="label" for="c-git-email">git 電子郵件</label><input class="input mono" id="c-git-email" autocomplete="off" spellcheck="false"></div>
         </div>
       </div>
+      <div class="alert warn" id="c-similar" hidden><svg class="icon"><use href="#i-info"/></svg><div><b>團隊已經有相近的知識庫</b><span class="hint">先看看是不是同一類，能用現有的就不用另外建。要用的話到「團隊知識庫」按加入。</span><ul class="team-similar" id="c-similar-list"></ul></div></div>
       <div class="alert bad" id="c-error" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="c-error-text"></div></div>
     </div>
     <div class="dialog-foot"><button type="button" class="btn btn-secondary" data-close>取消</button><button type="button" class="btn btn-primary" id="c-submit">建立知識庫</button></div>

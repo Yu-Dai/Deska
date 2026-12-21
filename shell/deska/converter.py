@@ -26,6 +26,7 @@ from typing import Any, Callable
 
 from . import nothink, paths
 from .notes import modelclient
+from . import teamdir
 from .settings import ModelSettings
 
 log = logging.getLogger(__name__)
@@ -358,6 +359,30 @@ def _run_tomd(arguments: list[str]) -> tuple[int, str]:
     return int(code or 0), output.getvalue()
 
 
+def quick_text(item: Item, work_dir: Path) -> str:
+    """查重用：很快地拿到一份檔案的文字。文字檔直接讀；其他的用快速轉檔（不問模型）。轉不出來回傳空字串。"""
+    if item.kind == "text":
+        try:
+            return item.source.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+    if item.kind != "convert" or not tomd_available()[0]:
+        return ""
+    if work_dir.exists():
+        shutil.rmtree(work_dir)
+    work_dir.mkdir(parents=True)
+    config = work_dir / "tomd-config.json"
+    config.write_text("{}", encoding="utf-8")
+    _run_tomd([str(item.source), "-o", str(work_dir / "out"), "--mode", MODE_FAST, "--config", str(config)])
+    produced = work_dir / "out" / f"{item.source.stem}.md"
+    try:
+        return produced.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
 def precise_ready(model: ModelSettings) -> tuple[bool, str]:
     if not model.is_configured:
         return False, "還沒設定模型"
@@ -449,6 +474,8 @@ def prepare(items: list[Item], work_dir: Path, mode: str, model: ModelSettings, 
             if placed.name != assets.name:
                 produced.write_text(produced.read_text(encoding="utf-8").replace(f"({assets.name}/", f"({placed.name}/"), encoding="utf-8")
             shutil.move(str(assets), placed)
+        # 第一行記下原始檔的指紋：之後有人拿同一個檔案來，不用比內容就知道加過了（見 teamdir）。
+        produced.write_text(teamdir.mark_origin(produced.read_text(encoding="utf-8"), teamdir.fingerprint(item.source)), encoding="utf-8")
         shutil.move(str(produced), out / name)
         prepared.sources.append(name)
         prepared.origins[name] = str(item.source)

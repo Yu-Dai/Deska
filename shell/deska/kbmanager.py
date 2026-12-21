@@ -115,6 +115,11 @@ def add(path: str, trust: bool = False) -> KbResult:
     return _run("mount", "add", target, *(["--trust"] if trust else []))
 
 
+def trust(place: str) -> KbResult:
+    """把一個位置加進 git 的信任清單（網路磁碟機上的儲存庫，git 常以無法確認擁有者為由拒絕讀取）。"""
+    return _run("trust", place)
+
+
 def set_enabled(target: str, enabled: bool) -> KbResult:
     return _run("mount", "enable" if enabled else "disable", target)
 

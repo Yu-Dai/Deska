@@ -439,6 +439,7 @@
     el('c-git-name').value = createDefaults.identity.name;
     el('c-git-email').value = createDefaults.identity.email;
     showError('c', '');
+    el('c-similar').hidden = true;
     SAM.openDialog('dlg-create');
     el('c-name').focus();
   });
@@ -549,6 +550,129 @@
     renderKnowledgeBases(await Deska.call('kb_list'));
   }
 
+  // ---- 團隊知識庫：共享位置上有哪些知識庫 ----
+
+  let team = { roots: [], entries: [], problems: [], scanning: false };
+
+  function renderTeam(state) {
+    team = state;
+    const roots = el('team-roots');
+    roots.textContent = '';
+    state.roots.forEach((root) => {
+      const row = node('li');
+      const remove = node('button', 'btn btn-ghost btn-icon btn-sm');
+      remove.type = 'button';
+      remove.innerHTML = '<svg class="icon"><use href="#i-x"/></svg>';
+      remove.setAttribute('aria-label', `移除共享位置 ${root}`);
+      remove.setAttribute('data-tip', '不再列出這個位置的知識庫（不會刪除任何東西）');
+      remove.addEventListener('click', async () => renderTeam(await Deska.call('team_set_roots', team.roots.filter((item) => item !== root))));
+      row.append(node('span', 'mono', root), remove);
+      roots.appendChild(row);
+    });
+    el('team-problems').hidden = state.problems.length === 0;
+    el('team-problems-text').textContent = state.problems.join(' ');
+    el('team-refresh').hidden = state.roots.length === 0;
+    const ready = state.entries.filter((entry) => entry.ok);
+    el('team-count').textContent = state.scanning ? '掃描中…' : state.roots.length > 0 ? `${ready.length} 個知識庫，已加入 ${ready.filter((entry) => entry.mounted).length} 個` : '';
+    el('team-search-field').hidden = ready.length < 4;
+    drawTeamList();
+  }
+
+  function drawTeamList() {
+    const list = el('team-list');
+    list.textContent = '';
+    const words = el('team-search').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const shown = team.entries.filter((entry) => {
+      const text = [entry.title, entry.name, entry.description, entry.owner, entry.category, entry.path].join(' ').toLowerCase();
+      return words.every((word) => text.includes(word));
+    });
+    if (words.length > 0 && shown.length === 0) list.appendChild(node('li', 'kb-item muted', '沒有符合的知識庫。'));
+    shown.forEach((entry) => {
+      const item = node('li', 'kb-item');
+      const main = node('div', 'kb-main');
+      const actions = node('div', 'kb-actions');
+      if (!entry.ok) {
+        main.append(node('span', 'kb-path mono', entry.path), node('span', 'hint', entry.problem));
+        if (entry.untrusted) {
+          const trust = node('button', 'btn btn-secondary btn-sm', '信任這個位置');
+          trust.type = 'button';
+          trust.addEventListener('click', () => busy(trust, async () => {
+            const outcome = await Deska.call('team_trust', entry.path);
+            if (!outcome.ok) SAM.toast(outcome.message, 9000);
+            renderTeam(outcome.state);
+          }));
+          actions.appendChild(trust);
+        }
+        item.append(main, actions);
+        list.appendChild(item);
+        return;
+      }
+      const head = node('div', 'row');
+      head.append(node('b', '', entry.title || entry.name), node('span', 'tag mono', entry.name));
+      if (entry.category) head.appendChild(node('span', 'tag', entry.category));
+      if (entry.mounted) head.appendChild(node('span', 'status ok', '已加入'));
+      main.appendChild(head);
+      if (entry.description) main.appendChild(node('span', '', entry.description));
+      const line = node('div', 'kb-sources');
+      const facts = [entry.owner ? `擁有者 ${entry.owner}` : '', DeskaSources.summaryText({ count: entry.count, pages: entry.pages, last: entry.last })].filter(Boolean);
+      line.appendChild(node('span', 'num', facts.join('　')));
+      if (entry.count > 0) {
+        const view = node('button', 'btn btn-ghost btn-sm', '查看來源');
+        view.type = 'button';
+        view.addEventListener('click', () => DeskaSources.open(entry.path, entry.title || entry.name, 'team_sources'));
+        line.appendChild(view);
+      }
+      main.append(line, node('span', 'kb-path mono', entry.path));
+      if (!entry.mounted) {
+        const add = node('button', 'btn btn-secondary btn-sm', '加入');
+        add.type = 'button';
+        add.setAttribute('data-tip', '掛載這個知識庫，問答時就查得到（唯讀）');
+        add.addEventListener('click', () => busy(add, async () => {
+          const outcome = await Deska.call('kb_add', entry.path, false);
+          if (!outcome.ok) { SAM.toast(outcome.message, 9000); return; }
+          SAM.toast(`已加入「${entry.title || entry.name}」`);
+          await refreshKnowledgeBases();
+          renderTeam(await Deska.call('team_state'));
+        }));
+        actions.appendChild(add);
+      }
+      item.append(main, actions);
+      list.appendChild(item);
+    });
+  }
+
+  el('team-add').addEventListener('click', () => busy(el('team-add'), async () => {
+    const root = el('team-root').value.trim();
+    if (!root) { SAM.toast('請先填入共享資料夾的路徑'); return; }
+    el('team-root').value = '';
+    renderTeam(await Deska.call('team_set_roots', [...team.roots, root]));
+  }));
+  el('team-browse').addEventListener('click', async () => {
+    const picked = await Deska.call('kb_browse');
+    if (picked) el('team-root').value = picked;
+  });
+  el('team-refresh').addEventListener('click', async () => renderTeam(await Deska.call('team_refresh')));
+  el('team-search').addEventListener('input', drawTeamList);
+  Deska.on('team', renderTeam);
+
+  // 建立知識庫前，先看團隊是不是已經有相近的。
+  let similarTimer = 0;
+  function checkSimilar() {
+    clearTimeout(similarTimer);
+    similarTimer = setTimeout(async () => {
+      const result = await Deska.call('kb_similar', { name: el('c-name').value, title: el('c-title').value, description: el('c-description').value, category: el('c-category').value });
+      const list = el('c-similar-list');
+      list.textContent = '';
+      for (const entry of result.similar) {
+        const row = node('li');
+        row.append(node('b', '', entry.title || entry.name), node('span', 'muted', `　${[entry.description, entry.owner ? `擁有者 ${entry.owner}` : ''].filter(Boolean).join('　')}`));
+        list.appendChild(row);
+      }
+      el('c-similar').hidden = result.similar.length === 0;
+    }, 350);
+  }
+  for (const id of ['c-name', 'c-title', 'c-description', 'c-category']) el(id).addEventListener('input', checkSimilar);
+
   el('kb-add').addEventListener('click', () => busy(el('kb-add'), async () => {
     const field = el('kb-path-field');
     const outcome = await Deska.call('kb_add', el('kb-path').value, el('kb-trust').checked);
@@ -615,6 +739,7 @@
   Deska.ready
     .then(() => Deska.call('get_state'))
     .then((state) => { fill(state); if (state.initialTab) selectTab(state.initialTab); return refreshKnowledgeBases(); })
+    .then(async () => renderTeam(await Deska.call('team_state')))
     .then(() => Deska.call('context_menu', null)).then(showContextMenu)
     .then(() => Deska.call('ingest_summary')).then(showIngest)
     .catch((err) => SAM.toast(`讀取設定失敗：${err.message}`, 10000));

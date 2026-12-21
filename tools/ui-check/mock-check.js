@@ -198,7 +198,7 @@ const server = http.createServer((req, res) => {
   await s.goto(base + '/settings.html?mock'); await s.waitForTimeout(500);
   await s.click('#kb-add'); await s.waitForTimeout(200);
   if (!(await s.locator('#kb-path-field.is-error').count())) problems.push('空路徑沒有顯示錯誤');
-  if (await s.locator('.kb-item').count() !== 4) problems.push('知識庫清單數量不對');
+  if (await s.locator('#kb-list .kb-item').count() !== 4) problems.push('知識庫清單數量不對');
   if (!(await s.locator('.kb-item').first().locator('.kb-sources').innerText()).includes('4 份來源・9 頁・最後更新 2026-12-17')) problems.push('知識庫列表沒有顯示來源概況');
   await s.click('.kb-item .kb-sources button'); await s.waitForTimeout(300);
   if (await s.locator('.sources-dialog.is-open .sources-row').count() !== 4) problems.push('設定頁的來源面板沒有打開');
@@ -241,6 +241,20 @@ const server = http.createServer((req, res) => {
   await s.screenshot({ path: path.join(out, 'settings-organize-model.png') });
   if (await s.locator('.busy-bar').isVisible()) problems.push('完成後進度線沒有消失');
   await s.click('#tabbtn-kb');
+  // 團隊知識庫：列出共享位置上的知識庫、哪些已經加入、讀不到的可以信任；可以再加一個位置
+  const teamText = await s.locator('#team-list').innerText();
+  if (!teamText.includes('BSP 開機流程筆記') || !teamText.includes('已加入') || !teamText.includes('DB1 UART 範例知識庫')) problems.push('團隊知識庫沒有列出共享位置上的知識庫：' + teamText);
+  if (!(await s.locator('#team-count').innerText()).includes('2 個知識庫，已加入 1 個')) problems.push('團隊知識庫的數量不對：' + await s.locator('#team-count').innerText());
+  if (await s.locator('#team-list >> text=信任這個位置').count() !== 1) problems.push('讀不到的知識庫要有「信任這個位置」');
+  await s.locator('#team-list').scrollIntoViewIfNeeded();
+  await s.screenshot({ path: path.join(out, 'settings-team.png') });
+  await s.click('#team-list >> text=信任這個位置'); await s.waitForTimeout(300);
+  if (!(await s.locator('#team-list').innerText()).includes('PMIC 規格整理')) problems.push('信任之後沒有顯示那個知識庫的內容');
+  await s.fill('#team-root', 'D:\\share\\other'); await s.click('#team-add'); await s.waitForTimeout(300);
+  if (await s.locator('#team-roots li').count() !== 2) problems.push('按 + 之後沒有多一個共享位置');
+  await s.locator('#team-roots li button').nth(1).click(); await s.waitForTimeout(300);
+  if (await s.locator('#team-roots li').count() !== 1) problems.push('移除共享位置沒有作用');
+  await s.locator('#tabbtn-kb').scrollIntoViewIfNeeded();
   // 共享：連結圖示、鎖、更新、推送、分享
   if (await s.locator('.kb-linked').count() !== 1) problems.push('連著共享位置的知識庫要有連結圖示');
   if (!(await s.locator('.kb-sync').first().innerText()).includes('本機 3 筆、共享位置 2 筆')) problems.push('沒有顯示和共享位置的差距');
@@ -289,7 +303,13 @@ const server = http.createServer((req, res) => {
   if (!(await s.locator('#c-git').isVisible())) problems.push('git 沒設定時應該顯示名稱與信箱欄位');
   await s.fill('#c-name', 'Bad Name'); await s.click('#c-submit'); await s.waitForTimeout(200);
   if (!(await s.locator('#c-error-text').innerText()).includes('小寫英數')) problems.push('代號不合格時沒有顯示原因');
-  await s.fill('#c-name', 'my-notes'); await s.waitForTimeout(100);
+  // 建立前提醒：團隊已經有相近的知識庫
+  await s.fill('#c-name', 'uart-notes'); await s.waitForTimeout(700);
+  if (!(await s.locator('#c-similar').isVisible()) || !(await s.locator('#c-similar-list').innerText()).includes('DB1 UART 範例知識庫')) problems.push('建立知識庫時沒有提醒團隊已經有相近的');
+  await s.locator('#c-similar').scrollIntoViewIfNeeded();
+  await s.screenshot({ path: path.join(out, 'settings-create-similar.png') });
+  await s.fill('#c-name', 'my-notes'); await s.waitForTimeout(100); await s.waitForTimeout(600);
+  if (await s.locator('#c-similar').isVisible()) problems.push('沒有相近的知識庫時不該顯示提醒');
   if (!(await s.inputValue('#c-folder')).endsWith('知識庫\\my-notes')) problems.push('資料夾沒有跟著代號變：' + await s.inputValue('#c-folder'));
   await s.fill('#c-title', '我的筆記'); await s.fill('#c-description', '個人筆記'); await s.fill('#c-category', 'notes');
   // 表單比視窗高時，標題與「建立知識庫」按鈕都要留在畫面內
@@ -301,7 +321,7 @@ const server = http.createServer((req, res) => {
   await s.click('#c-submit'); await s.waitForTimeout(400);
   if (!(await s.locator('#dlg-created').isVisible())) problems.push('建立成功後沒有顯示下一步');
   await s.click('#dlg-created [data-close]'); await s.waitForTimeout(200);
-  if (await s.locator('.kb-item').count() !== 5) problems.push('建立後清單應該多一筆');
+  if (await s.locator('#kb-list .kb-item').count() !== 5) problems.push('建立後清單應該多一筆');
   // 刪除知識庫：沒輸入正確的代號之前不能按；輸入後才刪得掉
   const beforeDelete = await s.locator('.kb-item').count();
   await s.locator('.kb-actions >> text=刪除').first().click(); await s.waitForTimeout(300);
@@ -374,6 +394,12 @@ const server = http.createServer((req, res) => {
   if (!(await a.locator('#submit-alert-text').innerText()).includes('選擇要加入哪個知識庫')) problems.push('沒選知識庫時沒有提示');
   if (!(await a.locator('#target-2').isDisabled())) problems.push('共享知識庫應該不能選');
   // 選了知識庫：顯示它已有的來源，清單裡之前加入過的檔案有標示，可以打開來源面板
+  // 知識庫裡可能已經有了：不用先選知識庫就會比對（包含團隊共享位置上還沒加入的）。
+  const dupText = await a.locator('#duplicates-panel').innerText().catch(() => '');
+  if (!dupText.includes('同一個檔案已經在「DB1 UART 範例知識庫」的 uart-timing.md') || !dupText.includes('團隊的知識庫，還沒加入')) problems.push('沒有提醒這份檔案已經在團隊的知識庫裡：' + dupText);
+  if (!dupText.includes('有 46% 內容相同') || !dupText.includes('有 3 段相同')) problems.push('部分相同的沒有說明重疊多少：' + dupText);
+  await a.locator('#duplicates-panel').scrollIntoViewIfNeeded();
+  await a.screenshot({ path: path.join(out, 'addkb-duplicates.png') });
   // 檔名只差版本或日期：選了知識庫之後問要不要取代舊版，預設取代，可以取消。
   if (await a.locator('#versions-panel').isVisible()) problems.push('還沒選知識庫時不應該出現新版的提示');
   await a.locator('#target-0').evaluate((n) => n.click()); await a.waitForTimeout(300);

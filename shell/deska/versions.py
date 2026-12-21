@@ -17,7 +17,7 @@ _VERSION = re.compile(r"(?<![a-z0-9])(?:version|ver|rev|v)[ ._-]?\d+(?:[._]\d+)*
 # 日期：20261006、2026-10-06、2026_10_06
 _DATE = re.compile(r"(?<!\d)(?:19|20)\d{2}[-_.]?(?:0[1-9]|1[0-2])[-_.]?(?:0[1-9]|[12]\d|3[01])(?!\d)")
 _SEPARATORS = re.compile(r"[\s_\-.()\[\]]+")
-_MIN_KEY_CHARS = 4  # 拿掉版本與日期後剩太短的不比（v1.md、2026.md 這種）
+MIN_KEY_CHARS = 4  # 拿掉版本與日期後剩太短的不比（v1.md、2026.md 這種）
 
 
 def family(stem: str) -> str:
@@ -53,7 +53,7 @@ def newer_versions(items: list[converter.Item], known: list[str]) -> list[dict[s
         if name in known:
             continue
         key = _key(name)
-        if len(key[1]) < _MIN_KEY_CHARS:
+        if len(key[1]) < MIN_KEY_CHARS:
             continue
         olds = [old for old in by_key.get(key, []) if old not in taken and PurePosixPath(old).suffix.lower() == PurePosixPath(name).suffix.lower()]
         if len(olds) != 1:

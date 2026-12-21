@@ -134,6 +134,8 @@ class Settings:
     window: WindowSettings = field(default_factory=WindowSettings)
     notes: NoteSettings = field(default_factory=NoteSettings)
     organize: OrganizeSettings = field(default_factory=OrganizeSettings)
+    # 團隊共享位置：共享資料夾上放知識庫的地方（可以有好幾個）。Deska 會列出底下的知識庫，加入檔案時也會和它們比對。
+    team_roots: list[str] = field(default_factory=list)
 
     def organize_model(self) -> ModelSettings:
         """整理時實際用的模型設定。"""
@@ -242,6 +244,19 @@ def validate(settings: Settings) -> list[str]:
     return problems
 
 
+def clean_roots(value: Any) -> list[str]:
+    """團隊共享位置的清單：去掉空的與重複的（不分大小寫、斜線方向與結尾的斜線）。"""
+    found: list[str] = []
+    seen: set[str] = set()
+    for item in value if isinstance(value, list) else []:
+        text = item.strip().strip('"') if isinstance(item, str) else ""
+        key = text.replace("\\", "/").rstrip("/").lower()
+        if key and key not in seen:
+            seen.add(key)
+            found.append(text)
+    return found
+
+
 _SECTIONS = ("model", "window", "notes", "organize")
 _KEY_SECTIONS = ("model", "organize")
 
@@ -259,6 +274,7 @@ def load(path: Path) -> Settings:
             _fill(getattr(settings, name), raw[name])
             if name in _KEY_SECTIONS:
                 getattr(settings, name).api_key = secretstore.unprotect(str(raw[name].get("api_key_protected", "")))
+    settings.team_roots = clean_roots(raw.get("team_roots"))
     return settings
 
 
@@ -279,6 +295,7 @@ def apply_update(settings: Settings, update: dict[str, Any]) -> Settings:
         window=WindowSettings(**asdict(settings.window)),
         notes=NoteSettings(**asdict(settings.notes)),
         organize=OrganizeSettings(**asdict(settings.organize)),
+        team_roots=clean_roots(update["team_roots"]) if "team_roots" in update else list(settings.team_roots),
     )
     for name in _SECTIONS:
         section = update.get(name)
