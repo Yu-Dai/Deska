@@ -23,7 +23,7 @@ function row(item) {
     el('div', { class: 'alert-actions' },
       el('button', { type: 'button', class: 'btn btn-sm btn-primary', textContent: '完成', onclick: () => api.updateReminder(item.id, { done: true }).then(load, fail) }),
       later,
-      item.rel ? el('button', { type: 'button', class: 'btn btn-sm', textContent: '開啟筆記', onclick: () => api.openReminder(item.id).catch(fail) }) : null));
+      item.rel ? el('button', { type: 'button', class: 'btn btn-sm', textContent: '開啟頁面', onclick: () => api.openReminder(item.id).catch(fail) }) : null));
 }
 
 async function load() {

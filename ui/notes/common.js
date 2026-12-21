@@ -150,6 +150,8 @@ function createSelect({ label, value, options, onChange, align }) {
 
 // ---------- 對話框（取代 alert / confirm / prompt） ----------
 // fields: [{ name, label, value, placeholder, multiline, hint }]；回傳 Promise：確認時為欄位值物件，取消為 null
+// 欄位給了 choices（現有的選項）就用選的，最後一項 newLabel 才讓使用者自己打：免得多打一個字就多出一個幾乎一樣的名稱
+const PICK_NEW = '\u0000new';
 function showDialog({ title, message, fields = [], confirmText = '好', cancelText = '取消', danger = false }) {
   return new Promise((resolve) => {
     const inputs = {};
@@ -158,6 +160,20 @@ function showDialog({ title, message, fields = [], confirmText = '好', cancelTe
     if (message) form.append(el('p', { class: 'dialog-msg', textContent: message }));
     fields.forEach((f, i) => {
       const id = `dlg-${f.name}`;
+      if (f.choices?.length) {
+        const typed = el('input', { id, class: 'input', value: f.choices.includes(f.value) ? '' : f.value || '', placeholder: f.placeholder || '', spellcheck: false, 'aria-label': f.newLabel });
+        const start = f.choices.includes(f.value) ? f.value : f.value ? PICK_NEW : f.choices[0];
+        const show = (v) => (typed.style.display = v === PICK_NEW ? '' : 'none');
+        const pick = createSelect({ label: f.label, value: start, options: [...f.choices.map((c) => ({ value: c, label: c })), { separator: true }, { value: PICK_NEW, label: f.newLabel }],
+          onChange: (v) => {
+            show(v);
+            if (v === PICK_NEW) typed.focus();
+          } });
+        show(start);
+        inputs[f.name] = { get value() { return pick.value === PICK_NEW ? typed.value : pick.value; } };
+        form.append(el('div', { class: 'field' }, el('span', { class: 'label', textContent: f.label }), pick.el, typed));
+        return;
+      }
       const input = el(f.multiline ? 'textarea' : 'input', { id, class: 'input', value: f.value || '', placeholder: f.placeholder || '', spellcheck: false });
       if (f.multiline) input.rows = 5;
       inputs[f.name] = input;
@@ -177,6 +193,7 @@ function showDialog({ title, message, fields = [], confirmText = '好', cancelTe
     });
     const onKey = (e) => {
       if (e.key === 'Escape') {
+        if (document.querySelector('.menu')) return; // 對話框裡的下拉開著：這一下只關下拉
         e.stopPropagation();
         done(null);
       }

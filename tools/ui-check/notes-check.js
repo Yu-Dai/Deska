@@ -47,9 +47,19 @@ const ROOT = path.join(__dirname, '..', '..');
     await notebook.waitForSelector('text=取消，先不整理', { timeout: 20000 }).catch(() => problems.push('筆記本沒有出現整理結果的預覽'));
     await notebook.waitForTimeout(600);
     const preview = await notebook.locator('#main').innerText();
-    if (!preview.includes('VPN 連線')) problems.push('預覽沒有顯示主題：' + preview.slice(0, 120));
+    if (!preview.includes('VPN 連線')) problems.push('預覽沒有顯示頁面名稱：' + preview.slice(0, 120));
     if (!preview.includes('跟 Amy 確認 VPN 帳號')) problems.push('預覽沒有列出要加入的提醒');
     await shot(notebook, 'notes-preview.png');
+    // 新頁面改名、換主題都只是改歸類：不用再請 AI 整理，預覽裡的內容留著。
+    const band = await notebook.locator('.band').innerText();
+    if (!band.includes('新頁面') || !band.includes('主題')) problems.push('預覽上方應該顯示歸到哪個頁面與主題：' + band);
+    await notebook.evaluate(() => retarget('VPN 連線問題', '網路'));
+    await notebook.waitForTimeout(400);
+    if (await notebook.locator('#workStat').count()) problems.push('新頁面改名不應該再請 AI 整理');
+    const renamed = await notebook.locator('#main').innerText();
+    if (!renamed.includes('VPN 連線問題') || !renamed.includes('網路') || !renamed.includes('現象')) problems.push('新頁面改名後，名稱、主題或內容不對：' + renamed.slice(0, 160));
+    await notebook.evaluate(() => retarget('VPN 連線', 'IT'));
+    await notebook.waitForTimeout(400);
     await notebook.locator('#main button.btn-primary').last().click();
     await notebook.waitForTimeout(1500);
     const file = path.join(info.notes, 'notes', 'IT', 'VPN 連線.md');
@@ -169,6 +179,51 @@ const ROOT = path.join(__dirname, '..', '..');
     await alert.evaluate(() => window.api.addReminder({ title: '交週報', due: '2020-01-01T09:00' }));
     await alert.waitForSelector('text=交週報', { timeout: 8000 }).catch(() => problems.push('提醒視窗沒有顯示到期的提醒'));
     await shot(alert, 'notes-alert.png');
+
+    // 主題旁邊的 + 直接新增頁面：只問頁面名稱，建在這個主題底下。
+    await notebook.locator('#nav .nav-add').first().click();
+    await notebook.waitForSelector('.dialog', { timeout: 5000 });
+    if (!(await notebook.locator('.dialog').innerText()).includes('在「IT」新增頁面')) problems.push('按主題旁邊的 + 應該問要在這個主題新增什麼頁面');
+    await notebook.fill('#dlg-title', '手動寫的頁面');
+    await shot(notebook, 'notes-new-page.png');
+    await notebook.keyboard.press('Enter');
+    await notebook.waitForTimeout(1200);
+    if (!fs.existsSync(path.join(info.notes, 'notes', 'IT', '手動寫的頁面.md'))) problems.push('按 + 沒有在這個主題底下建立頁面');
+    // 新增主題：主題用打的，連同第一個頁面一起建立。
+    await notebook.click('#btnNew');
+    await notebook.fill('#dlg-category', '會議');
+    await notebook.fill('#dlg-title', '週會');
+    await notebook.keyboard.press('Enter');
+    await notebook.waitForTimeout(1200);
+    if (!fs.existsSync(path.join(info.notes, 'notes', '會議', '週會.md'))) problems.push('新增主題沒有建立主題與第一個頁面');
+    await shot(notebook, 'notes-topics.png');
+    // 整理出好幾個頁面時可以只丟掉其中一個：它用到的隨手記留著，其他的照常。
+    await notebook.evaluate(() => {
+      const one = (title, page) => ({ title, category: 'IT', isNew: true, md: title + ' 的內容', oldMd: '', tags: [], summary: '', digest: '', reminders: [],
+        group: { title, category: 'IT', items: [{ page, text: title }], images: [], tags: [], summary: '', digest: '', reminders: [], originals: {} } });
+      P = { results: [one('甲頁面', 'p1'), one('乙頁面', 'p2')], pageIds: ['p1', 'p2'], cur: 0, level: 1, custom: '' };
+      view = { type: 'preview' };
+      render();
+    });
+    await notebook.waitForTimeout(500);
+    await shot(notebook, 'notes-preview-many.png');
+    await notebook.click('text=這個先不存');
+    await notebook.locator('.dialog button[type=submit]').click();
+    await notebook.waitForTimeout(400);
+    const left = await notebook.evaluate(() => [P.results.map((r) => r.title).join(), P.pageIds.join()]);
+    if (left[0] !== '乙頁面' || left[1] !== 'p2') problems.push('「這個先不存」之後剩下的頁面或隨手記不對：' + JSON.stringify(left));
+    // 另存時主題用選的。
+    await notebook.evaluate(() => { P.results[0].isNew = false; P.results[0].rel = null; render(); });
+    await notebook.click('text=另存成新頁面');
+    await notebook.waitForSelector('.dialog .select', { timeout: 5000 }).catch(() => problems.push('另存時主題應該用選的'));
+    await notebook.locator('.dialog .select').click();
+    await notebook.waitForTimeout(200);
+    await shot(notebook, 'notes-pick-topic.png');
+    if (!(await notebook.locator('.menu').innerText().catch(() => '')).includes('新的主題')) problems.push('選主題的清單沒有「新的主題」');
+    await notebook.keyboard.press('Escape');
+    if (!(await notebook.locator('.dialog').count())) problems.push('關掉下拉時不應該連對話框一起關掉');
+    await notebook.keyboard.press('Escape');
+    await notebook.click('text=取消，先不整理');
 
     // 設定頁的筆記分頁。
     const settings = await open('settings', info.base + '/settings.html?dev', { width: 920, height: 760 });

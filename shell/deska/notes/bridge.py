@@ -109,7 +109,7 @@ class NotesApi:
     @_exposed(locked=False)
     def add_to_kb(self, rels: list[str], target: str | None = None) -> dict[str, Any]:
         if not isinstance(rels, list) or not rels:
-            raise ValueError("沒有指定要加入哪一份筆記。")
+            raise ValueError("沒有指定要加入哪一個頁面。")
         return self._core.add_to_kb([str(rel) for rel in rels], str(target) if target else None)
 
     @_exposed()

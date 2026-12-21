@@ -411,7 +411,7 @@ class Store:
     def restore_trash(self, trash_id: str) -> str:
         entry = self._read_json(self._trash_file(trash_id), None)
         if not isinstance(entry, dict):
-            raise ValueError("這份筆記已經不在「最近刪除」裡。")
+            raise ValueError("這個頁面已經不在「最近刪除」裡。")
         meta = entry["meta"]
         title = meta.get("title", "")
         number = 2

@@ -398,7 +398,7 @@ class Organizer:
         lost = [IMAGE_MARK.format(name) for name in originals if not _has_image(out, name)]
         md = from_markers("\n\n".join([out, *lost]), originals, set(originals)).strip()
         return {"rel": note["rel"], "title": meta["title"], "category": meta["category"], "tags": meta["tags"], "summary": meta["summary"],
-                "digest": "重新整理整份筆記", "isNew": False, "md": md, "oldMd": old_md, "fallback": fallback, "reminders": [], "group": None, "refine": True}
+                "digest": "重新整理整個頁面", "isNew": False, "md": md, "oldMd": old_md, "fallback": fallback, "reminders": [], "group": None, "refine": True}
 
     def run(self, pages: list[dict[str, Any]], level: int = LEVEL_DEFAULT, custom: str = "", on_progress: Progress | None = None) -> dict[str, Any]:
         progress = on_progress or (lambda _payload: None)
