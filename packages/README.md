@@ -11,6 +11,6 @@
 相依套件不進版控：
 
 - `llm-wiki/`：在資料夾裡執行 `npm install --omit=dev`。
-- `to-markdown/`：只有轉 PDF 需要，`pip install -r to-markdown/requirements-pdf.txt`。
+- `to-markdown/`：只有轉 PDF 需要，`pip install --trusted-host pypi.org --trusted-host files.pythonhosted.org -r to-markdown/requirements-pdf.txt`。
 
 打包腳本（`packaging\build.bat`）會自己檢查並安裝，不用手動做。

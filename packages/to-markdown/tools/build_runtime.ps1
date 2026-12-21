@@ -38,7 +38,7 @@ Add-Content -Path $pth -Value 'Lib\site-packages'
 # 3. 下載 PDF 需要的套件（指定目標平台與 Python 版本，只拿編譯好的版本）
 $site = Join-Path $runtime 'Lib\site-packages'
 New-Item -ItemType Directory -Path $site -Force | Out-Null
-python -m pip install --target $site --platform win_amd64 --python-version $shortVersion `
+python -m pip install --trusted-host pypi.org --trusted-host files.pythonhosted.org --target $site --platform win_amd64 --python-version $shortVersion `
     --implementation cp --only-binary=:all: --upgrade `
     -r (Join-Path $root 'requirements-pdf.txt')
 if ($LASTEXITCODE -ne 0) { throw '套件下載失敗' }

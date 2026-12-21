@@ -1,4 +1,5 @@
-# 只有 PDF 轉檔需要。其他格式只用 Python 內建功能。
-# 以下是開發時實測過的版本。
+# Only needed for PDF conversion. Other formats use the Python standard library.
+# Versions below were tested during development.
+# Keep this file ASCII-only: pip on Windows reads it with the system code page and fails on other characters.
 pdfplumber==0.11.10
 pypdfium2==5.14.0

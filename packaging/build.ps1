@@ -32,13 +32,11 @@ function Copy-Tree($from, $to, $excludeDirs) {
     }
 }
 
-# 公司網路會替換 HTTPS 憑證時 pip 與 npm 都會失敗。先照正常方式裝；失敗才改成不驗證憑證，並明白說出來。
+# pip 一律信任 pypi.org 與 files.pythonhosted.org（不驗證它們的憑證）：公司網路會替換 HTTPS 憑證，照正常方式一定失敗。
+# npm 先照正常方式裝，失敗才改成不驗證憑證。
 function Pip-Install($py, $pipArgs) {
-    & $py -m pip install --disable-pip-version-check @pipArgs
-    if ($LASTEXITCODE -eq 0) { return }
-    Write-Host "pip 安裝失敗，可能是公司網路替換了 HTTPS 憑證。改用 --trusted-host 再試一次（不驗證 pypi.org 的憑證）。" -ForegroundColor Yellow
     & $py -m pip install --disable-pip-version-check @TrustedHosts @pipArgs
-    if ($LASTEXITCODE -ne 0) { Fail "安裝 Python 套件失敗。請確認這台電腦連得到 pypi.org，或公司有沒有內部的套件來源" }
+    if ($LASTEXITCODE -ne 0) { Fail "安裝 Python 套件失敗，原因在上面 pip 的訊息裡。連線逾時或找不到套件：請確認這台電腦連得到 pypi.org，或公司有沒有內部的套件來源" }
 }
 
 # package.json 列的相依套件是不是都裝好了。用 cmd 執行是為了把 npm 的輸出整個丟掉，只看結束碼。
