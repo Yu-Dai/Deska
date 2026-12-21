@@ -246,6 +246,28 @@ const ROOT = path.join(__dirname, '..', '..');
     await notebook.waitForTimeout(300);
     if (await notebook.locator('#workStat').count()) problems.push('取消指定歸類後不應該開始整理');
 
+    // 勾選想整理的頁：只整理勾起來的，其他留著。
+    await notebook.locator('#nav .nav-item', { hasText: '待整理的隨手記' }).click();
+    const pendingBefore = await notebook.evaluate(() => pending().length);
+    await notebook.locator('label.switch', { hasText: '勾選這一頁' }).click();
+    await notebook.waitForTimeout(200);
+    if (!(await notebook.locator('.topbar').innerText()).includes('整理勾選的 1 頁')) problems.push('勾選後沒有出現「整理勾選的 1 頁」：' + await notebook.locator('.topbar').innerText());
+    await shot(notebook, 'notes-pending-picked.png');
+    await notebook.click('text=整理勾選的 1 頁');
+    await notebook.waitForSelector('text=取消，先不整理', { timeout: 20000 }).catch(() => problems.push('整理勾選的頁沒有出現預覽'));
+    if ((await notebook.evaluate(() => P && P.pageIds.length)) !== 1) problems.push('整理勾選的頁時，應該只送勾選的那一頁');
+    await notebook.click('text=取消，先不整理');
+    // 不整理，直接歸檔：原樣存成頁面，這一頁隨手記就不在待整理裡了。
+    await notebook.click('text=不整理，直接歸檔');
+    await notebook.waitForSelector('.dialog', { timeout: 5000 });
+    await notebook.fill('#dlg-title', '隨手亂記');
+    await shot(notebook, 'notes-file-as-is.png');
+    await notebook.keyboard.press('Enter');
+    await notebook.waitForTimeout(1200);
+    if (!fs.existsSync(path.join(info.notes, 'notes', 'IT', '隨手亂記.md'))) problems.push('直接歸檔沒有產生頁面');
+    if ((await notebook.evaluate(() => pending().length)) !== pendingBefore - 1) problems.push('直接歸檔後，那一頁隨手記應該從待整理消失');
+    if (!(await notebook.locator('.toast').last().innerText()).includes('已歸檔成「隨手亂記」')) problems.push('直接歸檔後沒有提示');
+
     // 設定頁的筆記分頁。
     const settings = await open('settings', info.base + '/settings.html?dev', { width: 920, height: 760 });
     await settings.waitForTimeout(800);

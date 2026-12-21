@@ -334,6 +334,7 @@ function render() {
 let pendingPageId = null; // 目前看的是哪一頁
 let pendingAt = 0;        // 它在清單裡第幾個：那一頁整理掉之後，停在原本的位置
 let pendingTurn = null;
+const pendingPicked = new Set(); // 勾選要一起整理的頁（頁的代號）
 function renderPending() {
   const list = pending();
   if (!list.length) {
@@ -342,6 +343,7 @@ function renderPending() {
       body: center(el('h2', { textContent: '目前沒有待整理的內容' }), el('p', { textContent: `按 ${cfg.hotkey || '快捷鍵'} 叫出隨手記，想到什麼就寫。寫完回到這裡，或直接在隨手記上按「整理」。` })),
     });
   }
+  for (const id of [...pendingPicked]) if (!list.some((x) => x.id === id)) pendingPicked.delete(id);
   // 和隨手記一樣一次看一頁，用左右按鈕（或鍵盤的左右鍵）換頁。記的是頁的代號：清單變了還是停在同一頁。
   let at = list.findIndex((p) => p.id === pendingPageId);
   if (at < 0) at = Math.min(Math.max(pendingAt, 0), list.length - 1);
@@ -359,15 +361,30 @@ function renderPending() {
     el('button', { class: 'iconbtn', id: 'pendPrev', 'aria-label': '上一頁', 'data-tip': '上一頁 ←', html: icon('left'), disabled: at === 0, onclick: () => turn(-1) }),
     el('span', { class: 'pager-at', id: 'pendAt', 'aria-live': 'polite', textContent: `${at + 1} / ${list.length}` }),
     el('button', { class: 'iconbtn', id: 'pendNext', 'aria-label': '下一頁', 'data-tip': '下一頁 →', html: icon('right'), disabled: at === list.length - 1, onclick: () => turn(1) }));
+  // 勾選這一頁：隨手亂記的不勾，其他勾起來一起整理
+  const tick = el('input', { type: 'checkbox', class: 'switch-input', id: 'pendPick', checked: pendingPicked.has(p.id) });
+  tick.addEventListener('change', () => {
+    if (tick.checked) pendingPicked.add(p.id);
+    else pendingPicked.delete(p.id);
+    render();
+  });
+  const pick = el('label', { class: 'switch', 'data-tip': '勾選想整理的頁，再按右上的「整理勾選的」' }, tick, el('span', { class: 'track' }), el('span', { textContent: '勾選這一頁' }));
+  const picked = list.filter((x) => pendingPicked.has(x.id));
   const box = el('div', { class: 'listing' },
     el('div', { class: 'card pend-card' },
-      el('div', { class: 'card-head' }, pager, el('span', { class: 'grow' }), el('button', { class: 'btn btn-sm', textContent: '整理到指定的地方', 'data-tip': '先選好要放進哪個主題或哪個頁面，再請 AI 整理', onclick: () => startOrganize({ scope: 'page', pageId: p.id, pick: true }) }),
+      el('div', { class: 'card-head' }, pager, pick, el('span', { class: 'grow' }),
+        el('button', { class: 'btn btn-sm', textContent: '不整理，直接歸檔', 'data-tip': '原樣存成筆記本裡的頁面，不經過 AI', onclick: () => fileAsIs(p) }),
+        el('button', { class: 'btn btn-sm', textContent: '整理到指定的地方', 'data-tip': '先選好要放進哪個主題或哪個頁面，再請 AI 整理', onclick: () => startOrganize({ scope: 'page', pageId: p.id, pick: true }) }),
         el('button', { class: 'btn btn-sm', textContent: '只整理這一頁', onclick: () => startOrganize({ scope: 'page', pageId: p.id }) })),
       renderNoteMd(p.md, lib.dataDir)));
   frame({
     title: '待整理的隨手記',
-    meta: `${list.length} 頁`,
-    actions: [el('button', { class: 'btn btn-primary', textContent: `整理全部（${list.length} 頁）`, onclick: () => startOrganize({ scope: 'all' }) })],
+    meta: picked.length ? `${list.length} 頁，已勾選 ${picked.length} 頁` : `${list.length} 頁`,
+    actions: picked.length
+      ? [el('button', { class: 'btn btn-sm', textContent: '取消勾選', onclick: () => { pendingPicked.clear(); render(); } }),
+        el('button', { class: 'btn', textContent: `整理全部（${list.length} 頁）`, onclick: () => startOrganize({ scope: 'all' }) }),
+        el('button', { class: 'btn btn-primary', textContent: `整理勾選的 ${picked.length} 頁`, onclick: () => startOrganize({ scope: 'picked', pageIds: picked.map((x) => x.id) }) })]
+      : [el('button', { class: 'btn btn-primary', textContent: `整理全部（${list.length} 頁）`, onclick: () => startOrganize({ scope: 'all' }) })],
     body: box,
   });
 }
@@ -449,6 +466,33 @@ function occupied() {
   return busy || !!ready;
 }
 
+// 不整理，直接歸檔：這一頁隨手記原樣存成筆記本裡的頁面，不經過 AI。名稱和現有頁面一樣就附在那一頁的最後。
+const firstLine = (md) => (md.split('\n').map((line) => line.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/^[\s#>*\-+\d.[\]x]+/i, '').replace(/[*_`~]/g, '').trim()).find(Boolean) || '').slice(0, 30);
+async function fileAsIs(page) {
+  if (occupied()) return;
+  const v = await showDialog({
+    title: '不整理，直接歸檔',
+    message: '這一頁隨手記會原樣存成筆記本裡的頁面，不經過 AI。名稱和現有的頁面一樣時，內容會附在那個頁面的最後。',
+    fields: [{ name: 'title', label: '頁面名稱', value: firstLine(page.md) }, topicField(lib.notes[0]?.category || '')],
+    confirmText: '歸檔',
+  });
+  if (!v || !v.title) return;
+  try {
+    const home = lib.notes.find((n) => sameTitle(n.title, v.title));
+    const old = home ? await api.readNote(home.rel) : null;
+    const item = home
+      ? { rel: home.rel, title: home.title, category: home.category, tags: home.tags || [], summary: home.summary || '', digest: '原樣附加，沒有經過 AI 整理', md: `${old.md.trim()}\n\n${page.md.trim()}`, reminders: [] }
+      : { rel: null, title: v.title, category: v.category || '未分類', tags: [], summary: '', digest: '原樣歸檔，沒有經過 AI 整理', md: page.md.trim(), reminders: [] };
+    if (open?.rel === item.rel) await closeOpen();
+    const saved = await api.commit([item], [page.id]);
+    await reload();
+    render();
+    toast(home ? `已附在「${home.title}」的最後` : `已歸檔成「${saved[0].title}」（主題：${item.category}）`, { action: { label: '復原', run: undo }, duration: 9000 });
+  } catch (e) {
+    fail(e);
+  }
+}
+
 // 開始前先指定要歸到哪裡：省掉整理完才改歸類、又要等一次
 async function pickTarget() {
   const v = await showDialog({
@@ -467,13 +511,13 @@ async function pickTarget() {
   return v.to.startsWith('c:') ? { category: v.to.slice(2) } : v.to.startsWith('p:') ? { title: v.to.slice(2) } : {};
 }
 
-async function startOrganize({ scope, pageId, pick }) {
+async function startOrganize({ scope, pageId, pick, pageIds: chosen }) {
   if (occupied()) return;
   if (!(await leaveOk())) return;
   await reload();
   const target = pick ? await pickTarget() : {};
   if (!target) return;
-  const pageIds = scope === 'page' && pageId ? [pageId] : pending().map((p) => p.id);
+  const pageIds = scope === 'page' && pageId ? [pageId] : scope === 'picked' && chosen?.length ? chosen : pending().map((p) => p.id);
   try {
     const r = await work('正在整理', () => api.organize(pageIds, { ...opts(), target }));
     const result = { results: r.results, pageIds: r.pageIds, cur: 0, level: cfg.level, custom: cfg.customPrompt };
