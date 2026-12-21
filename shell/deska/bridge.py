@@ -80,6 +80,13 @@ class Api:
         if isinstance(payload, dict):
             self._core.open_viewer(payload)
 
+    def known_links(self, hrefs: list[str]) -> list[str]:
+        try:
+            return self._core.known_links(hrefs if isinstance(hrefs, list) else [])
+        except Exception:  # noqa: BLE001 - 見模組說明
+            log.exception("known_links 失敗")
+            return []
+
     def reveal_view(self) -> dict[str, Any]:
         try:
             return self._core.reveal_view()

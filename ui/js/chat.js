@@ -102,6 +102,34 @@
     }
   });
 
+  // 模型常把出處寫成一般文字（`知識庫/分類/頁面`、raw/檔名.md）而不是連結，那樣點不了。
+  // 回答排版好之後，把看起來像路徑的文字交給殼層確認，知識庫裡真的有的才變成連結；沒有的維持原樣，不會出現點了才說找不到的假連結。
+  const SOURCE_LIKE = /^(?:\[\[)?[^\s\[\]|<>]+\/[^\s\[\]|<>]+(?:\]\])?$/;
+  async function linkSources(block) {
+    const spots = [];
+    for (const code of block.querySelectorAll('code')) {
+      if (code.closest('pre, a')) continue;
+      const text = code.textContent.trim();
+      if (SOURCE_LIKE.test(text)) spots.push({ element: code, href: text.replace(/^\[\[|\]\]$/g, '') });
+    }
+    // 清單裡整行就是一條路徑、沒有加任何格式的也算
+    for (const item of block.querySelectorAll('li')) {
+      if (item.children.length) continue;
+      const text = item.textContent.trim();
+      if (SOURCE_LIKE.test(text)) spots.push({ element: item, href: text.replace(/^\[\[|\]\]$/g, ''), inside: true });
+    }
+    if (!spots.length) return;
+    const known = new Set(await Deska.call('known_links', spots.map((spot) => spot.href)).catch(() => []));
+    for (const spot of spots) {
+      if (!known.has(spot.href) || !spot.element.isConnected) continue;
+      const link = document.createElement('a');
+      link.setAttribute('href', spot.href);
+      link.title = '在檢視視窗打開';
+      if (spot.inside) { link.textContent = spot.element.textContent; spot.element.textContent = ''; spot.element.appendChild(link); }
+      else { spot.element.replaceWith(link); link.appendChild(spot.element); }
+    }
+  }
+
   // 回答裡的連結：網址用瀏覽器開；知識庫裡的檔案由殼層找出來，在檢視視窗顯示。
   async function openLink(request) {
     let result;
@@ -311,7 +339,7 @@
     endThinking(event.reasoning || parts.think);
     if (parts.rest) {
       const block = append(node('div', 'msg md'));
-      DeskaRender.markdown(block, parts.rest, { final: true }).then(() => { if (nearBottom()) scroll.scrollTop = scroll.scrollHeight; });
+      DeskaRender.markdown(block, parts.rest, { final: true }).then(() => { linkSources(block); if (nearBottom()) scroll.scrollTop = scroll.scrollHeight; });
       // 每則回答底下一個複製按鈕：複製的是 Markdown 原文，貼到別處格式還在。
       const actions = node('div', 'msg-actions');
       actions.appendChild(DeskaRender.copyButton(() => parts.rest, '複製這則回答（Markdown 原文）'));

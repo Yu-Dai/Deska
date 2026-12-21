@@ -52,6 +52,10 @@ const server = http.createServer((req, res) => {
   // 用量環：有回覆之後顯示百分比；超過八成要變色提醒
   const usage = await page.evaluate(() => { const box = document.getElementById('usage'); return { hidden: box.hidden, text: document.getElementById('usage-text').textContent, level: box.dataset.level, tip: box.getAttribute('data-tip') || '' }; });
   if (usage.hidden || usage.text !== '84%' || usage.level !== 'warn' || !usage.tip.includes('還剩 7,160')) problems.push('用量環不對：' + JSON.stringify(usage));
+  // 模型把出處寫成一般文字時：知識庫裡真的有的變成可以點的連結，其他像路徑的文字維持原樣
+  const refs = await page.evaluate(() => [...document.querySelectorAll('.msg.md a')].map((link) => link.getAttribute('href')));
+  if (!refs.includes('sample-uart/uart/baud-rate')) problems.push('寫成文字的出處沒有變成連結：' + JSON.stringify(refs));
+  if (refs.includes('dev/ttyS0')) problems.push('不是知識庫檔案的路徑不應該變成連結');
   const diagrams = await page.locator('.diagram svg').count();
   if (diagrams !== 2) problems.push(`mermaid 圖數量 ${diagrams}`);
   await page.fill('#message', '那奇偶校驗呢');

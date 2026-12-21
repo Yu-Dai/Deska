@@ -457,6 +457,11 @@ def test_relative_links_are_found_in_mounted_knowledge_bases(shell, tmp_path, mo
     result = api.open_link({"href": "pin-mux.md", "from": {"kb": view["kb"], "path": "wiki/gpio/other.md"}})
     assert result["ok"] and ui.events(WINDOW_VIEWER, "view")[-1]["path"] == "wiki/gpio/pin-mux.md"
 
+    # 模型把出處寫成一般文字時，畫面問哪些真的是知識庫裡的檔案：有的才變成可以點的連結
+    name = kbmanager.list_knowledge_bases()[0][0].name
+    asked = [f"{name}/uart/{page}", f"uart/{page}", "[[gpio/pin-mux]]".strip("[]"), "dev/ttyS0", "uart/no-such-page", "https://example.com/a/b"]
+    assert api.known_links(asked) == asked[:3]
+
     # 檢視視窗可以在檔案總管中顯示開著的檔案：位置是開啟時記下來的，不是畫面送來的
     assert ui.events(WINDOW_VIEWER, "view")[-1]["canReveal"] is True
     shown = []

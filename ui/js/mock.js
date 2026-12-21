@@ -35,6 +35,10 @@
     '  D->>U: CTRL.EN = 1',
     '  U-->>D: STATUS.RDY',
     '```',
+    '',
+    '來源：',
+    '- `sample-uart/uart/baud-rate`',
+    '- `dev/ttyS0`',
   ].join('\n');
 
   const sessions = [
@@ -171,6 +175,7 @@
     }),
     chat_ready: async () => ({ sessionId: new URLSearchParams(location.search).get('session') }),
     interrupt: async () => true,
+    known_links: async (hrefs) => hrefs.filter((href) => href.startsWith('sample-uart/') || href.startsWith('raw/')),
     open_chat: async () => {}, open_link: async (request) => ({ ok: false, message: `示範模式不能開啟檔案：${request.href}` }), open_settings: async () => {}, hide_window: async () => {}, resize_input: async () => {},
     orb_click: async () => {}, open_viewer: async () => {},
     get_view: async () => { try { return JSON.parse(localStorage.getItem('deska-view')); } catch (err) { return null; } },

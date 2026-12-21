@@ -31,6 +31,7 @@ REMOTE_CHECK_SECONDS = 60.0  # 同一個知識庫多久才再連一次共享位�
 WINDOW_INPUT = "input"
 WINDOW_ORB = "orb"
 WINDOW_VIEWER = "viewer"
+MAX_LINK_CHECKS = 40  # 一則回答最多確認幾個看起來像出處的文字
 WINDOW_CHAT = "chat"
 WINDOW_SETTINGS = "settings"
 WINDOW_ADD = "addkb"
@@ -251,6 +252,19 @@ class ShellCore:
             return {"ok": False, "message": f"這個檔案要用其他程式開啟：{local}"}
         os.startfile(str(local))  # noqa: S606 - 路徑是在使用者自己掛載的知識庫底下找到的檔案
         return {"ok": True, "message": ""}
+
+    def known_links(self, hrefs: list[str]) -> list[str]:
+        """這些文字裡，哪些真的是已掛載知識庫裡的檔案。回答裡模型常把出處寫成一般文字而不是連結，畫面用這個決定哪些可以點。"""
+        found = []
+        for href in list(dict.fromkeys(str(item) for item in hrefs))[:MAX_LINK_CHECKS]:
+            if links.is_external(href):
+                continue
+            matches, _, error = links.resolve(href)
+            if error:
+                break
+            if matches:
+                found.append(href)
+        return found
 
     def reveal_view(self) -> dict[str, Any]:
         """在檔案總管中顯示檢視視窗目前開著的檔案。路徑是開啟時記下來的，不收畫面送來的路徑。"""
