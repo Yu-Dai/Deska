@@ -20,6 +20,24 @@ async function saveImage(file) {
   return name ? IMG + name : '';
 }
 
+// 從網頁、Word、Teams 複製的內容，圖片常常是直接寫在 HTML 裡的一長串字（data: 開頭）。
+// 照樣貼進去的話，這一長串字會變成筆記的文字，整理時還會被送給模型。所以貼上前先把這些圖片存成檔案。
+const INLINE_IMG = /<img\b[^>]*\bsrc\s*=\s*["']?data:/i;
+async function inlineImagesToFiles(html) {
+  if (!INLINE_IMG.test(html || '')) return html;
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  let failed = 0;
+  for (const img of doc.querySelectorAll('img')) {
+    const src = img.getAttribute('src') || '';
+    if (!/^data:/i.test(src)) continue;
+    const name = await api.addAsset(src).catch(() => null);
+    if (name) img.setAttribute('src', IMG + name);
+    else { img.remove(); failed += 1; }
+  }
+  if (failed) toast(`有 ${failed} 張圖片沒辦法加入。支援 PNG、JPG、GIF、WebP。`, { kind: 'error' });
+  return doc.body.innerHTML;
+}
+
 // 右鍵選單的貼上：瀏覽器不讓頁面自己觸發貼上，所以請殼層讀剪貼簿。圖片請用 Ctrl+V。
 async function pasteInto(ed, plain) {
   let clip = null;
@@ -30,6 +48,7 @@ async function pasteInto(ed, plain) {
     clip = null;
   }
   if (!clip || (!clip.text && !clip.html)) return toast('剪貼簿裡沒有文字。要貼圖片請按 Ctrl+V。');
+  if (!plain) clip = { ...clip, html: await inlineImagesToFiles(clip.html) };
   ed.paste(clip, plain);
 }
 
@@ -62,6 +81,15 @@ async function mountNoteEditor(host, { md, oldMd, placeholder, onUpdate, dataDir
     onLink: (href) => /^https?:\/\//i.test(href) && api.openExternal(href),
   });
   if (!readonly) {
+    // Ctrl+V：內容裡有直接寫在 HTML 的圖片時，先存成檔案再交給編輯器貼上
+    host.addEventListener('paste', (e) => {
+      const html = e.clipboardData?.getData('text/html') || '';
+      if (!INLINE_IMG.test(html) || e.target.closest?.('.cm-editor')) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const text = e.clipboardData.getData('text/plain');
+      inlineImagesToFiles(html).then((fixed) => ed.paste({ text, html: fixed }, false));
+    }, true);
     host.addEventListener('contextmenu', (e) => {
       if (e.target.closest('.cm-editor')) return; // 程式碼區塊裡用它自己的
       e.preventDefault();

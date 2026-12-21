@@ -41,6 +41,8 @@ _FRONT = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTAL
 _FRONT_LINE = re.compile(r"^([A-Za-z_][\w-]*):[ \t]*(.*)$")
 # Markdown 的圖片：![說明](路徑 "標題")。只認放在 assets/ 的。
 IMAGE_MD = re.compile(r'!\[([^\]\n]*)\]\(<?[^)\s>]*assets/([\w.-]+)>?(?:\s+"([^"\n]*)")?\)')
+# 圖片直接寫在文字裡的寫法：![說明](data:image/png;base64,……)
+_INLINE_IMAGE_MD = re.compile(r'!\[([^\]\n]*)\]\(<?(data:[^)\s>]*)>?(?:\s+"[^"\n]*")?\)')
 _TRASH_ID = re.compile(r"^[\w-]+$", re.ASCII)
 DUE_FORMAT = "%Y-%m-%dT%H:%M"  # 提醒時間：使用者電腦的當地時間，到分鐘
 REMINDER_TITLE_MAX_CHARS = 200
@@ -222,6 +224,26 @@ class Store:
         name = f"{_uid()}.{'jpg' if match.group(1) == 'jpeg' else match.group(1)}"
         self.path("assets", name).write_bytes(data)
         return name
+
+    def absorb_inline_images(self) -> int:
+        """隨手記裡直接寫在文字中的圖片（data: 開頭、整張圖編成一長串字）存成 assets/ 的檔案，內容改成引用檔案。回傳處理了幾張。
+        從網頁、Word、Teams 複製含圖片的內容貼上時會出現這種寫法。不處理的話這一長串字會被當成文字送給模型。"""
+        pages = self.list_pages()
+        count = 0
+
+        def swap(match: re.Match[str]) -> str:
+            nonlocal count
+            count += 1
+            name = self.add_asset(match.group(2))
+            return image_md(name, match.group(1)) if name else "（這裡原本有一張圖片，格式無法加入）"
+
+        for page in pages:
+            md = _INLINE_IMAGE_MD.sub(swap, str(page.get("md") or ""))
+            if md != page.get("md"):
+                page["md"], page["images"], page["updated"] = md, images_in(md), _now_iso()
+        if count:
+            self._save_pages(pages)
+        return count
 
     def sweep_assets(self) -> int:
         """清掉沒有任何地方用到的圖片（例如貼上後又刪掉的）。只清放了一天以上的，回傳清掉幾個。

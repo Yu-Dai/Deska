@@ -129,6 +129,21 @@ const ROOT = path.join(__dirname, '..', '..');
     if (!(await notebook.locator('.toast').last().innerText()).includes('已取消整理')) problems.push('取消後沒有提示');
     if (!JSON.parse(fs.readFileSync(path.join(info.notes, 'pages.json'), 'utf8')).some((p) => p.md.includes('再記一筆'))) problems.push('取消後隨手記的內容不見了');
 
+    // 從網頁、Word、Teams 複製含圖片的內容貼上：圖片要存成檔案，不能把整張圖變成一長串字留在筆記裡。
+    await sticky.click('#btnAdd');
+    await sticky.click('.ProseMirror');
+    await sticky.evaluate(() => {
+      const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+      const data = new DataTransfer();
+      data.setData('text/html', `<p>貼上的截圖</p><p><img src="data:image/png;base64,${png}"></p>`);
+      data.setData('text/plain', '貼上的截圖');
+      document.querySelector('.ProseMirror').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    await sticky.waitForTimeout(1800);
+    const pasted = JSON.parse(fs.readFileSync(path.join(info.notes, 'pages.json'), 'utf8')).find((p) => p.md.includes('貼上的截圖'));
+    if (!pasted) problems.push('貼上含圖片的內容後，隨手記沒有存到');
+    else if (pasted.md.includes('base64') || !/assets\/[\w.-]+\.png/.test(pasted.md)) problems.push('貼上的圖片沒有存成檔案：' + pasted.md.slice(0, 120));
+
     // 待整理一次看一頁，用左右按鈕或左右鍵換頁。
     await sticky.click('#btnAdd');
     await sticky.click('.ProseMirror');

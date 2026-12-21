@@ -53,6 +53,21 @@ class StoreTest(unittest.TestCase):
         self.assertFalse(store.asset_path(names[0]).exists(), "刪掉頁面時圖片一起刪")
         self.assertEqual(len(store.list_pages()), 1, "至少留一頁")
 
+    def test_pictures_written_inline_become_files(self) -> None:
+        """從網頁、Word、Teams 貼上的內容，圖片可能是寫在文字裡的一長串字：整理前要存成檔案，不能把那串字送給模型。"""
+        store = self.store
+        page = store.list_pages()[0]
+        png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        store.update_page(page["id"], f"會議截圖\n\n![畫面](data:image/png;base64,{png})\n\n![](data:image/svg+xml;base64,AAAA)\n\n結論")
+        self.assertEqual(store.absorb_inline_images(), 2)
+        saved = store.list_pages()[0]
+        self.assertNotIn("base64", saved["md"])
+        self.assertEqual(len(saved["images"]), 1)
+        self.assertIn(f"![畫面](../../assets/{saved['images'][0]})", saved["md"])
+        self.assertIn("（這裡原本有一張圖片，格式無法加入）", saved["md"])
+        self.assertTrue(store.asset_path(saved["images"][0]).exists())
+        self.assertEqual(store.absorb_inline_images(), 0)
+
     def test_sweep_assets_keeps_anything_referenced(self) -> None:
         store = self.store
         used, orphan, fresh = (store.add_asset(PNG) for _ in range(3))
