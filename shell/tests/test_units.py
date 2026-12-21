@@ -1,4 +1,5 @@
 import json
+import time
 
 import pytest
 
@@ -126,3 +127,78 @@ def test_commit_errors_that_only_point_at_raw_files_are_not_sent_to_the_model():
     assert _only_raw_errors(raw)
     assert not _only_raw_errors(raw + "\n[錯誤] wiki/uart/baud.md：缺少 summary")
     assert not _only_raw_errors("commit 完成")
+
+
+def _docx_with_picture(tmp_path, name="guide.docx"):
+    """轉檔工具附的範例 docx，裡面的圖換成夠大的（太小的圖精準方式不會請模型看）。"""
+    import io
+    import zipfile
+
+    from PIL import Image
+
+    from deska import paths
+
+    sample = paths.tomd_dir() / "tests" / "samples" / "driver_guide_demo.docx"
+    buffer = io.BytesIO()
+    Image.new("RGB", (64, 64), "navy").save(buffer, "PNG")
+    target = tmp_path / name
+    with zipfile.ZipFile(sample) as source, zipfile.ZipFile(target, "w") as out:
+        for item in source.infolist():
+            out.writestr(item, buffer.getvalue() if item.filename.startswith("word/media/") else source.read(item.filename))
+    return target
+
+
+def test_precise_conversion_uses_deska_model_settings_reports_progress_and_can_stop(tmp_path):
+    """精準方式請模型看圖：用設定頁的模型設定與 Deska 自己的連線方式，看得到進度，可以中途停下；停下後再做不用重問已經看過的圖。"""
+    import threading
+
+    from fake_note_model import FakeOpenAI
+
+    from deska import converter
+    from deska.settings import ModelSettings
+
+    document = _docx_with_picture(tmp_path)
+    fake = FakeOpenAI(lambda body: {"reasoning": "看一下這張圖", "content": "類型：方塊圖\n摘要：驅動程式的架構"})
+    model = ModelSettings(base_url=fake.url, model="vision-m", api_key="k", api_key_header="api-key", reasoning_effort="Low", max_output_tokens=4321)
+    steps, activity = [], []
+    control = converter.Control(progress=steps.append, activity=activity.append)
+    try:
+        prepared = converter.prepare(converter.scan([str(document)]), tmp_path / "work", "precise", model, control)
+        assert prepared.sources == ["guide.md"] and not prepared.failed, prepared.messages
+        text = (prepared.folder / "guide.md").read_text(encoding="utf-8")
+        assert "[AI 描述，請對照原圖]" in text and "驅動程式的架構" in text
+        request = fake.requests[0]
+        assert request["headers"]["api-key"] == "k" and request["body"]["model"] == "vision-m"
+        assert request["body"]["reasoning_effort"] == "low" and request["body"]["max_tokens"] == 4321 and request["body"]["stream"] is True
+        assert steps == ["轉檔 1/1：guide.docx（精準方式，會請模型看圖）"]
+        assert activity[0] == "請模型看第 1 張圖" and any("思考 6 字" in line for line in activity), activity
+        assets = prepared.folder / "guide_assets"
+        assert sorted(path.suffix for path in assets.iterdir()) == [".png"], "模型的紀錄檔不能跟著進知識庫"
+        assert not any("無法轉成 PNG" in line for line in prepared.messages), prepared.messages
+
+        # 再做一次（停止後繼續、重試）：看過的圖不用再問模型。
+        asked = len(fake.requests)
+        again = converter.prepare(converter.scan([str(document)]), tmp_path / "work", "precise", model, converter.Control())
+        assert len(fake.requests) == asked and "驅動程式的架構" in (again.folder / "guide.md").read_text(encoding="utf-8")
+    finally:
+        fake.close()
+
+    # 模型一直不回的時候按停止：馬上停，不是等它逾時。
+    slow = FakeOpenAI(lambda body: {"stall": 6})
+    control = converter.Control()
+    threading.Timer(0.5, control.cancel.stop).start()
+    started = time.monotonic()
+    try:
+        with pytest.raises(converter.ConversionStopped):
+            converter.prepare(converter.scan([str(document)]), tmp_path / "work2", "precise", ModelSettings(base_url=slow.url, model="m", api_key="k"), control)
+        assert time.monotonic() - started < 4
+    finally:
+        threading.Thread(target=slow.close, daemon=True).start()
+
+    # 一個檔案轉完才輪到下一個：這時候發現要停就不再往下做。
+    control = converter.Control()
+    control.progress = lambda step: control.cancel.stop() if step.startswith("轉檔 1/2") else None
+    second = _docx_with_picture(tmp_path, "second.docx")
+    with pytest.raises(converter.ConversionStopped):
+        converter.prepare(converter.scan([str(document), str(second)]), tmp_path / "work3", "fast", ModelSettings(), control)
+    assert not (tmp_path / "work3" / "converted" / "2").exists()

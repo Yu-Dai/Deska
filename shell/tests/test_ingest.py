@@ -1889,3 +1889,36 @@ def test_commit_blocked_by_a_file_in_raw_is_reported_without_asking_the_model_to
     assert "沒有交給模型修正" in item["error"] and "img-001.emf" in item["error"], item["error"]
     tasks = [first_user_text(request["body"]) for request in fake.requests]
     assert all(is_author(task) for task in tasks), f"不應該另開修正的對話：{[task[:30] for task in tasks]}"
+
+
+def test_precise_conversion_shows_progress_and_stops_at_once(lab, tmp_path):
+    """精準轉檔在等模型看圖時：看得到進度，按停止馬上停，不用等模型。"""
+    from fake_note_model import FakeOpenAI as PlainModel
+    from test_units import _docx_with_picture
+
+    kb_root, _, _ = lab
+    document = _docx_with_picture(tmp_path)
+    slow = PlainModel(lambda body: {"stall": 8})
+    settings = apply_update(Settings(), {"model": {"base_url": slow.url, "model": "fake", "api_key": "k"}})
+    manager = IngestManager(lambda: settings, lambda job: None)
+    try:
+        job = manager.submit([str(document)], str(kb_root), "precise")
+
+        def shown():
+            return next(item for item in manager.jobs() if item["id"] == job.id)
+
+        pause = threading.Event()
+        for _ in range(100):
+            if "請模型看第 1 張圖" in shown()["activity"]:
+                break
+            pause.wait(0.1)
+        current = shown()
+        assert current["state"] == "converting" and current["step"] == "轉檔 1/1：guide.docx（精準方式，會請模型看圖）", current
+        assert "請模型看第 1 張圖" in current["activity"]
+        started = time.monotonic()
+        assert manager.stop(job.id)[0]
+        assert wait_for(manager, job.id)["state"] == STATE_STOPPED
+        assert time.monotonic() - started < 4, "停止要立刻生效，不是等模型逾時"
+    finally:
+        manager.stop_all()
+        threading.Thread(target=slow.close, daemon=True).start()

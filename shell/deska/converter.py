@@ -8,7 +8,9 @@
 """
 from __future__ import annotations
 
+import base64
 import contextlib
+import hashlib
 import importlib
 import io
 import json
@@ -20,8 +22,10 @@ import sys
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, Callable
 
 from . import paths
+from .notes import modelclient
 from .settings import ModelSettings
 
 log = logging.getLogger(__name__)
@@ -57,6 +61,22 @@ class Prepared:
     failed: list[str] = field(default_factory=list)
     # 每份來源的原始檔在哪裡（來源名稱 → 完整路徑）。知識庫只存轉檔後的檔案，這個給「查看來源」顯示用。
     origins: dict[str, str] = field(default_factory=dict)
+
+
+class ConversionStopped(BaseException):
+    """使用者按了停止。繼承 BaseException：轉檔工具會接住一般的例外繼續做下一張圖，這個要直接穿出去。"""
+
+
+@dataclass
+class Control:
+    """轉檔期間讓呼叫的人知道進度、中途停下。兩個回報函式都必須立刻返回。"""
+    progress: Callable[[str], None] = lambda step: None    # 換了一個檔案
+    activity: Callable[[str], None] = lambda text: None    # 同一個檔案裡的小進度（請模型看第幾張圖、模型在做什麼）
+    cancel: modelclient.Cancel = field(default_factory=modelclient.Cancel)
+
+    def check(self) -> None:
+        if self.cancel.stopped:
+            raise ConversionStopped()
 
 
 def _is_text(path: Path) -> bool:
@@ -126,17 +146,63 @@ def tomd_available() -> tuple[bool, str]:
     return False, f"找不到轉檔工具（to-markdown）。預期位置：{paths.tomd_dir()}。開發環境請確認倉庫裡的 packages/to-markdown 資料夾還在"
 
 
-def _run_tomd(arguments: list[str], api_key: str) -> tuple[int, str]:
+_STAGE_TEXT = {"waiting": "等模型開始回應", "thinking": "模型思考中", "replying": "模型正在寫", "retrying": "重新送出"}
+
+
+def _vision_client(vision: Any, model: ModelSettings, control: Control) -> type:
+    """精準方式請模型看圖時，改用 Deska 自己連模型的方式（notes.modelclient），不用轉檔工具內建的那一個。
+    這樣和問答、入庫、整理筆記用的是同一份模型設定：思考程度、最大輸出長度、等待秒數都照設定頁，
+    不經過系統的代理伺服器，回應用串流讀（看得到模型在做什麼），而且可以中途停下。"""
+
+    class Client(vision.Client):
+        def __init__(self, config: dict[str, Any]) -> None:
+            super().__init__(config)
+            self._asked = 0
+
+        def ask(self, prompt: str, data: bytes, mime: str) -> str:
+            control.check()
+            self._asked += 1
+            head = f"請模型看第 {self._asked} 張圖"
+            control.activity(head)
+            data, mime = vision._shrink(data, mime, self.max_side)
+            picture = {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"}}
+
+            def report(activity: dict[str, Any]) -> None:
+                parts = [_STAGE_TEXT.get(activity.get("stage", ""), "")]
+                if activity.get("thinking"):
+                    parts.append(f"思考 {activity['thinking']} 字")
+                if activity.get("reply"):
+                    parts.append(f"已寫 {activity['reply']} 字")
+                control.activity(f"{head}（{'、'.join(part for part in parts if part)}）")
+
+            try:
+                return modelclient.chat(model, [{"role": "user", "content": [{"type": "text", "text": prompt}, picture]}],
+                                        on_activity=report, cancel=control.cancel)
+            except modelclient.Cancelled:
+                raise ConversionStopped() from None
+            except modelclient.ModelError as err:
+                # 轉檔工具認得這種錯誤：這張圖記成警告，繼續下一張；連續幾張都失敗才不再問。
+                raise vision.VisionError(str(err)) from err
+
+    return Client
+
+
+def _run_tomd(arguments: list[str], api_key: str, model: ModelSettings | None = None, control: Control | None = None) -> tuple[int, str]:
     """在同一個行程內執行 to-markdown 的進入點（打包後沒有獨立的 python 可以呼叫）。
-    它用 sys.argv 讀參數、用 print 回報，所以執行期間要獨佔這兩樣東西。"""
+    它用 sys.argv 讀參數、用 print 回報，所以執行期間要獨佔這兩樣東西。
+    給了 model 與 control 時，請模型看圖的部分換成 Deska 自己的連線方式（見 _vision_client）。"""
     scripts = str(paths.tomd_dir() / "scripts")
     output = io.StringIO()
     with _tomd_lock:
         saved_argv, saved_key = sys.argv, os.environ.get("TOMD_API_KEY")
         if scripts not in sys.path:
             sys.path.insert(0, scripts)
+        vision = original_client = None
         try:
             module = importlib.import_module("to_markdown")
+            if model is not None and control is not None:
+                vision = module.vision
+                original_client, vision.Client = vision.Client, _vision_client(vision, model, control)
             sys.argv = ["to_markdown.py", *arguments]
             if api_key:
                 os.environ["TOMD_API_KEY"] = api_key
@@ -148,6 +214,8 @@ def _run_tomd(arguments: list[str], api_key: str) -> tuple[int, str]:
         except Exception as err:  # noqa: BLE001 - 轉檔工具的任何錯誤都要變成給使用者看的訊息
             return 1, f"{output.getvalue()}\n[失敗] 轉檔工具發生錯誤：{err!r}"
         finally:
+            if vision is not None:
+                vision.Client = original_client
             sys.argv = saved_argv
             if saved_key is None:
                 os.environ.pop("TOMD_API_KEY", None)
@@ -186,8 +254,13 @@ def _unique_name(folder: Path, name: str) -> str:
     return candidate
 
 
-def prepare(items: list[Item], work_dir: Path, mode: str, model: ModelSettings) -> Prepared:
-    """把一批檔案準備到 work_dir/raw。轉檔失敗的檔案列在 failed，其他檔案照常進行。"""
+_VISION_CACHE = "vision_cache.json"   # 轉檔工具放在圖片資料夾裡的紀錄：哪張圖模型已經描述過、寫了什麼
+
+
+def prepare(items: list[Item], work_dir: Path, mode: str, model: ModelSettings, control: Control | None = None) -> Prepared:
+    """把一批檔案準備到 work_dir/raw。轉檔失敗的檔案列在 failed，其他檔案照常進行。
+    要轉檔的檔案一個一個轉：每換一個檔案回報一次進度，也在這時候看使用者有沒有按停止（丟出 ConversionStopped）。"""
+    control = control or Control()
     out = work_dir / "raw"
     if out.exists():
         shutil.rmtree(out)
@@ -222,34 +295,56 @@ def prepare(items: list[Item], work_dir: Path, mode: str, model: ModelSettings) 
     converted = work_dir / "converted"
     if converted.exists():
         shutil.rmtree(converted)
-    arguments = [*(str(item.source) for item in to_convert), "-o", str(converted), "--mode", mode]
-    api_key = ""
-    if mode == MODE_PRECISE:
-        arguments += ["--config", str(_vision_config(model, work_dir))]
-        api_key = model.api_key
+    precise = mode == MODE_PRECISE
+    if precise:
+        config, api_key = _vision_config(model, work_dir), model.api_key or "-"   # 轉檔工具要求有金鑰才肯開始；實際連線用的是設定頁的
     else:
         # 快速方式不需要設定檔；給一個空的，避免讀到技能資料夾裡使用者自己的 config.json。
-        empty = work_dir / "tomd-config.json"
-        empty.write_text("{}", encoding="utf-8")
-        arguments += ["--config", str(empty)]
-    _, log = _run_tomd(arguments, api_key)
-    prepared.messages += [line for line in log.splitlines() if line.strip()]
+        config, api_key = work_dir / "tomd-config.json", ""
+        config.write_text("{}", encoding="utf-8")
+    # 模型描述過的圖記在這裡，留在工作區：停止後再繼續、或重試時，同一張圖不用再問一次。
+    cache_dir = work_dir / "vision-cache"
 
-    for item in to_convert:
-        produced = converted / f"{item.source.stem}.md"
+    for number, item in enumerate(to_convert, start=1):
+        control.check()
+        control.progress(f"轉檔 {number}/{len(to_convert)}：{item.source.name}" + ("（精準方式，會請模型看圖）" if precise else ""))
+        target = converted / str(number)
+        stem = item.source.stem
+        saved = cache_dir / (hashlib.sha1(str(item.source).encode("utf-8")).hexdigest() + ".json")
+        if precise and saved.is_file():
+            (target / f"{stem}_assets").mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(saved, target / f"{stem}_assets" / _VISION_CACHE)
+        try:
+            _, log = _run_tomd([str(item.source), "-o", str(target), "--mode", mode, "--config", str(config)], api_key,
+                               model if precise else None, control if precise else None)
+        finally:
+            # 這個檔不是圖片，不能跟著進知識庫；被停下來時也要收好。
+            cache = target / f"{stem}_assets" / _VISION_CACHE
+            if cache.is_file():
+                cache_dir.mkdir(exist_ok=True)
+                shutil.move(str(cache), saved)
+        # 最後一行是整批的統計（完成幾個、輸出資料夾），一個檔一行沒有意義。
+        prepared.messages += [line for line in log.splitlines() if line.strip() and "輸出資料夾：" not in line]
+
+        produced = target / f"{stem}.md"
         if not produced.exists():
             prepared.failed.append(item.source.name)
             continue
         folder = Path(item.rel).parent if item.rel else Path()
         name = _unique_name(out, (folder / produced.name).as_posix())
         (out / name).parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(produced), out / name)
-        assets = converted / f"{item.source.stem}_assets"
-        if assets.is_dir():
+        assets = target / f"{stem}_assets"
+        if assets.is_dir() and any(assets.iterdir()):
             # 圖片資料夾要和 .md 放在一起，kb ingest start 會把它搬到 assets/ 並改好路徑。
-            shutil.move(str(assets), (out / name).parent / assets.name)
+            # 同一個資料夾裡有同名不同格式的檔案時 .md 會加上編號，圖片資料夾跟著改名，文件裡的引用一起改。
+            placed = (out / name).with_name(Path(name).stem + "_assets")
+            if placed.name != assets.name:
+                produced.write_text(produced.read_text(encoding="utf-8").replace(f"({assets.name}/", f"({placed.name}/"), encoding="utf-8")
+            shutil.move(str(assets), placed)
+        shutil.move(str(produced), out / name)
         prepared.sources.append(name)
         prepared.origins[name] = str(item.source)
+    control.check()
     # 轉檔產生的圖片與資料夾裡帶進來的圖片，都在這裡一起檢查格式與大小。
     prepared.messages += usable_images(out)
     prepared.messages += shrink_images(out)

@@ -280,6 +280,7 @@ class IngestManager:
         self._retry_counter = 0
         self._last_session: dict[str, tuple[str, int]] = {}
         self._dirty: set[str] = set()
+        self._converting: dict[str, converter.Control] = {}   # 正在轉檔的工作：停止時要能中斷正在等模型的那一張圖
         self._ticker_stop = threading.Event()
         threading.Thread(target=self._progress_ticker, name="deska-ingest-progress", daemon=True).start()
         self._stop_requests: set[str] = set()
@@ -473,6 +474,10 @@ class IngestManager:
             else:
                 self._stop_requests.add(job_id)
                 job.step = "正在停止"
+        # 還在轉檔：正在等模型看圖就立刻中斷；正在用程式抽取內容的那一個檔案做完就停。
+        control = self._converting.get(job_id)
+        if control is not None:
+            control.cancel.stop()
         # 直接結束這筆工作的所有入庫服務，正在等模型的那一步會立刻中斷。
         for service in list(self._services.get(job_id, [])):
             service.stop()
@@ -580,6 +585,8 @@ class IngestManager:
         """Deska 結束時呼叫。進行中的工作下次啟動時會以「已停止」出現。"""
         self._stopping = True
         self._ticker_stop.set()
+        for control in list(self._converting.values()):
+            control.cancel.stop()
         for services in list(self._services.values()):
             for service in list(services):
                 service.stop()
@@ -761,6 +768,11 @@ class IngestManager:
         if requested or self._stopping:
             raise _Stopped()
 
+    def _convert_activity(self, job: Job, text: str) -> None:
+        # 讀取模型輸出的迴圈呼叫的：只記下來，由每秒一次的那條執行緒通知介面。
+        job.activity = text
+        self._dirty.add(job.id)
+
     def _progress(self, job: Job, step: str, state: str | None = None) -> None:
         job.step = step
         job.step_started_at = time.time()
@@ -812,7 +824,17 @@ class IngestManager:
 
         if not job.prepared:
             self._progress(job, "檢查檔案並轉檔", STATE_CONVERTING)
-            prepared = converter.prepare(converter.scan(job.inputs), work_dir, job.mode, settings.model)
+            control = converter.Control(progress=lambda step: self._progress(job, step, STATE_CONVERTING),
+                                        activity=lambda text: self._convert_activity(job, text))
+            with self._lock:
+                self._converting[job.id] = control
+            try:
+                prepared = converter.prepare(converter.scan(job.inputs), work_dir, job.mode, settings.model, control)
+            except converter.ConversionStopped:
+                raise _Stopped() from None
+            finally:
+                with self._lock:
+                    self._converting.pop(job.id, None)
             job.messages = prepared.messages
             finished = {item.name for item in job.sources if item.ok}
             job.pending = [name for name in prepared.sources if name not in finished]
@@ -2222,7 +2244,7 @@ class IngestManager:
             for job_id in list(self._dirty):
                 self._dirty.discard(job_id)
                 job = self._get(job_id)
-                if job is not None and job.state == STATE_WORKING:
+                if job is not None and job.state in (STATE_WORKING, STATE_CONVERTING):
                     self._tell(job)
 
 
