@@ -405,6 +405,27 @@ const server = http.createServer((req, res) => {
   if (!(await a.locator('#jobs .panel').first().innerText()).includes('還有 1 份在等')) problems.push('沒有顯示還有幾份在等');
   await a.locator('.job-workers').first().scrollIntoViewIfNeeded();
   await a.screenshot({ path: path.join(out, 'addkb-working.png') });
+  // 精準轉檔請模型看圖：整體完成幾張，加上正在看的每一張各一列（哪張圖、思考幾字、最新一句）
+  await a.evaluate(() => {
+    const now = Date.now() / 1000;
+    window.__keptAddState = window.__lastAddState;
+    const state = JSON.parse(JSON.stringify(window.__lastAddState));
+    state.jobs = [{ ...state.jobs[state.jobs.length - 1], id: 'j-look', state: 'converting', step: '請模型看圖：共 27 張，同時看 3 張', step_started_at: now - 75, activity: '已完成 4/27 張，正在看 3 張',
+      workers: [
+        { label: 'UserGuide.docx：image7.png', phase: '看圖中', source: '', activity: '', started_at: now - 21, model_state: 'thinking', model_since: now - 18, model_chars: 1240, model_last_at: now, model_tail: '這張是設定畫面的截圖，上面有三個欄位', model_note: '' },
+        { label: 'UserGuide.docx：image8.png', phase: '看圖中', source: '', activity: '', started_at: now - 9, model_state: 'writing', model_since: now - 3, model_chars: 310, model_last_at: now, model_tail: '', model_note: '' },
+        { label: 'Install.pptx：slide-03.png', phase: '看圖中', source: '', activity: '', started_at: now - 4, model_state: 'waiting', model_since: now - 4, model_chars: 0, model_last_at: now, model_tail: '', model_note: '' }] }];
+    window.Deska.emit('add-state', state);
+  });
+  await a.waitForTimeout(1200);
+  const looking = await a.locator('#jobs .panel').first().innerText();
+  for (const expected of ['請模型看圖：共 27 張，同時看 3 張', '最近的動作：已完成 4/27 張', 'UserGuide.docx：image7.png', '模型思考中', '已收到 1,240 字', '設定畫面的截圖', '這張圖已進行']) {
+    if (!looking.includes(expected)) problems.push(`看圖中的畫面少了「${expected}」：` + looking.slice(0, 300));
+  }
+  await a.locator('#jobs .panel').first().scrollIntoViewIfNeeded();
+  await a.screenshot({ path: path.join(out, 'addkb-looking.png') });
+  await a.evaluate(() => window.Deska.emit('add-state', window.__keptAddState));
+  await a.waitForTimeout(200);
   // 進行中可以停止；停止後有繼續與放棄；繼續後顯示排隊的原因
   await a.locator('#jobs .panel').first().locator('text=停止').click(); await a.waitForTimeout(300);
   const stopped = await a.locator('#jobs .panel').first().innerText();

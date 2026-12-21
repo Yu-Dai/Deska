@@ -11,10 +11,11 @@ import time
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import __version__, autostart, catalog, contextmenu, converter, ingest, kbmanager, links, packmap, paths, removal, sourcelist
+from . import __version__, autostart, catalog, contextmenu, converter, ingest, kbmanager, links, nothink, packmap, paths, removal, sourcelist
 from . import settings as settings_module
 from .client import ApiError
 from .modeltest import test_model
+from .notes.modelclient import ModelError
 from .notes.core import WINDOWS as NOTE_WINDOWS, NotesCore
 from .service import AgentService, ServiceError
 from .settings import AFTER_SEND_ORB, AFTER_SEND_STAY, Settings
@@ -612,6 +613,12 @@ class ShellCore:
     def test_model(self, update: dict[str, Any]) -> dict[str, Any]:
         candidate = settings_module.apply_update(self.settings, update if isinstance(update, dict) else {})
         ok, message = test_model(candidate.model)
+        if ok:
+            # 順便試出這個端點怎麼關掉思考（精準轉檔看圖時用），之後轉檔就不用再試。
+            try:
+                message += nothink.describe(nothink.detect(candidate.model))
+            except ModelError as err:
+                message += f"（還沒辦法確認怎麼關掉模型的思考：{err}）"
         return {"ok": ok, "message": message}
 
     def _restart_service(self) -> None:

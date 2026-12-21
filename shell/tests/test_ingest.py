@@ -15,7 +15,7 @@ import pytest
 from conftest import llm_wiki_dir
 from fake_openai import FakeOpenAI
 
-from deska import ingest, kbmanager, paths
+from deska import ingest, kbmanager, nothink, paths
 from deska.ingest import STATE_DISCARDED, STATE_FAILED, STATE_MERGED, STATE_QUEUED, STATE_READY, STATE_STOPPED, STATE_WORKING, IngestError, IngestManager
 from deska.settings import Settings, apply_update
 
@@ -1900,6 +1900,7 @@ def test_precise_conversion_shows_progress_and_stops_at_once(lab, tmp_path):
     document = _docx_with_picture(tmp_path)
     slow = PlainModel(lambda body: {"stall": 8})
     settings = apply_update(Settings(), {"model": {"base_url": slow.url, "model": "fake", "api_key": "k"}})
+    nothink._remember(settings.model, nothink.NOT_NEEDED)
     manager = IngestManager(lambda: settings, lambda job: None)
     try:
         job = manager.submit([str(document)], str(kb_root), "precise")
@@ -1915,9 +1916,12 @@ def test_precise_conversion_shows_progress_and_stops_at_once(lab, tmp_path):
         current = shown()
         assert current["state"] == "converting" and current["step"] == "請模型看圖：共 1 張，同時看 1 張", current
         assert current["activity"].startswith("已完成 0/1 張，正在看 1 張"), current
+        # 正在看的那張圖有自己的一列：看得出是哪一張、等了多久
+        assert [(row["label"].split("：")[0], row["phase"], row["model_state"]) for row in current["workers"]] == [("guide.docx", "看圖中", "waiting")], current
         started = time.monotonic()
         assert manager.stop(job.id)[0]
-        assert wait_for(manager, job.id)["state"] == STATE_STOPPED
+        stopped = wait_for(manager, job.id)
+        assert stopped["state"] == STATE_STOPPED and stopped["workers"] == []
         assert time.monotonic() - started < 4, "停止要立刻生效，不是等模型逾時"
     finally:
         manager.stop_all()

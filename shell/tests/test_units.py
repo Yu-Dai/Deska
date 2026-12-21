@@ -154,14 +154,15 @@ def test_precise_conversion_uses_deska_model_settings_reports_progress_and_can_s
 
     from fake_note_model import FakeOpenAI
 
-    from deska import converter
+    from deska import converter, nothink
     from deska.settings import ModelSettings
 
     document = _docx_with_picture(tmp_path)
     fake = FakeOpenAI(lambda body: {"reasoning": "看一下這張圖", "content": "類型：方塊圖\n摘要：驅動程式的架構"})
     model = ModelSettings(base_url=fake.url, model="vision-m", api_key="k", api_key_header="api-key", reasoning_effort="Low", max_output_tokens=4321)
-    steps, activity = [], []
-    control = converter.Control(progress=steps.append, activity=activity.append)
+    steps, activity, rows = [], [], []
+    control = converter.Control(progress=steps.append, activity=activity.append, pictures=rows.append)
+    nothink._remember(model, "chat_template_kwargs")   # 這個端點怎麼關掉思考已經試過（試的過程另外有測試）
     try:
         prepared = converter.prepare(converter.scan([str(document)]), tmp_path / "work", "precise", model, control)
         assert prepared.sources == ["guide.md"] and not prepared.failed, prepared.messages
@@ -169,9 +170,16 @@ def test_precise_conversion_uses_deska_model_settings_reports_progress_and_can_s
         assert "[AI 描述，請對照原圖]" in text and "驅動程式的架構" in text
         request = fake.requests[0]
         assert request["headers"]["api-key"] == "k" and request["body"]["model"] == "vision-m"
-        assert request["body"]["reasoning_effort"] == "low" and request["body"]["max_tokens"] == 4321 and request["body"]["stream"] is True
+        assert request["body"]["reasoning_effort"] == "low" and request["body"]["stream"] is True
+        # 看圖和其他用途不同：關掉思考，每張圖有自己的輸出上限（不沿用設定頁的最大輸出長度）
+        assert request["body"]["max_tokens"] == converter.VISION_MAX_TOKENS == 6000 and request["body"]["chat_template_kwargs"] == {"enable_thinking": False}
         assert steps == ["抽取內容 1/1：guide.docx", "請模型看圖：共 1 張，同時看 1 張"]
-        assert activity[0] == "已完成 0/1 張" and "已完成 0/1 張，正在看 1 張（模型思考中）" in activity and activity[-1] == "已完成 1/1 張", activity
+        assert activity[0] == "已完成 0/1 張" and "已完成 0/1 張，正在看 1 張" in activity and activity[-1] == "已完成 1/1 張", activity
+        # 正在看的每一張圖各一列：哪個檔的哪張圖、模型在思考還是在寫、思考了幾個字、最新的一句
+        thinking = next(row[0] for row in rows if row and row[0]["model_state"] == "thinking")
+        assert thinking["label"].startswith("guide.docx：") and thinking["label"].endswith(".png") and thinking["phase"] == "看圖中", thinking
+        assert thinking["model_chars"] == 6 and thinking["model_tail"] == "看一下這張圖" and thinking["started_at"] > 0
+        assert any(row and row[0]["model_state"] == "writing" for row in rows) and rows[-1] == []
         assert "[看圖] guide.docx：模型看了 1 張圖" in prepared.messages, prepared.messages
         assert "mode: precise" in text
         assets = prepared.folder / "guide_assets"
@@ -189,6 +197,7 @@ def test_precise_conversion_uses_deska_model_settings_reports_progress_and_can_s
 
     # 模型一直不回的時候按停止：馬上停，不是等它逾時。
     slow = FakeOpenAI(lambda body: {"stall": 6})
+    nothink._remember(ModelSettings(base_url=slow.url, model="m"), nothink.NOT_NEEDED)
     control = converter.Control()
     threading.Timer(0.5, control.stop).start()
     started = time.monotonic()
@@ -255,7 +264,7 @@ def test_precise_conversion_looks_at_several_pictures_at_once_and_reports_the_to
 
     from fake_note_model import FakeOpenAI
 
-    from deska import converter
+    from deska import converter, nothink
     from deska.settings import ModelSettings
 
     first = _docx_with_pictures(tmp_path, 4, "first.docx")
@@ -273,6 +282,7 @@ def test_precise_conversion_looks_at_several_pictures_at_once_and_reports_the_to
 
     fake = FakeOpenAI(reply)
     model = ModelSettings(base_url=fake.url, model="vision-m", api_key="k")
+    nothink._remember(model, nothink.NOT_NEEDED)
     steps, activity = [], []
     control = converter.Control(progress=steps.append, activity=activity.append)
     try:
@@ -290,6 +300,7 @@ def test_precise_conversion_looks_at_several_pictures_at_once_and_reports_the_to
 
     # 同時在等好幾張的時候按停止：全部一起中斷。
     slow = FakeOpenAI(lambda body: {"stall": 6})
+    nothink._remember(ModelSettings(base_url=slow.url, model="m"), nothink.NOT_NEEDED)
     control = converter.Control()
     threading.Timer(0.6, control.stop).start()
     started = time.monotonic()
@@ -310,7 +321,7 @@ def test_pictures_in_formats_the_model_cannot_read_become_png_before_it_looks(tm
     from fake_note_model import FakeOpenAI
     from PIL import Image
 
-    from deska import converter, paths
+    from deska import converter, nothink, paths
     from deska.settings import ModelSettings
 
     sample = paths.tomd_dir() / "tests" / "samples" / "driver_guide_demo.docx"
@@ -331,6 +342,7 @@ def test_pictures_in_formats_the_model_cannot_read_become_png_before_it_looks(tm
                 data = data.replace(b"</Types>", b'<Default Extension="tiff" ContentType="image/tiff"/></Types>')
             out.writestr(item.filename, data)
     fake = FakeOpenAI(lambda body: {"content": "類型：照片\n摘要：一張圖"})
+    nothink._remember(ModelSettings(base_url=fake.url, model="m"), nothink.NOT_NEEDED)
     try:
         prepared = converter.prepare(converter.scan([str(target)]), tmp_path / "work", "precise", ModelSettings(base_url=fake.url, model="m", api_key="k"))
         assert not prepared.failed, prepared.messages
@@ -340,3 +352,67 @@ def test_pictures_in_formats_the_model_cannot_read_become_png_before_it_looks(tm
         assert "[AI 描述，請對照原圖]" in (prepared.folder / "old.md").read_text(encoding="utf-8")
     finally:
         fake.close()
+
+
+def test_how_to_turn_thinking_off_is_found_once_and_a_runaway_picture_is_cut_short(tmp_path):
+    """看圖不需要模型思考。各家端點關掉思考的寫法不同：實際試出這個端點認哪一種，記下來只試一次；
+    關不掉時照實說。每張圖有輸出上限，模型繞圈思考把額度用光時，那張圖記成沒有描述並說明原因。"""
+    from fake_note_model import FakeOpenAI
+
+    from deska import converter, nothink
+    from deska.notes import modelclient
+    from deska.settings import ModelSettings
+
+    def gateway(body):
+        if "chat_template_kwargs" in body:
+            return {"status": 400, "body": "unknown field"}       # 這個端點不認這種寫法
+        if body.get("enable_thinking") is False:
+            return {"content": "391"}                              # 認這一種：不思考了
+        return {"reasoning": "先算 17 乘以 20", "content": "391"}
+
+    fake = FakeOpenAI(gateway)
+    model = ModelSettings(base_url=fake.url, model="q", api_key="k")
+    steps = []
+    try:
+        assert nothink.known(model) == ""
+        assert nothink.detect(model, on_step=steps.append) == "enable_thinking"
+        assert steps == ["看模型平常會不會思考", "試 chat_template_kwargs.enable_thinking=false", "試 enable_thinking=false"]
+        assert nothink.known(model) == "enable_thinking" and nothink.extra_body("enable_thinking") == {"enable_thinking": False}
+        assert "會關掉模型的思考" in nothink.describe("enable_thinking")
+        assert nothink.known(ModelSettings(base_url=fake.url, model="other")) == "", "換了模型要重新試"
+
+        # 轉檔時已經知道怎麼關：直接用，不再試
+        asked = len(fake.requests)
+        document = _docx_with_picture(tmp_path)
+        prepared = converter.prepare(converter.scan([str(document)]), tmp_path / "work", "precise", model)
+        assert len(fake.requests) == asked + 1 and fake.requests[-1]["body"]["enable_thinking"] is False
+        assert not any("關不掉" in line for line in prepared.messages)
+    finally:
+        fake.close()
+
+    # 本來就不思考的模型；以及怎麼試都關不掉的端點
+    plain = FakeOpenAI(lambda body: "391")
+    stubborn = FakeOpenAI(lambda body: {"reasoning": "想一下", "content": "391" if body["max_tokens"] < 1000 else "", "finish": "stop" if body["max_tokens"] < 1000 else "length"})
+    try:
+        assert nothink.detect(ModelSettings(base_url=plain.url, model="p")) == nothink.NOT_NEEDED and len(plain.requests) == 1
+        model = ModelSettings(base_url=stubborn.url, model="s", api_key="k")
+        steps = []
+        # 沒試過的端點：轉檔時先試一次（看得到這一步），關不掉就照實說；看圖時模型把額度用光，那張圖沒有描述並說明原因
+        prepared = converter.prepare(converter.scan([str(document)]), tmp_path / "work2", "precise", model, converter.Control(progress=steps.append))
+        assert steps[1] == "確認這個端點怎麼關掉模型的思考（同一個模型只做一次）" and steps[2].startswith("請模型看圖：共 1 張")
+        assert nothink.known(model) == nothink.UNSUPPORTED and len(stubborn.requests) == 1 + len(nothink.METHODS) + 1
+        assert any(line.startswith("[提醒] 這個端點關不掉模型的思考") for line in prepared.messages), prepared.messages
+        assert any("模型沒有寫出描述（一張圖的輸出上限是 6000 個 token，其中思考用掉 3 個字）" in line for line in prepared.messages), prepared.messages
+        assert prepared.sources == ["guide.md"] and "[AI 描述" not in (prepared.folder / "guide.md").read_text(encoding="utf-8")
+    finally:
+        plain.close()
+        stubborn.close()
+
+    # 連第一個請求都失敗：什麼都不記，下次再試
+    broken = FakeOpenAI(lambda body: {"status": 500, "body": "down"})
+    try:
+        with pytest.raises(modelclient.ModelError):
+            nothink.detect(ModelSettings(base_url=broken.url, model="b"))
+        assert nothink.known(ModelSettings(base_url=broken.url, model="b")) == ""
+    finally:
+        broken.close()

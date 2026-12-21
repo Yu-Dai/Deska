@@ -214,6 +214,13 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
         : job.state === 'stopped' ? stoppedText : (job.error || job.step);
       step.appendChild(node('span', working ? '' : 'muted', text));
       body.appendChild(step);
+      if (job.state === 'converting' && job.workers.length > 0) {
+        // 請模型看圖：整體完成幾張放在上面，下面是正在看的每一張
+        const overall = node('div', 'activity');
+        overall.dataset.started = String(job.step_started_at || 0);
+        overall.dataset.activity = job.activity || '';
+        body.appendChild(overall);
+      }
       if (working && job.workers.length > 0) {
         // 同時在進行的每一項各一列：在做哪一步、做了多久、模型最近的動作。看得出來還在進行。
         const workers = node('ul', 'job-workers');
@@ -235,7 +242,7 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
           const activity = node('div', 'activity');
           activity.dataset.started = String(worker.started_at || 0);
           activity.dataset.activity = worker.activity || '';
-          activity.dataset.stage = '1';
+          activity.dataset.stage = worker.phase === '看圖中' ? '這張圖' : '這個階段';
           row.appendChild(activity);
           workers.appendChild(row);
         }
@@ -396,7 +403,7 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
       const started = Number(line.dataset.started);
       const elapsed = span(started > 0 ? Math.max(0, Math.floor(clock - started)) : 0);
       line.textContent = line.dataset.stage
-        ? `這個階段已進行 ${elapsed}` + (line.dataset.activity ? `，上一步：${line.dataset.activity}` : '')
+        ? `${line.dataset.stage}已進行 ${elapsed}` + (line.dataset.activity ? `，上一步：${line.dataset.activity}` : '')
         : `這一步已進行 ${elapsed}` + (line.dataset.activity ? `，最近的動作：${line.dataset.activity}` : '');
     }
   }
@@ -406,6 +413,7 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
 
   function render(state) {
     lastState = state;
+    window.__lastAddState = state;   // 介面檢查用
     renderItems(state);
     renderTargets(state);
     renderBundle(state);

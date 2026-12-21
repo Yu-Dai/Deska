@@ -771,6 +771,11 @@ class IngestManager:
         if requested or self._stopping:
             raise _Stopped()
 
+    def _convert_pictures(self, job: Job, rows: list[dict[str, Any]]) -> None:
+        # 同上：正在請模型看的每一張圖。只記下來，不在這裡通知介面。
+        job.workers = rows
+        self._dirty.add(job.id)
+
     def _convert_activity(self, job: Job, text: str) -> None:
         # 讀取模型輸出的迴圈呼叫的：只記下來，由每秒一次的那條執行緒通知介面。
         job.activity = text
@@ -828,7 +833,8 @@ class IngestManager:
         if not job.prepared:
             self._progress(job, "檢查檔案並轉檔", STATE_CONVERTING)
             control = converter.Control(progress=lambda step: self._progress(job, step, STATE_CONVERTING),
-                                        activity=lambda text: self._convert_activity(job, text))
+                                        activity=lambda text: self._convert_activity(job, text),
+                                        pictures=lambda rows: self._convert_pictures(job, rows))
             with self._lock:
                 self._converting[job.id] = control
             try:
@@ -838,6 +844,7 @@ class IngestManager:
             finally:
                 with self._lock:
                     self._converting.pop(job.id, None)
+                job.workers = []
             job.messages = prepared.messages
             finished = {item.name for item in job.sources if item.ok}
             job.pending = [name for name in prepared.sources if name not in finished]

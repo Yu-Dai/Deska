@@ -19,11 +19,12 @@ import re
 import shutil
 import sys
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from . import paths
+from . import nothink, paths
 from .notes import modelclient
 from .settings import ModelSettings
 
@@ -70,9 +71,11 @@ class Control:
     """轉檔期間讓呼叫的人知道進度、中途停下。兩個回報函式都必須立刻返回。"""
 
     def __init__(self, progress: Callable[[str], None] = lambda step: None,
-                 activity: Callable[[str], None] = lambda text: None) -> None:
+                 activity: Callable[[str], None] = lambda text: None,
+                 pictures: Callable[[list[dict[str, Any]]], None] = lambda rows: None) -> None:
         self.progress = progress    # 換了一個階段或一個檔案
         self.activity = activity    # 同一個階段裡的小進度（看完幾張圖、模型在做什麼）
+        self.pictures = pictures    # 正在請模型看的每一張圖：檔名、開始時間、模型此刻在做什麼、最新的輸出
         self.stopped = False
         self._lock = threading.Lock()
         self._requests: set[modelclient.Cancel] = set()   # 正在等模型的請求（同時看好幾張圖時不只一個）
@@ -176,6 +179,11 @@ _STAGE_TEXT = {"waiting": "等模型開始回應", "thinking": "模型思考中"
 VISION_PARALLEL_MAX = 5        # 與轉檔工具的上限相同
 VISION_PARALLEL_DEFAULT = 3
 _VISION_MAX_SIDE = 1600        # 送給模型前，圖片最長邊縮到這個大小以內（與轉檔工具的預設相同）
+# 一張圖的輸出上限（token，含思考）。不沿用設定頁的最大輸出長度：那是給問答與入庫用的，通常很大，
+# 模型看圖時偶爾會繞圈思考，沒有上限就會一路寫到額度用完。實測一張圖連思考最多用到約 2500。
+VISION_MAX_TOKENS = 6000
+_PICTURE_STATES = {"waiting": "waiting", "thinking": "thinking", "replying": "writing", "retrying": "retry"}   # 與入庫畫面用的狀態名稱相同
+_PICTURE_TAIL_CHARS = 160
 
 
 def clamp_parallel(value: Any) -> int:
@@ -195,27 +203,27 @@ def _tomd_module() -> Any:
 class _Watching:
     """精準方式請模型看圖。交給轉檔工具的 vision.run 當作 client 用，可以同時被好幾條執行緒呼叫。
 
-    用的是 Deska 自己連模型的方式（notes.modelclient），和問答、入庫、整理筆記同一份模型設定：
-    思考程度、最大輸出長度、等待秒數都照設定頁，不經過系統的代理伺服器，回應用串流讀，而且可以中途停下。"""
+    用的是 Deska 自己連模型的方式（notes.modelclient），和問答、入庫、整理筆記同一份模型設定，
+    不經過系統的代理伺服器，回應用串流讀，而且可以中途停下。
+    和其他用途不同的兩點：關掉模型的思考（extra，見 nothink），每張圖有自己的輸出上限（VISION_MAX_TOKENS）。"""
 
-    def __init__(self, vision: Any, model: ModelSettings, control: Control, total: int, parallel: int) -> None:
+    def __init__(self, vision: Any, model: ModelSettings, control: Control, total: int, names: dict[str, str], extra: dict[str, Any]) -> None:
         self.model = model.model    # 轉檔工具用模型名稱認快取：換了模型，圖要重新看
         self._vision, self._settings, self._control = vision, model, control
-        self._total, self._parallel = total, parallel
+        self._total, self._names, self._extra = total, names, extra
         self._lock = threading.Lock()
         self._done = 0
-        self._stages: dict[int, str] = {}   # 正在看的每一張：模型目前在做什麼
+        self._rows: dict[int, dict[str, Any]] = {}   # 正在看的每一張（以執行緒區分）
 
     def _show(self) -> None:
         with self._lock:
-            stages = [stage for stage in self._stages.values() if stage]
+            rows = [dict(row) for row in self._rows.values()]
             done = self._done
         text = f"已完成 {done}/{self._total} 張"
-        if stages:
-            counts = {stage: stages.count(stage) for stage in dict.fromkeys(stages)}
-            text += "，正在看 %d 張（%s）" % (len(stages), "、".join(
-                name if len(stages) == 1 else f"{name} {count} 張" for name, count in counts.items()))
+        if rows:
+            text += f"，正在看 {len(rows)} 張"
         self._control.activity(text)
+        self._control.pictures(rows)
 
     def finished(self, done: int, total: int) -> None:
         with self._lock:
@@ -225,34 +233,66 @@ class _Watching:
     def ask(self, prompt: str, data: bytes, mime: str) -> str:
         self._control.check()
         ticket = threading.get_ident()
+        name = self._names.get(hashlib.sha1(data).hexdigest(), "圖片")
         data, mime = self._vision._shrink(data, mime, _VISION_MAX_SIDE)
         picture = {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"}}
+        now = time.time()
+        row = {"label": name, "phase": "看圖中", "source": "", "activity": "", "started_at": now, "model_state": "waiting",
+               "model_since": now, "model_chars": 0, "model_last_at": now, "model_tail": "", "model_note": ""}
 
         def report(activity: dict[str, Any]) -> None:
-            stage = _STAGE_TEXT.get(activity.get("stage", ""), "")
+            # 讀取模型輸出的迴圈呼叫的，模型每吐幾個字就進來一次：只更新數字，換了狀態才整理一次給介面的清單。
+            state = _PICTURE_STATES.get(activity.get("stage", ""), "waiting")
+            moment = time.time()
             with self._lock:
-                changed = self._stages.get(ticket) != stage
-                self._stages[ticket] = stage
-            if changed:
+                switched = row["model_state"] != state
+                if switched:
+                    row.update({"model_state": state, "model_since": moment})
+                row.update({"model_chars": activity.get("thinking" if state == "thinking" else "reply", 0), "model_last_at": moment,
+                            "model_tail": str(activity.get("tail") or "")[-_PICTURE_TAIL_CHARS:], "model_note": str(activity.get("note") or "")})
+            if switched:
                 self._show()
+            else:
+                self._control.pictures([dict(item) for item in list(self._rows.values())])
 
         with self._lock:
-            self._stages[ticket] = _STAGE_TEXT["waiting"]
+            self._rows[ticket] = row
         self._show()
         try:
             with self._control.request() as cancel:
                 return modelclient.chat(self._settings, [{"role": "user", "content": [{"type": "text", "text": prompt}, picture]}],
-                                        on_activity=report, cancel=cancel)
+                                        max_tokens=VISION_MAX_TOKENS, strict=True, extra=self._extra, on_activity=report, cancel=cancel)
         except modelclient.Cancelled:
             raise ConversionStopped() from None
         except modelclient.ModelError as err:
             if self._control.stopped:
                 raise ConversionStopped() from None
-            # 轉檔工具認得這種錯誤：這張圖記成警告，繼續下一張；連續幾張都失敗才不再問。
+            # 轉檔工具認得 VisionError：這張圖記成警告，繼續下一張；連續幾張都失敗才不再問。
+            if isinstance(err, modelclient.Truncated):
+                thought = f"，其中思考用掉 {err.thinking} 個字" if err.thinking else ""
+                what = "沒有寫出描述" if isinstance(err, modelclient.EmptyReply) else "描述沒有寫完"
+                raise self._vision.VisionError(f"模型{what}（一張圖的輸出上限是 {VISION_MAX_TOKENS} 個 token{thought}）") from err
             raise self._vision.VisionError(str(err)) from err
         finally:
             with self._lock:
-                self._stages.pop(ticket, None)
+                self._rows.pop(ticket, None)
+
+
+def _no_thinking(model: ModelSettings, control: Control) -> tuple[dict[str, Any], list[str]]:
+    """看圖時要放進請求、用來關掉思考的欄位，以及要給使用者看的訊息。這個端點沒試過就先試一次（幾個很小的請求）。"""
+    method = nothink.known(model)
+    if not method:
+        control.progress("確認這個端點怎麼關掉模型的思考（同一個模型只做一次）")
+        try:
+            with control.request() as cancel:
+                method = nothink.detect(model, cancel, control.activity)
+        except modelclient.Cancelled:
+            raise ConversionStopped() from None
+        except modelclient.ModelError as err:
+            if control.stopped:
+                raise ConversionStopped() from None
+            return {}, [f"[警告] 沒辦法確認這個端點怎麼關掉模型的思考（{err}），這次看圖沒有關掉思考，下次會再試"]
+    return nothink.extra_body(method), ([f"[提醒] {nothink.describe(nothink.UNSUPPORTED)}"] if method == nothink.UNSUPPORTED else [])
 
 
 def _look_at_pictures(documents: list[tuple[Path, Path, str]], model: ModelSettings, control: Control, parallel: int) -> list[str]:
@@ -268,15 +308,19 @@ def _look_at_pictures(documents: list[tuple[Path, Path, str]], model: ModelSetti
         jobs.append((document, name, job, warnings))
     total = vision.count_pending([job for _, _, job, _ in jobs])
     known = sum(job.stats["ai_cached"] for _, _, job, _ in jobs)
+    messages = []
     if total:
+        extra, messages = _no_thinking(model, control)
+        # 用圖片內容認出是哪一張（轉檔工具問模型時只給內容，不給檔名）
+        names = {target["key"].split(":", 1)[0]: f"{name}：{Path(target['link']).name}" for _, name, job, _ in jobs for target in job.pending}
         parallel = min(clamp_parallel(parallel), total)
         control.progress(f"請模型看圖：共 {total} 張，同時看 {parallel} 張" + (f"（另有 {known} 張之前看過，不用再看）" if known else ""))
-        watching = _Watching(vision, model, control, total, parallel)
+        watching = _Watching(vision, model, control, total, names, extra)
         control.activity(f"已完成 0/{total} 張")
         vision.run([job for _, _, job, _ in jobs], watching, workers=parallel, on_progress=watching.finished,
                    should_stop=lambda: control.stopped)
+        control.pictures([])
         control.check()
-    messages = []
     for document, name, job, warnings in jobs:
         markdown, stats = job.render()
         document.write_text(markdown, encoding="utf-8", newline="\n")

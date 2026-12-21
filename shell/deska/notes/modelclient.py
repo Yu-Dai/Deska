@@ -56,6 +56,18 @@ class Cancelled(ModelError):
     """使用者按了取消。"""
 
 
+class Truncated(ModelError):
+    """輸出被長度上限截斷。thinking 是思考用掉的字數。"""
+
+    def __init__(self, message: str, thinking: int = 0) -> None:
+        super().__init__(message)
+        self.thinking = thinking
+
+
+class EmptyReply(Truncated):
+    """模型有回應，但沒有寫出回覆。"""
+
+
 class Cancel:
     """讓別的執行緒可以中止進行中的請求：關掉連線，正在等資料的那一邊會立刻醒來。"""
 
@@ -219,9 +231,13 @@ def _request(settings: Settings, body: dict[str, Any], timeout: float, serial: i
 
 def chat(settings: Settings, messages: list[dict[str, Any]], *, max_tokens: int | None = None, stream: bool = True,
          timeout: float | None = None, retries: int = RETRY_COUNT, on_activity: Activity | None = None,
-         cancel: Cancel | None = None) -> str:
+         cancel: Cancel | None = None, extra: dict[str, Any] | None = None, strict: bool = False,
+         details: dict[str, Any] | None = None) -> str:
     """送一次對話，回傳模型的回覆（已去掉思考內容）。失敗時丟出 ModelError。
-    on_activity：模型有動靜時呼叫，內容見 Activity；必須立刻返回。cancel：別的執行緒呼叫它的 stop() 可以中止，這裡會丟出 Cancelled。"""
+    on_activity：模型有動靜時呼叫，內容見 Activity；必須立刻返回。cancel：別的執行緒呼叫它的 stop() 可以中止，這裡會丟出 Cancelled。
+    extra：另外放進請求的欄位（例如關掉思考的寫法），同名的蓋掉原本的。
+    strict：自己指定 max_tokens 時，被截斷或沒有回覆通常直接回傳；設成 True 就照樣丟出 Truncated／EmptyReply。
+    details：給了就填入這一次的 thinking（思考字數）、finish（結束原因）、raw（還沒去掉思考標記的內容）。"""
     global _serial  # noqa: PLW0603 - 只是記錄檔裡的流水號
     if not settings.is_configured:
         raise ModelError("還沒設定模型。請到設定頁的「模型」填入模型 URL 與模型名稱。")
@@ -233,6 +249,7 @@ def chat(settings: Settings, messages: list[dict[str, Any]], *, max_tokens: int 
     limit = max_tokens or settings.max_output_tokens
     if limit:
         body["max_tokens"] = limit
+    body.update(extra or {})
     idle = float(timeout or settings.request_timeout_seconds or DEFAULT_REQUEST_TIMEOUT_SECONDS)
     for attempt in range(retries + 1):
         _serial += 1
@@ -250,12 +267,15 @@ def chat(settings: Settings, messages: list[dict[str, Any]], *, max_tokens: int 
                 continue
             raise ModelError(str(err)) from err
         text = strip_think(content)
-        if finish == "length" and not max_tokens:
+        if details is not None:
+            details.update({"thinking": thinking, "finish": finish, "raw": content})
+        checked = strict or not max_tokens
+        if finish == "length" and checked:
             used = f"（思考用掉了 {thinking} 個字）" if thinking else ""
-            raise ModelError(f"模型的輸出被長度上限截斷了，內容不完整{used}。請到設定頁的「模型」調高最大輸出長度或把思考程度調低，或一次整理少一點內容。")
-        if not text and not max_tokens:
+            raise (Truncated if text else EmptyReply)(f"模型的輸出被長度上限截斷了，內容不完整{used}。請到設定頁的「模型」調高最大輸出長度或把思考程度調低，或一次整理少一點內容。", thinking)
+        if not text and checked:
             if thinking:
-                raise ModelError(f"模型思考了 {thinking} 個字，但沒有寫出回覆。請到設定頁的「模型」把思考程度調低或調高最大輸出長度，再試一次。")
-            raise ModelError("模型有回應，但沒有內容。請再試一次；一直發生的話請確認模型名稱。")
+                raise EmptyReply(f"模型思考了 {thinking} 個字，但沒有寫出回覆。請到設定頁的「模型」把思考程度調低或調高最大輸出長度，再試一次。", thinking)
+            raise EmptyReply("模型有回應，但沒有內容。請再試一次；一直發生的話請確認模型名稱。")
         return text
     raise ModelError("模型沒有回應")  # 走不到這裡，只是讓型別檢查知道一定有回傳
