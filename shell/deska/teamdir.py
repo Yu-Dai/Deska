@@ -364,31 +364,6 @@ def compare(candidates: list[dict[str, Any]], repos: list[dict[str, Any]], sketc
     return results
 
 
-def similar(entries: list[dict[str, Any]], name: str, title: str, description: str, category: str) -> list[dict[str, Any]]:
-    """要建立的知識庫和目錄裡哪些看起來是同一類：代號相同、分類相同，或名稱與描述有共同的詞。只比字，不問模型。"""
-    def words(*texts: str) -> set[str]:
-        found: set[str] = set()
-        for text in texts:
-            for token in re.findall(r"[a-z0-9]{3,}|[\u4e00-\u9fff]{2,}", text.lower()):
-                if re.match(r"[a-z0-9]", token):
-                    found.add(token)
-                else:  # 中文沒有空白分詞：拆成兩個字一組
-                    found.update(token[index:index + 2] for index in range(len(token) - 1))
-        return found
-
-    mine = words(name.replace("-", " "), title, description)
-    scored = []
-    for entry in entries:
-        theirs = words(entry.get("name", "").replace("-", " "), entry.get("title", ""), entry.get("description", ""))
-        shared = mine & theirs
-        # 英數的詞（uart、spi）比中文的兩字組更能代表主題，算兩分。
-        score = sum(2 if re.match(r"[a-z0-9]", word) else 1 for word in shared) + (5 if name and entry.get("name") == name.strip() else 0)
-        if score >= 2 or (score >= 1 and category and entry.get("category") == category.strip()):
-            scored.append((score, entry))
-    scored.sort(key=lambda item: -item[0])
-    return [entry for _, entry in scored[:5]]
-
-
 # ---- 提問時：還沒加入的知識庫裡，哪些可能有答案 ----
 
 SUGGEST_MIN_SCORE = 3
@@ -439,7 +414,7 @@ def suggest(entries: list[dict[str, Any]], question: str, limit: int = 2) -> lis
             if score:
                 files.append((score, source["path"]))
         about = " ".join([entry.get("name", ""), entry.get("title", ""), entry.get("description", "")])
-        own = 2 * len(asked & _topic_tokens(about)) + (1 if len(asked_pairs & _bigrams(about)) >= 2 else 0)
+        own = 2 * len(asked & _topic_tokens(about)) + min(len(asked_pairs & _bigrams(about)), 4)
         pages.sort(key=lambda item: -item[0])
         files.sort(key=lambda item: -item[0])
         total = own + (pages[0][0] if pages else 0) + (files[0][0] if files else 0)
@@ -447,3 +422,15 @@ def suggest(entries: list[dict[str, Any]], question: str, limit: int = 2) -> lis
             found.append({"entry": entry, "score": total, "pages": [title for _, title in pages[:3]], "files": [path for _, path in files[:2]]})
     found.sort(key=lambda item: -item["score"])
     return found[:limit]
+
+
+def similar(entries: list[dict[str, Any]], name: str, title: str, description: str) -> list[dict[str, Any]]:
+    """要建立的知識庫和目錄裡哪些看起來是同一類。和提問時用同一套比對：除了名稱與說明，也比每一頁的標題與關鍵字、入庫過的檔名；
+    代號完全相同的一定列出來。回傳的格式和 suggest 一樣。"""
+    usable = [entry for entry in entries if entry.get("ok")]
+    found = suggest(usable, " ".join([name.replace("-", " ").replace("_", " "), title, description]), limit=5)
+    same = next((entry for entry in usable if name.strip() and entry.get("name") == name.strip()), None)
+    if same is not None:
+        found = [next((item for item in found if item["entry"] is same), {"entry": same, "score": 0, "pages": [], "files": []}),
+                 *[item for item in found if item["entry"] is not same]][:5]
+    return found

@@ -103,10 +103,11 @@ def test_similar_knowledge_bases_are_suggested_before_creating(shared):
     root, _ = shared
     directory = teamdir.Directory()
     directory.refresh([str(root)], wait=True)
-    names = lambda **form: [entry["name"] for entry in teamdir.similar(directory.entries(), **form)]  # noqa: E731
-    assert names(name="uart-notes", title="UART 筆記", description="", category="") == ["uart-driver"]
-    assert names(name="fw-update", title="韌體更新", description="觸控 IC 的韌體怎麼更新", category="") == ["touch-fw"]
-    assert names(name="hr-rules", title="請假規定", description="人事相關的規定", category="") == []
+    names = lambda **form: [item["entry"]["name"] for item in teamdir.similar(directory.entries(), **form)]  # noqa: E731
+    assert names(name="uart-notes", title="UART 筆記", description="") == ["uart-driver"]
+    assert names(name="fw-update", title="韌體更新", description="觸控 IC 的韌體怎麼更新") == ["touch-fw"]
+    assert names(name="hr-rules", title="請假規定", description="人事相關的規定") == []
+    assert names(name="touch-fw", title="", description="") == ["touch-fw"]   # 代號相同一定列出來
 
 
 def test_team_roots_are_saved_and_tidied(tmp_path):
@@ -178,6 +179,9 @@ def test_question_points_to_a_knowledge_base_that_is_not_added_yet(tmp_path, mon
     assert [(item["entry"]["name"], item["pages"]) for item in hit] == [("fw-notes", ["鮑率計算"])]
     assert teamdir.suggest(entries, "PMIC 的上電順序是什麼")[0]["pages"] == ["PMIC 上電順序"]
     assert teamdir.suggest(entries, "touch 要怎麼 flash？")[0]["files"] == ["touch_flash_guide.md"]   # 沒有頁面索引時靠檔名
+    # 建立知識庫前的提醒用同一套比對：名稱和說明看不出關係，但那個知識庫有一頁在講這件事
+    alike = teamdir.similar(entries, "baud-notes", "鮑率筆記", "")
+    assert [(item["entry"]["name"], item["pages"]) for item in alike] == [("fw-notes", ["鮑率計算"])]
     assert teamdir.suggest(entries, "今天午餐吃什麼") == [] and teamdir.suggest(entries, "這份 pdf 的 spec 是 v2 嗎") == []
 
     core = ShellCore(FakeUi())

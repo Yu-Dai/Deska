@@ -957,8 +957,9 @@ class ShellCore:
     def kb_similar(self, form: dict[str, Any]) -> dict[str, Any]:
         """要建立的知識庫和團隊目錄裡哪些看起來是同一類。只比字，立刻回來。"""
         text = lambda key: str((form or {}).get(key) or "")  # noqa: E731
-        found = teamdir.similar(self.team.entries(), text("name"), text("title"), text("description"), text("category"))
-        return {"ok": True, "similar": [{key: entry[key] for key in ("path", "name", "title", "description", "owner", "category")} for entry in found]}
+        found = teamdir.similar(self.team.entries(), text("name"), text("title"), text("description"))
+        return {"ok": True, "similar": [{**{key: item["entry"][key] for key in ("path", "name", "title", "description", "owner", "category")},
+                                         "pages": item["pages"], "files": item["files"]} for item in found]}
 
     def team_hints(self, question: str) -> dict[str, Any]:
         """這個問題的答案可能在哪些「還沒加入」的團隊知識庫裡。只比字，立刻回來；沒有設定共享位置就沒有結果。"""

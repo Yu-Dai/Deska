@@ -347,7 +347,7 @@ const server = http.createServer((req, res) => {
   if (!(await s.locator('#c-error-text').innerText()).includes('小寫英數')) problems.push('代號不合格時沒有顯示原因');
   // 建立前提醒：團隊已經有相近的知識庫
   await s.fill('#c-name', 'uart-notes'); await s.waitForTimeout(700);
-  if (!(await s.locator('#c-similar').isVisible()) || !(await s.locator('#c-similar-list').innerText()).includes('DB1 UART 範例知識庫')) problems.push('建立知識庫時沒有提醒團隊已經有相近的');
+  if (!(await s.locator('#c-similar').isVisible()) || !/DB1 UART 範例知識庫[\s\S]*有這些頁面：UART 時序、暫存器總覽/.test(await s.locator('#c-similar-list').innerText())) problems.push('建立知識庫時沒有提醒團隊已經有相近的');
   await s.locator('#c-similar').scrollIntoViewIfNeeded();
   await s.screenshot({ path: path.join(out, 'settings-create-similar.png') });
   await s.fill('#c-name', 'my-notes'); await s.waitForTimeout(100); await s.waitForTimeout(600);

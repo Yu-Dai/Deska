@@ -744,6 +744,9 @@
       for (const entry of result.similar) {
         const row = node('li');
         row.append(node('b', '', entry.title || entry.name), node('span', 'muted', `　${[entry.description, entry.owner ? `擁有者 ${entry.owner}` : ''].filter(Boolean).join('　')}`));
+        // 名稱和說明看不出關係時，說明是哪幾頁、哪份檔案對到的。
+        const why = entry.pages.length > 0 ? `有這些頁面：${entry.pages.join('、')}` : entry.files.length > 0 ? `收過 ${entry.files.join('、')}` : '';
+        if (why) row.appendChild(node('span', 'hint', why));
         list.appendChild(row);
       }
       el('c-similar').hidden = result.similar.length === 0;
