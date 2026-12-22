@@ -33,6 +33,13 @@ const ROOT = path.join(__dirname, '..', '..');
     if (!(await notebook.locator('#firstNote').isVisible()) || !(await notebook.locator('#firstManual').isVisible())) problems.push('第一次使用的說明要有兩個開始的按鈕');
     if (!(await notebook.locator('#btnAsk').isVisible()) || !(await notebook.locator('#btnChat').isVisible())) problems.push('筆記本側邊欄要有「問知識庫」與「開啟對話」');
     await shot(notebook, 'notebook-first-run.png');
+    // 側邊欄底部是一列只有圖示的按鈕，滑鼠移上去才顯示名稱
+    const foot = await notebook.evaluate(() => { const b = [...document.querySelectorAll('.side-foot .iconbtn')].map((x) => x.getBoundingClientRect()); return { count: b.length, oneRow: b.every((r) => Math.abs(r.top - b[0].top) < 1), text: document.querySelector('.side-foot').innerText.trim() }; });
+    if (foot.count !== 4 || !foot.oneRow || foot.text) problems.push('側邊欄底部要是一列四個只有圖示的按鈕：' + JSON.stringify(foot));
+    await notebook.hover('#btnAsk');
+    if (!(await notebook.evaluate(() => getComputedStyle(document.getElementById('btnAsk'), '::after').content)).includes('問知識庫')) problems.push('滑鼠移到圖示上要顯示名稱');
+    await shot(notebook, 'notebook-foot-tip.png');
+    await notebook.mouse.move(600, 300);
     const sticky = await open('sticky', info.base + '/notes/sticky.html', { width: 360, height: 320 });
     await sticky.waitForSelector('.ProseMirror', { timeout: 15000 });
     await sticky.click('.ProseMirror');
