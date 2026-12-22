@@ -1,6 +1,8 @@
 // 轉檔工具的輸出通常是「一個 .md + 一個圖片資料夾」。維護者把整包丟進 raw/ 即可：
 // ingest start 時把 .md 引用到的圖片搬到 assets/<來源檔名>/，並把 .md 內的圖片路徑改寫成 assets/…。
 // 已經是 assets/ 開頭或外部網址的路徑不動，所以重複執行沒有副作用。
+// 用一般連結指到的圖片（轉檔工具的「請看整頁截圖」）也一起搬：頁面一樣會引用它。
+// 同一張圖已經在那個資料夾裡（來源重新轉檔後再處理，圖片編號常常位移）就沿用原本的檔名，不另存一份。
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,6 +11,7 @@ import { fenceMask } from './markdown.js';
 
 const abs = (root, rel) => path.join(root, ...rel.split('/'));
 const MD_IMAGE = /!\[[^\[\]\n]*\]\(\s*(<[^<>\n]*>|[^()\s]*)(?:\s+"[^"]*")?\s*\)/dg;
+const MD_LINK = /(?<!!)\[[^\[\]\n]*\]\(\s*(<[^<>\n]*>|[^()\s]*)(?:\s+"[^"]*")?\s*\)/dg;
 const HTML_IMAGE = /<img\b[^>]*?\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/dgi;
 
 /** 把檔名裡會弄壞 markdown 路徑的字元換成連字號。 */
@@ -38,6 +41,13 @@ function sameContent(a, b) {
   const sa = fs.statSync(a);
   const sb = fs.statSync(b);
   return sa.size === sb.size && fs.readFileSync(a).equals(fs.readFileSync(b));
+}
+
+/** 資料夾裡內容和 file 完全相同、副檔名也相同的檔案名稱；沒有就回傳 null。 */
+function sameFileIn(dir, file, ext) {
+  if (!fs.existsSync(dir)) return null;
+  const names = fs.readdirSync(dir).filter((n) => path.extname(n).toLowerCase() === ext).sort();
+  return names.find((n) => fs.statSync(path.join(dir, n)).isFile() && sameContent(file, path.join(dir, n))) ?? null;
 }
 
 function moveFile(from, to) {
@@ -83,8 +93,15 @@ export function adoptImages(root, source) {
     const ext = path.posix.extname(rel);
     const stem = safeName(path.posix.basename(rel, ext));
     let to = `${folder}/${stem}${ext.toLowerCase()}`;
-    for (let n = 2; taken.has(to) || (fs.existsSync(abs(root, to)) && !sameContent(abs(root, rel), abs(root, to))); n++) {
-      to = `${folder}/${stem}-${n}${ext.toLowerCase()}`;
+    const sameName = fs.existsSync(abs(root, to)) && sameContent(abs(root, rel), abs(root, to));
+    const existing = sameName ? null : sameFileIn(abs(root, folder), abs(root, rel), ext.toLowerCase());
+    if (existing) {
+      // 同一張圖已經在裡面，只是檔名不同：沿用那個檔名，舊頁面的引用也還是對的
+      to = `${folder}/${existing}`;
+    } else {
+      for (let n = 2; taken.has(to) || (fs.existsSync(abs(root, to)) && !sameContent(abs(root, rel), abs(root, to))); n++) {
+        to = `${folder}/${stem}-${n}${ext.toLowerCase()}`;
+      }
     }
     taken.add(to);
     dest.set(rel, to);
@@ -95,14 +112,15 @@ export function adoptImages(root, source) {
     if (mask[i]) continue;
     const blanked = lines[i].replace(/`[^`\n]*`/g, (s) => ' '.repeat(s.length));
     const edits = [];
-    for (const re of [MD_IMAGE, HTML_IMAGE]) {
+    for (const re of [MD_IMAGE, HTML_IMAGE, MD_LINK]) {
       for (const m of blanked.matchAll(re)) {
         const g = m[1] !== undefined ? 1 : m[2] !== undefined ? 2 : 0;
         if (!g) continue;
         const t = resolveTarget(root, source, m[g]);
         if (!t) continue;
         if (!t.exists && !dest.has(t.rel)) {
-          missing.add(m[g]);
+          // 一般連結指到不存在的圖片檔不算缺圖：它不會被當成圖顯示
+          if (re !== MD_LINK) missing.add(m[g]);
           continue;
         }
         edits.push({ start: m.indices[g][0], end: m.indices[g][1], to: destFor(t.rel) });

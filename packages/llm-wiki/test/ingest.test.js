@@ -603,6 +603,38 @@ test('搬圖：不同來源的同名圖片各自一個資料夾；同資料夾�
   assert.equal(fs.existsSync(path.join(root, 'raw', 'img')), false);
 });
 
+test('搬圖：用一般連結指到的圖片（整頁截圖）也一起搬並改寫路徑', () => {
+  const root = newKb();
+  put(root, 'raw/manual.md', '## Page 1\n\n![圖 1-1](manual_assets/img-001.png)\n\n> [此頁請看整頁截圖](manual_assets/page-001.png)\n\n見 [另一份](other.md) 與 [不存在的圖](manual_assets/none.png)\n');
+  put(root, 'raw/manual_assets/img-001.png', PNG);
+  put(root, 'raw/manual_assets/page-001.png', Buffer.concat([PNG, Buffer.from([7])]));
+  const r = ingestStart(root, 'raw/manual.md');
+  assert.equal(r.code, 0, r.text);
+  assert.match(r.text, /已把這份來源引用的 2 張圖片搬到 assets\/manual\//);
+  assert.doesNotMatch(r.text, /找不到檔案/);
+  assert.equal(read(root, 'raw/manual.md'), '## Page 1\n\n![圖 1-1](assets/manual/img-001.png)\n\n> [此頁請看整頁截圖](assets/manual/page-001.png)\n\n見 [另一份](other.md) 與 [不存在的圖](manual_assets/none.png)\n');
+  assert.ok(fs.existsSync(path.join(root, 'assets', 'manual', 'page-001.png')));
+  assert.equal(fs.existsSync(path.join(root, 'raw', 'manual_assets')), false, '搬空的圖片資料夾要移除');
+});
+
+test('搬圖：重新轉檔後圖片編號位移，已經在 assets/ 的同一張圖沿用原本的檔名', () => {
+  const root = newKb();
+  const [a, b, c] = [1, 2, 3].map((n) => Buffer.concat([PNG, Buffer.from([n])]));
+  put(root, 'raw/manual.md', '![](manual_assets/img-001.png) ![](manual_assets/img-002.png)\n');
+  put(root, 'raw/manual_assets/img-001.png', a);
+  put(root, 'raw/manual_assets/img-002.png', b);
+  ingestStart(root, 'raw/manual.md');
+  // 新版在最前面多了一張圖：原本的兩張變成 002、003
+  put(root, 'raw/manual.md', '![](manual_assets/img-001.png) ![](manual_assets/img-002.png) ![](manual_assets/img-003.png)\n');
+  put(root, 'raw/manual_assets/img-001.png', c);
+  put(root, 'raw/manual_assets/img-002.png', a);
+  put(root, 'raw/manual_assets/img-003.png', b);
+  ingestStart(root, 'raw/manual.md');
+  assert.equal(read(root, 'raw/manual.md'), '![](assets/manual/img-001-2.png) ![](assets/manual/img-001.png) ![](assets/manual/img-002.png)\n');
+  assert.deepEqual(fs.readdirSync(path.join(root, 'assets', 'manual')).sort(), ['img-001-2.png', 'img-001.png', 'img-002.png'], '同一張圖不另存一份');
+  assert.ok(fs.readFileSync(path.join(root, 'assets', 'manual', 'img-001.png')).equals(a), '舊頁面引用的檔名內容不變');
+});
+
 test('ingest start：來源有外部網址或公式清單時，交代不能省略', () => {
   const root = newKb();
   put(root, 'raw/release.md', '# release.pdf\n\n## Page 1\n\n請到 [FW3 工具清單](<https://example.com/sites/fw3/Tool list>) 下載。\n');
