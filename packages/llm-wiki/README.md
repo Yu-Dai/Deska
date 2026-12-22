@@ -114,7 +114,7 @@ MCP 只讀不寫。模型只需要給「知識庫代號」與「頁面代號」�
 | --- | --- | --- |
 | `GetWikiInfo` | `kb`、`category`、`offset`（皆可省略） | 不帶參數列出所有知識庫；帶 `kb` 列出頁面目錄，頁數多時先回分類大綱 |
 | `SearchWiki` | `terms` 或 `pattern`、`kb`、`scope`、`context`、`limit`、`offset` | `terms`：關鍵字搜尋，任一命中即算。`pattern`：regex 逐行比對，列出命中的行。`scope` 為 `wiki`（預設）或 `raw` |
-| `ReadWiki` | `kb`、`pages` | 讀取頁面全文，附該頁連到的頁面與來源清單 |
+| `ReadWiki` | `kb`、`pages` | 讀取頁面全文，附該頁連到的頁面與來源清單；別的知識庫有同代號或同標題的頁面時會提醒 |
 | `FetchRaw` | `kb`、`path`、`section`、`start_line`、`end_line` | 讀取原始來源檔的指定章節或行數範圍 |
 | `FetchImage` | `kb`、`path` | 讀取頁面裡的一張圖片，以 MCP 的圖片內容回傳 |
 

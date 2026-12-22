@@ -281,6 +281,35 @@ class ShellCore:
         """這一輪回答讀過的頁面各是什麼時候入庫的，畫面列在回答下面。"""
         return citations.facts(reads)
 
+    def report_error(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """使用者說回答根據的頁面有錯。可以寫的知識庫：把更正存成一份小來源走入庫流程（整理模型改頁面，一樣由使用者確認合併），
+        這樣更正本身有紀錄可查。唯讀的知識庫改不了：告訴使用者擁有者是誰，請他直接找對方。"""
+        name = str(payload.get("kb") or "")
+        note = str(payload.get("note") or "").strip()
+        pages = [str(page) for page in payload.get("pages") or [] if str(page).strip()][:citations.MAX_PAGES]
+        if not note:
+            return {"ok": False, "message": "請寫下哪裡有錯、正確的是什麼"}
+        try:
+            choice = next((item for item in ingest.targets() if item["name"] == name), None)
+        except ingest.IngestError as err:
+            return {"ok": False, "message": str(err)}
+        if choice is None:
+            return {"ok": False, "message": "找不到這個知識庫，可能已經被移除"}
+        if not choice["writable"]:
+            owner = citations.owner_of(name)
+            who = f"擁有者是 {owner}，請直接找他更正" if owner else "請直接找維護這個知識庫的人更正"
+            return {"ok": False, "readonly": True, "message": f"「{choice['title']}」在這台電腦上是唯讀的，不能直接修改。{who}。"}
+        folder = paths.data_dir() / "corrections"
+        folder.mkdir(parents=True, exist_ok=True)
+        source = folder / f"內容更正-{time.strftime('%Y%m%d-%H%M%S')}.md"
+        source.write_text(citations.correction_text(note, pages, str(payload.get("question") or ""), kbmanager.git_identity()["name"]), encoding="utf-8")
+        try:
+            self.ingest.submit([str(source)], choice["target"], converter.MODE_FAST)
+        except ingest.IngestError as err:
+            source.unlink(missing_ok=True)
+            return {"ok": False, "message": str(err)}
+        return {"ok": True, "message": f"已送去更正「{choice['title']}」。整理完成後到「整理進度」看改了什麼，確認才會合併。"}
+
     def reveal_view(self) -> dict[str, Any]:
         """在檔案總管中顯示檢視視窗目前開著的檔案。路徑是開啟時記下來的，不收畫面送來的路徑。"""
         target = getattr(self, "_view_file", None)

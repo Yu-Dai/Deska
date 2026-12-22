@@ -55,6 +55,18 @@ const server = http.createServer((req, res) => {
   if (await page.locator('.msg-sources .status').count() !== 1) problems.push('只有超過一年的那一頁要標「較舊」');
   await page.locator('.msg-sources').scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(out, 'chat-read-pages.png') });
+  // 內容有錯：沒寫內容要擋下；唯讀的知識庫告訴使用者找誰；可以寫的送去更正
+  await page.click('.msg-wrong'); await page.waitForTimeout(100);
+  await page.click('.msg-fix >> text=送出更正'); await page.waitForTimeout(150);
+  if (!(await page.locator('.msg-fix-status').innerText()).includes('請寫下') || !(await page.locator('.msg-fix textarea').isVisible())) problems.push('沒寫更正內容時要擋下並留著表單');
+  await page.fill('.msg-fix textarea', '這個是唯讀的'); await page.click('.msg-fix >> text=送出更正'); await page.waitForTimeout(150);
+  if (!(await page.locator('.msg-fix-status').innerText()).includes('擁有者是 kevin，請直接找他更正') || await page.locator('.msg-fix textarea').count() !== 0) problems.push('唯讀的知識庫要告訴使用者找擁有者');
+  await page.evaluate(() => { document.querySelector('.msg-fix').remove(); document.querySelector('.msg-wrong').hidden = false; });
+  await page.click('.msg-wrong'); await page.fill('.msg-fix textarea', '誤差容許範圍不是 2%，新版規格書改成 3%。');
+  await page.locator('.msg-fix').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(out, 'chat-fix.png') });
+  await page.click('.msg-fix >> text=送出更正'); await page.waitForTimeout(150);
+  if (!(await page.locator('.msg-fix-status').innerText()).includes('已送去更正') || await page.locator('.msg-fix >> text=查看整理進度').count() !== 1) problems.push('送出更正後沒有說明，或沒有「查看整理進度」');
   // 用量環：有回覆之後顯示百分比；超過八成要變色提醒
   const usage = await page.evaluate(() => { const box = document.getElementById('usage'); return { hidden: box.hidden, text: document.getElementById('usage-text').textContent, level: box.dataset.level, tip: box.getAttribute('data-tip') || '' }; });
   if (usage.hidden || usage.text !== '84%' || usage.level !== 'warn' || !usage.tip.includes('還剩 7,160')) problems.push('用量環不對：' + JSON.stringify(usage));

@@ -97,6 +97,9 @@ class Api:
     def page_facts(self, reads: list[dict[str, Any]]) -> list[dict[str, Any]] | dict[str, Any]:
         return self._core.page_facts(reads)
 
+    def report_error(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._core.report_error(payload)
+
     def open_link(self, request: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(request, dict):
             return {"ok": False, "message": "連結格式不正確"}

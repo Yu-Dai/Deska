@@ -189,3 +189,42 @@ def test_question_points_to_a_knowledge_base_that_is_not_added_yet(tmp_path, mon
     assert [hint["name"] for hint in api.team_hints("baud rate 怎麼算")["hints"]] == ["fw-notes"]
     assert kbmanager.add(listed["fw-notes"]["path"]).ok
     assert api.team_hints("baud rate 怎麼算")["hints"] == []   # 已經加入的不用再提醒
+
+
+def test_wrong_content_is_sent_for_correction_or_points_to_the_owner(shared, tmp_path):
+    """可以寫的知識庫：更正存成一份小來源送去入庫。唯讀的：告訴使用者擁有者是誰。"""
+    import shutil
+
+    from conftest import llm_wiki_dir
+    from test_shellcore import FakeUi
+
+    from deska import converter, kbmanager
+    from deska.bridge import Api
+    from deska.shellcore import ShellCore
+
+    wiki = llm_wiki_dir()
+    if wiki is None:
+        pytest.skip("需要 DESKA_LLM_WIKI")
+    root, _ = shared
+    local = tmp_path / "sample-kb"
+    shutil.copytree(wiki / "examples" / "sample-kb", local)
+    for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init"]):
+        subprocess.run(["git", *args], cwd=local, check=True, capture_output=True)
+    assert kbmanager.add(str(local)).ok and kbmanager.add(str(root / "uart-driver.git")).ok
+    core = ShellCore(FakeUi())
+    api = Api(core)
+    sent = []
+    core.ingest.submit = lambda inputs, target, mode, **more: sent.append((inputs, target, mode))
+
+    assert "請寫下" in api.report_error({"kb": "sample-uart", "pages": ["uart/baud-rate"], "note": "  "})["message"]
+    assert not api.report_error({"kb": "no-such-kb", "note": "錯了"})["ok"]
+    readonly = api.report_error({"kb": "uart-driver", "pages": ["uart-driver/notes"], "note": "錯了"})
+    assert not readonly["ok"] and readonly["readonly"] and "擁有者是 amy，請直接找他更正" in readonly["message"] and sent == []
+
+    done = api.report_error({"kb": "sample-uart", "pages": ["uart/baud-rate"], "question": "誤差容許多少？", "note": "不是 2%，新版規格改成 3%。"})
+    assert done["ok"] and "已送去更正「DB1 UART 範例知識庫」" in done["message"], done
+    (inputs, target, mode), = sent
+    assert target == str(local) and mode == converter.MODE_FAST
+    text = Path(inputs[0]).read_text(encoding="utf-8")
+    assert Path(inputs[0]).name.startswith("內容更正-") and "- uart/baud-rate" in text and "不是 2%，新版規格改成 3%。" in text and "誤差容許多少？" in text
+    assert "不要為這份更正另外開新頁面" in text

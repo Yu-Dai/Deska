@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import datetime
+import json
 import time
 from typing import Any
 
@@ -77,3 +78,33 @@ def facts(reads: list[dict[str, Any]], today: datetime.date | None = None) -> di
         if state and state["behind"] > 0:
             notes.append(f"「{kb.title or kb.name}」的共享位置有 {state['behind']} 筆更新還沒取回，這裡讀到的可能不是最新的。到設定頁的知識庫分頁按「更新」。")
     return {"ok": True, "pages": listed, "notes": notes}
+
+
+def owner_of(kb_name: str) -> str:
+    """知識庫的擁有者（kb.json 的 owner）。讀不到就回空字串。"""
+    mounted, _ = kbmanager.list_knowledge_bases()
+    kb = next((item for item in mounted if item.name == kb_name), None)
+    if kb is None:
+        return ""
+    text = links.read_text(links.Match(kb=kb.name, title=kb.title, kind=kb.kind, root=kb.target, path="kb.json"))
+    try:
+        return str(json.loads(text or "{}").get("owner") or "")
+    except ValueError:
+        return ""
+
+
+def correction_text(note: str, pages: list[str], question: str, author: str, today: datetime.date | None = None) -> str:
+    """使用者對回答的更正，寫成一份可以入庫的來源。開頭那段是給整理模型看的：這不是新主題，是要改現有的頁面。"""
+    today = today or datetime.date.today()
+    lines = [
+        "# 內容更正", "",
+        "> 這份文件是使用者對知識庫現有內容的更正，不是新的主題。整理時請修改下面「有錯的頁面」裡對應的內容，把錯的改成正確的，"
+        "並把這份文件加進那些頁面的來源；不要為這份更正另外開新頁面。先搜尋知識庫，其他頁面如果也寫了同一個錯誤的內容，一併更正；和這項更正無關的內容不要動。", "",
+        f"- 提出的人：{author or '未填'}", f"- 日期：{today.isoformat()}",
+    ]
+    if pages:
+        lines += ["", "## 有錯的頁面", "", *[f"- {page}" for page in pages]]
+    lines += ["", "## 更正內容", "", note.strip()]
+    if question.strip():
+        lines += ["", "## 當時問的問題", "", question.strip()]
+    return "\n".join(lines) + "\n"

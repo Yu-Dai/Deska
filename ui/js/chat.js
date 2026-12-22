@@ -347,7 +347,7 @@
       actions.appendChild(DeskaRender.copyButton(() => parts.rest, '複製這則回答（Markdown 原文）'));
       block.appendChild(actions);
       // 最後的回答（沒有再呼叫工具）：列出這一輪讀過的頁面與它們的入庫日期。
-      if ((event.toolCalls || []).length === 0 && state.reads.length > 0) showReadPages(block, state.reads.splice(0));
+      if ((event.toolCalls || []).length === 0 && state.reads.length > 0) showReadPages(block, state.reads.splice(0), state.question);
       // 剛回答完（不是重看舊對話）：看團隊有沒有還沒加入、但可能有相關內容的知識庫。
       if ((event.toolCalls || []).length === 0 && !state.loading && state.question) showTeamHints(state.question);
     }
@@ -367,7 +367,7 @@
     }
   }
 
-  async function showReadPages(block, reads) {
+  async function showReadPages(block, reads, question) {
     const facts = await Deska.call('page_facts', reads).catch(() => null);
     if (!facts || !facts.ok || facts.pages.length === 0 || !block.isConnected) return;
     const stick = nearBottom();
@@ -389,8 +389,64 @@
       box.appendChild(item);
     }
     for (const note of facts.notes) box.appendChild(node('span', 'msg-sources-note', note));
+    const wrong = node('button', 'btn btn-ghost btn-sm msg-wrong', '內容有錯');
+    wrong.type = 'button';
+    wrong.setAttribute('data-tip', '這些頁面寫的不對？寫下正確的內容，讓知識庫更正');
+    wrong.addEventListener('click', () => { wrong.hidden = true; askCorrection(box, wrong, facts.pages, question); });
+    box.appendChild(wrong);
     block.insertBefore(box, block.querySelector('.msg-actions'));
     if (stick) scroll.scrollTop = scroll.scrollHeight;
+  }
+
+  // ---- 內容有錯：寫下正確的內容。可以寫的知識庫由整理模型更正（一樣要確認才合併），唯讀的請使用者找擁有者 ----
+  function askCorrection(box, opener, pages, question) {
+    const form = node('div', 'msg-fix');
+    const kbs = [...new Map(pages.map((page) => [page.kb, page.title])).entries()];
+    let chosen = kbs[0][0];
+    if (kbs.length > 1) {
+      const pick = node('div', 'msg-fix-kbs');
+      pick.appendChild(node('span', '', '哪個知識庫有錯：'));
+      kbs.forEach(([kb, title], index) => {
+        const label = node('label', 'radio');
+        const input = document.createElement('input');
+        input.type = 'radio'; input.name = `fix-${Date.now()}`; input.checked = index === 0;
+        input.addEventListener('change', () => { chosen = kb; });
+        label.append(input, node('span', 'box'), node('span', '', title));
+        pick.appendChild(label);
+      });
+      form.appendChild(pick);
+    }
+    const input = node('textarea', 'textarea');
+    input.placeholder = '哪裡有錯、正確的是什麼？例如：誤差容許範圍不是 2%，新版規格書改成 3%。';
+    input.setAttribute('aria-label', '哪裡有錯、正確的是什麼');
+    const status = node('div', 'msg-fix-status');
+    status.hidden = true;
+    const send = node('button', 'btn btn-primary btn-sm', '送出更正');
+    const cancel = node('button', 'btn btn-secondary btn-sm', '取消');
+    send.type = 'button'; cancel.type = 'button';
+    const row = node('div', 'msg-fix-row');
+    row.append(send, cancel);
+    cancel.addEventListener('click', () => { form.remove(); opener.hidden = false; });
+    send.addEventListener('click', async () => {
+      send.disabled = true;
+      const outcome = await Deska.call('report_error', { kb: chosen, pages: pages.filter((page) => page.kb === chosen).map((page) => page.page), question, note: input.value })
+        .catch((err) => ({ ok: false, message: String(err) }));
+      send.disabled = false;
+      status.hidden = false;
+      status.textContent = outcome.message;
+      if (!outcome.ok && !outcome.readonly) return;   // 沒送成：留著表單讓使用者改
+      input.remove(); row.remove();
+      form.querySelector('.msg-fix-kbs')?.remove();
+      if (outcome.ok) {
+        const open = node('button', 'btn btn-secondary btn-sm', '查看整理進度');
+        open.type = 'button';
+        open.addEventListener('click', () => Deska.call('open_add'));
+        form.appendChild(open);
+      }
+    });
+    form.append(input, status, row);
+    box.after(form);
+    input.focus();
   }
 
   // ---- 團隊還有相關的知識庫沒加入：提醒一次，可以直接加入再問 ----
