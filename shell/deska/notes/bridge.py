@@ -256,6 +256,18 @@ class NotesApi:
         self._core.open_settings()
 
     @_exposed()
+    def show_sticky(self) -> None:
+        self._core.show_sticky()
+
+    @_exposed()
+    def ask_kb(self) -> None:
+        self._core.ask_kb()
+
+    @_exposed()
+    def open_chat(self) -> None:
+        self._core.open_chat()
+
+    @_exposed()
     def open_data_dir(self) -> None:
         self._core.open_notes_folder()
 

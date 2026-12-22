@@ -62,6 +62,14 @@
     { name: 'boot-notes', kind: 'local', target: 'D:\\kb\\boot-notes', title: '開機流程筆記', confidentiality: 'internal', enabled: true, problem: '', note: '', sources: { count: 1, pages: 2, last: '2026-12-10' }, link: null },
     { name: '', kind: 'shared', target: '\\\\fileserver\\share\\kb\\old.git', title: '', confidentiality: '', enabled: true, problem: '找不到這個路徑（共享資料夾連不上，或路徑錯誤）', note: '' },
   ];
+  const query = new URLSearchParams(location.search);
+  // ?outdated：多一個「用比較新的 Deska 建立」的知識庫，看版本不符時的樣子。
+  if (query.has('outdated')) {
+    knowledgeBases.push({ name: 'pmic-spec', kind: 'shared', target: '\\\\fileserver\\share\\kb\\pmic-spec.git', title: 'PMIC 規格整理', confidentiality: '', enabled: true,
+      problem: '這個知識庫的格式是第 2 版，這個程式只讀得懂到第 1 版，需要更新程式才能使用', note: '', needsUpdate: 2 });
+  }
+  let lastScope = ['sample-uart'];
+  const sessionScopes = {};
   const state = {
     version: '0.1.0（示範資料）', serviceError: null, warnings: [], hotkeyError: null, initialTab: new URLSearchParams(location.search).get('tab'),
     settings: {
@@ -151,7 +159,29 @@
       return { ok: true, state };
     },
     test_model: async () => { await wait(600); return { ok: true, message: '連線成功，模型有回覆。' }; },
-    kb_list: async () => ({ ok: true, knowledgeBases }),
+    kb_list: async () => ({ ok: true, knowledgeBases, version: '0.1.0', kbFormat: 1 }),
+    scope_choices: async () => {
+      const choices = knowledgeBases.filter((kb) => kb.enabled && !kb.problem && kb.name).map((kb) => ({ name: kb.name, title: kb.title || kb.name, kind: kb.kind }));
+      return { ok: true, choices, last: lastScope.filter((name) => choices.some((choice) => choice.name === name)) };
+    },
+    support_about: async () => ({ ok: true, version: '0.1.0', kbFormat: 1, installDir: 'C:\\Program Files\\Deska', dataDir: 'C:\\Users\\sam\\AppData\\Roaming\\Deska', system: 'Windows-11',
+      versionText: 'Deska 0.1.0\n知識庫格式：第 1 版\n系統：Windows-11\n安裝位置：C:\\Program Files\\Deska' }),
+    support_status: async () => { await wait(500); return { ok: true, rows: [
+      { key: 'model', title: '模型連線', state: 'ok', detail: 'demo-model：連線成功，模型有回覆。', fix: '' },
+      { key: 'service', title: '問答服務', state: 'ok', detail: '執行中', fix: '' },
+      { key: 'kb', title: '知識庫', state: 'bad', detail: '3 個使用中；1 個有問題', fix: '到「知識庫」分頁看原因' },
+      { key: 'team', title: '團隊共享位置', state: 'ok', detail: '1 個位置，找到 2 個知識庫', fix: '' },
+      { key: 'converter', title: '轉檔需要的套件', state: 'ok', detail: '可以轉 PDF 與 Office 檔', fix: '' },
+      { key: 'notes', title: '筆記本', state: 'ok', detail: '12 頁筆記、2 頁隨手記待整理、3 筆提醒；存放在 C:\\Users\\sam\\Deska\\筆記', fix: '' },
+      { key: 'git', title: 'git', state: 'off', detail: '沒有用到共享知識庫時不需要', fix: '' },
+    ] }; },
+    support_export: async () => { await wait(400); return { ok: true, path: 'C:\\Users\\sam\\Desktop\\Deska-診斷-20261222-0930.zip', message: '已存到 C:\\Users\\sam\\Desktop\\Deska-診斷-20261222-0930.zip' }; },
+    open_tour: async () => { window.__tourOpened = true; },
+    tour_state: async () => ({ ok: true, version: '0.1.0', seen: false, hotkey: 'Ctrl+Alt+Space', noteHotkey: 'Alt+`',
+      model: { baseUrl: 'http://llm.corp.example/v1', model: 'qwen3.6-35b', hasKey: false, apiFormat: 'openai' } }),
+    tour_finish: async (action) => { window.__tourFinished = action || 'done'; return { ok: true }; },
+    tour_try_note: async () => ({ ok: true }),
+    show_input: async () => {}, open_notebook: async () => {}, open_settings: async () => {}, hide_window: async () => {},
     team_state: async () => teamState,
     team_set_roots: async (roots) => { teamState.roots = roots; teamState.entries = roots.length ? TEAM_ENTRIES.filter((entry) => roots.some((root) => entry.path.startsWith(root))) : []; teamState.problems = []; return teamState; },
     team_refresh: async () => teamState,
@@ -179,6 +209,8 @@
     kb_browse: async () => 'D:\\kb\\picked-folder',
     submit: async (payload) => {
       const sessionId = payload.sessionId || 's-new';
+      window.__lastSubmit = payload;
+      if (Array.isArray(payload.scope)) { sessionScopes[sessionId] = payload.scope; if (payload.scope.length) lastScope = payload.scope; }
       if (!payload.sessionId) sessions.unshift({ id: sessionId, title: payload.text.slice(0, 40), createdAt: new Date().toISOString(), status: 'running', unread: false });
       setTimeout(() => play(sessionId, payload.text), 50);
       return { ok: true, sessionId };
@@ -186,7 +218,7 @@
     list_sessions: async () => ({ ok: true, sessions }),
     delete_session: async (id) => { const index = sessions.findIndex((s) => s.id === id); if (index >= 0) sessions.splice(index, 1); return { ok: true, message: '' }; },
     load_session: async (sessionId) => ({
-      ok: true, session: { id: sessionId }, draft: '', imageBase: '', imageToken: '',
+      ok: true, session: { id: sessionId }, draft: '', imageBase: '', imageToken: '', scope: sessionScopes[sessionId] || [],
       events: sessionId === 's-demo' ? demoEvents : [{ seq: 1, type: 'session.created', title: (sessions.find((s) => s.id === sessionId) || {}).title || '' }],
     }),
     chat_ready: async () => ({ sessionId: new URLSearchParams(location.search).get('session') }),

@@ -190,13 +190,18 @@
     const all = result.knowledgeBases;
     el('kb-empty').hidden = all.length > 0;
     el('kb-count').textContent = all.length > 0 ? `已啟用 ${all.filter((kb) => kb.enabled).length} 個，共 ${all.length} 個` : '';
+    el('kb-view-mine').textContent = String(all.length);
+    const myVersion = result.version || '';
     all.forEach((kb, index) => {
-      const item = node('li', 'kb-item');
+      // 用比較新的 Deska 建立的知識庫：這一版讀不了，不會出現在回答裡。開關關著、不能開。
+      const outdated = kb.needsUpdate > 0;
+      const item = node('li', 'kb-item' + (outdated ? ' is-outdated' : ''));
       const toggle = node('label', 'switch');
       const input = node('input');
       input.type = 'checkbox';
       input.id = `kb-switch-${index}`;
-      input.checked = kb.enabled;
+      input.checked = kb.enabled && !outdated;
+      input.disabled = outdated;
       input.setAttribute('aria-label', `掛載 ${kb.name || kb.target}`);
       toggle.append(input, node('span', 'track'));
 
@@ -204,7 +209,7 @@
       const head = node('div', 'row');
       head.append(node('b', '', kb.title || kb.name || '（尚未取得名稱）'), node('span', 'tag', KIND_TEXT[kb.kind] || kb.kind));
       if (kb.name) head.appendChild(node('span', 'tag mono', kb.name));
-      head.appendChild(node('span', 'status ' + (kb.problem ? 'bad' : kb.enabled ? 'ok' : ''), kb.problem ? '有問題' : kb.enabled ? '使用中' : '未掛載'));
+      head.appendChild(node('span', 'status ' + (outdated ? 'warn' : kb.problem ? 'bad' : kb.enabled ? 'ok' : ''), outdated ? '需要更新 Deska' : kb.problem ? '有問題' : kb.enabled ? '使用中' : '未掛載'));
       const link = kb.link;
       if (link) {
         const linked = node('span', 'kb-linked' + (link.reachable === false ? ' is-offline' : ''));
@@ -215,7 +220,8 @@
       }
       if (link || (kb.kind === 'shared' && !kb.problem)) head.appendChild(lockButton(kb));
       main.append(head, node('span', 'kb-path mono', kb.target));
-      if (kb.problem) main.appendChild(node('span', 'hint', kb.problem));
+      if (outdated) main.appendChild(node('span', 'kb-update', `這個知識庫是用比較新的 Deska 建立的（格式第 ${kb.needsUpdate} 版），你的版本（${myVersion}）讀不了。請更新 Deska 再使用；更新前它不會出現在回答裡，其他知識庫不受影響。`));
+      else if (kb.problem) main.appendChild(node('span', 'hint', kb.problem));
       else if (kb.note) main.appendChild(node('span', 'hint', kb.note));
 
       if (kb.sources) {
@@ -233,31 +239,36 @@
       if (link) main.appendChild(syncLine(kb));
 
       const actions = node('div', 'kb-actions');
+      // 常用的留在外面（更新、取得可編輯的複本、分享），其餘收進「⋯」。
+      const more = [];
+      if (outdated) {
+        actions.appendChild(action('btn-secondary', 'i-info', '怎麼更新', '到「關於與支援」看目前的版本', () => selectTab('about')));
+      }
       if (kb.kind === 'shared' && !kb.problem) {
         actions.appendChild(action('btn-secondary', 'i-lock', kb.keyed ? '輸入金鑰來編輯' : '取得可編輯的複本', '', () => openUnlock(kb)));
       }
       if (link && link.behind > 0) {
         const both = link.ahead > 0;
-        const pull = action('btn-primary', 'i-download', both ? '更新並合併' : '更新', link.busy || (both ? '兩邊各自有新的變更：會開一筆合併，完成後等你確認' : `取得共享位置的 ${link.behind} 筆新變更`), () => pullChanges(kb, pull));
+const pull = action('btn-primary', 'i-download', both ? '更新並合併' : '更新', link.busy || (both ? '兩邊各自有新的變更：會開一筆合併，完成後等你確認' : `取得共享位置的 ${link.behind} 筆新變更`), () => pullChanges(kb, pull));
         if (link.busy) pull.setAttribute('aria-disabled', 'true');
         actions.appendChild(pull);
       }
       if (link && link.ahead > 0) {
         const locked = link.key === 'locked';
-        const push = action('btn-secondary', 'i-upload', '推送變更', locked ? '要先輸入維護金鑰才能推送' : `把 ${link.ahead} 筆變更推送到共享位置`, () => openPush(kb));
-        if (locked) push.setAttribute('aria-disabled', 'true');
-        actions.appendChild(push);
+        more.push({ label: '推送變更', tip: locked ? '要先輸入維護金鑰才能推送' : `把 ${link.ahead} 筆變更推送到共享位置`, disabled: locked, run: () => openPush(kb) });
       }
       if (kb.kind === 'local' && kb.name && !kb.problem && !link) {
         actions.appendChild(action('btn-secondary', 'i-upload', '分享', '放上共享資料夾，讓其他人也能使用', () => openShare(kb)));
       }
-      const remove = node('button', 'btn btn-ghost btn-sm', '移除');
-      remove.type = 'button';
-      remove.setAttribute('data-tip', '只從清單移除，不會刪除知識庫的檔案');
-      actions.appendChild(remove);
+      more.push({ label: '移除', tip: '只從清單移除，不會刪除知識庫的檔案', run: async () => {
+        const outcome = await Deska.call('kb_remove', kb.target);
+        SAM.toast(outcome.ok ? `已從清單移除 ${kb.name || kb.target}` : outcome.message, outcome.ok ? 3600 : 10000);
+        refreshKnowledgeBases();
+      } });
       if (kb.kind === 'local' && kb.name && !kb.problem) {
-        actions.appendChild(action('btn-danger', 'i-trash', '刪除', '刪除整個知識庫資料夾（會先請你確認）', () => openDelete(kb)));
+        more.push({ label: '刪除', tip: '刪除整個知識庫資料夾（會先請你確認）', danger: true, run: () => openDelete(kb) });
       }
+      actions.appendChild(moreMenu(more, kb.title || kb.name || kb.target));
 
       input.addEventListener('change', async () => {
         input.disabled = true;
@@ -265,14 +276,43 @@
         SAM.toast(outcome.ok ? (input.checked ? `已掛載 ${kb.name || kb.target}` : `已停止掛載 ${kb.name || kb.target}`) : outcome.message, outcome.ok ? 3600 : 10000);
         refreshKnowledgeBases();
       });
-      remove.addEventListener('click', async () => {
-        const outcome = await Deska.call('kb_remove', kb.target);
-        SAM.toast(outcome.ok ? `已從清單移除 ${kb.name || kb.target}` : outcome.message, outcome.ok ? 3600 : 10000);
-        refreshKnowledgeBases();
-      });
       item.append(toggle, main, actions);
       list.appendChild(item);
     });
+  }
+
+  // 「⋯」選單：每列比較少用的動作。
+  function moreMenu(entries, name) {
+    const wrap = node('div', 'menu-wrap');
+    const trigger = node('button', 'btn btn-ghost btn-icon btn-sm kb-more');
+    trigger.type = 'button';
+    trigger.innerHTML = '<svg class="icon"><use href="#i-more"/></svg>';
+    trigger.setAttribute('aria-label', `${name} 的其他動作`);
+    trigger.setAttribute('aria-haspopup', 'menu');
+    const menu = node('div', 'menu');
+    menu.setAttribute('role', 'menu');
+    for (const entry of entries) {
+      const button = node('button', entry.danger ? 'is-danger' : '', entry.label);
+      button.type = 'button';
+      button.setAttribute('role', 'menuitem');
+      if (entry.tip) button.title = entry.tip;
+      if (entry.disabled) button.setAttribute('aria-disabled', 'true');
+      button.addEventListener('click', () => {
+        if (entry.disabled) { SAM.toast(entry.tip, 6000); return; }
+        wrap.classList.remove('is-open');
+        entry.run();
+      });
+      menu.appendChild(button);
+    }
+    trigger.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const open = !wrap.classList.contains('is-open');
+      document.querySelectorAll('.menu-wrap.is-open').forEach((other) => other.classList.remove('is-open'));
+      wrap.classList.toggle('is-open', open);
+      trigger.setAttribute('aria-expanded', String(open));
+    });
+    wrap.append(trigger, menu);
+    return wrap;
   }
 
   function action(tone, icon, label, tip, onClick) {
@@ -575,6 +615,7 @@
     const ready = state.entries.filter((entry) => entry.ok);
     el('team-count').textContent = state.scanning ? '掃描中…' : state.roots.length > 0 ? `${ready.length} 個知識庫，已加入 ${ready.filter((entry) => entry.mounted).length} 個` : '';
     el('team-search-field').hidden = ready.length === 0;
+    el('kb-view-team').textContent = state.roots.length > 0 ? String(ready.length) : '';
     drawTeamList();
   }
 
@@ -808,6 +849,73 @@
     if (!status.error) SAM.toast(status.installed ? '已加入右鍵選單' : '已從右鍵選單移除');
   });
 
+  // ---- 知識庫分頁的版面：我的／團隊的，加入現有的位置 ----
+
+  function showKbView(view) {
+    el('kb-mine').hidden = view !== 'mine';
+    el('kb-team').hidden = view !== 'team';
+    for (const button of el('kb-view').querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.value === view));
+  }
+  el('kb-view').addEventListener('change', (event) => showKbView(event.detail));
+  function showAddPanel(open) {
+    el('kb-add-panel').hidden = !open;
+    el('kb-add-open').setAttribute('aria-expanded', String(open));
+    if (open) { showKbView('mine'); el('kb-path').focus(); }
+  }
+  el('kb-add-open').addEventListener('click', () => showAddPanel(el('kb-add-panel').hidden));
+  el('kb-add-close').addEventListener('click', () => showAddPanel(false));
+
+  // ---- 關於與支援 ----
+
+  const STATE_TEXT = { ok: ['ok', '正常'], bad: ['bad', '要處理'], off: ['', '沒有用到'] };
+  let versionText = '';
+  let statusLoaded = false;
+
+  function drawStatus(rows) {
+    const list = el('status-list');
+    list.textContent = '';
+    for (const row of rows) {
+      const item = node('li');
+      const [tone, label] = STATE_TEXT[row.state] || STATE_TEXT.bad;
+      item.append(node('b', '', row.title), node('span', `status ${tone}`, label), node('span', 'detail', row.detail));
+      if (row.fix) item.appendChild(node('span', 'fix', `怎麼處理：${row.fix}`));
+      list.appendChild(item);
+    }
+    const bad = rows.filter((row) => row.state === 'bad').length;
+    el('status-summary').textContent = bad > 0 ? `${bad} 項要處理` : '都正常';
+  }
+
+  async function checkStatus() {
+    statusLoaded = true;
+    el('status-summary').textContent = '檢查中，模型連線要等幾秒…';
+    const result = await Deska.call('support_status');
+    if (!result.ok) { el('status-summary').textContent = ''; SAM.toast(result.message || '檢查失敗', 9000); return; }
+    drawStatus(result.rows);
+  }
+
+  async function loadAbout() {
+    const info = await Deska.call('support_about');
+    if (!info.ok) return;
+    versionText = info.versionText;
+    el('about-version').textContent = info.version;
+    el('about-format').textContent = `第 ${info.kbFormat} 版`;
+    el('about-install').textContent = info.installDir;
+    el('about-data').textContent = info.dataDir;
+  }
+
+  el('tabbtn-about').addEventListener('click', () => { if (!statusLoaded) checkStatus(); });
+  el('status-check').addEventListener('click', () => busy(el('status-check'), checkStatus));
+  el('about-copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(versionText); SAM.toast('已複製版本資訊'); } catch (err) { SAM.toast(versionText, 12000); }
+  });
+  el('diag-export').addEventListener('click', () => busy(el('diag-export'), async () => {
+    el('diag-result').textContent = '整理中…';
+    const result = await Deska.call('support_export');
+    el('diag-result').textContent = result.message || (result.ok ? '已匯出' : '匯出失敗');
+    if (!result.ok) SAM.toast(result.message || '匯出失敗', 10000);
+  }));
+  el('tour-restart').addEventListener('click', () => Deska.call('open_tour'));
+
   // ---- 啟動 ----
 
   function selectTab(name) {
@@ -823,5 +931,6 @@
     .then(async () => renderTeam(await Deska.call('team_state')))
     .then(() => Deska.call('context_menu', null)).then(showContextMenu)
     .then(() => Deska.call('ingest_summary')).then(showIngest)
+    .then(loadAbout)
     .catch((err) => SAM.toast(`讀取設定失敗：${err.message}`, 10000));
 })();

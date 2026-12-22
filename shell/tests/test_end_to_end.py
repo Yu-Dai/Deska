@@ -17,6 +17,7 @@ from deska import kbmanager
 from deska.client import ApiError
 from deska.service import AgentService, ServiceError
 from deska.settings import Settings, apply_update
+from deska import scope
 from deska.tasks import STATUS_DONE, STATUS_RUNNING, STATUS_STOPPED, Coordinator
 
 WIKI = llm_wiki_dir()
@@ -114,6 +115,46 @@ def test_question_is_answered_from_mounted_knowledge_base(rig_factory):
     rig.wait()
     assert len(rig.fake.requests) == 3
     assert rig.finished[-1][1] == STATUS_DONE
+
+
+def test_scope_limits_which_knowledge_bases_the_model_can_search(rig_factory):
+    """提問範圍從殼層一路傳到 wiki 工具：範圍外的知識庫查不到；追問沒帶範圍時沿用；改了範圍就生效。"""
+    assert kbmanager.add(str(WIKI / "examples" / "sample-kb")).ok
+
+    def responder(body, index):
+        if index % 2 == 0:
+            return {"tool_calls": [{"name": "wiki__SearchWiki", "arguments": {"terms": "baud rate"}}]}
+        return {"text": "好"}
+
+    def tool_result(request):
+        return next(m for m in reversed(request["body"]["messages"]) if m["role"] == "tool")["content"]
+
+    rig = rig_factory(responder)
+    session_id = rig.coordinator.submit("鮑率？", scope=["another-kb"])
+    rig.wait()
+    blocked = tool_result(rig.fake.requests[1])
+    assert "another-kb" in blocked and "baud" not in blocked.lower(), blocked
+    assert scope.of_session(session_id) == ["another-kb"]
+    # 模型呼叫工具時送出的參數裡沒有範圍：範圍是服務補上的，模型看不到也改不了
+    call = next(m for m in rig.fake.requests[1]["body"]["messages"] if m["role"] == "assistant" and m.get("tool_calls"))
+    assert "_scope" not in call["tool_calls"][0]["function"]["arguments"]
+
+    # 追問沒有帶範圍：沿用這場對話原本的
+    rig.coordinator.submit("再查一次", session_id=session_id)
+    rig.wait()
+    assert "another-kb" in tool_result(rig.fake.requests[3])
+
+    # 中途改範圍：馬上生效
+    rig.coordinator.submit("換一個查", session_id=session_id, scope=["sample-uart"])
+    rig.wait()
+    assert "baud" in tool_result(rig.fake.requests[5]).lower()
+    assert scope.of_session(session_id) == ["sample-uart"]
+
+    # 改回全部（空的範圍）
+    rig.coordinator.submit("全部都查", session_id=session_id, scope=[])
+    rig.wait()
+    assert "baud" in tool_result(rig.fake.requests[7]).lower()
+    assert scope.of_session(session_id) == []
 
 
 def test_disabling_knowledge_base_and_restart_removes_it(rig_factory):

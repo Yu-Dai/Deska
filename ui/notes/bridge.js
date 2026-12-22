@@ -108,6 +108,9 @@
 
     openNotebook: method('open_notebook'),
     openSettings: method('open_settings'),
+    showSticky: method('show_sticky'),
+    askKb: method('ask_kb'),
+    openChat: method('open_chat'),
     openDataDir: method('open_data_dir'),
     openExternal: method('open_external'),
     hideSticky: method('hide_sticky'),

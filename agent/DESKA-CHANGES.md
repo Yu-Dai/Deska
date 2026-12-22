@@ -61,3 +61,10 @@
 連線套件是 `tools/vendor/anthropic.mjs`（`@ai-sdk/anthropic` 4.0.110，Apache-2.0，授權見同資料夾的 `LICENSE-ai-sdk-anthropic.txt`），
 版本和 `vendor/VERSIONS.json` 的 `@ai-sdk/provider`、`@ai-sdk/provider-utils` 相同；打包方式在倉庫的 `tools/agent-anthropic/`。沒有改 `src/core/` 與 `vendor/`。
 思考程度（`DESKA_REASONING_EFFORT`）在這個格式送成 `output_config.effort`。
+
+## 這場對話只查哪幾個知識庫
+
+- `src/core/config.ts`、`src/core/mcp.ts`：MCP server 的設定多一個 `transformInput(tool, input, { sessionDir })`，每次呼叫工具前可以改寫參數。原本沒有任何地方能依 session 調整送給 MCP 的參數。
+- `tools/scope.ts`：範圍記在 session 資料夾的 `scope.json`；`withScope` 把它補進 wiki 工具參數的 `_scope`（模型看不到這個欄位，也改不了）。subagent 沿用主對話的範圍。
+- `src/server.ts`：`POST /sessions` 與 `POST /sessions/:id/messages` 多接受 `scope`（知識庫代號的陣列）。沒帶就維持原本的範圍，空陣列代表查全部。
+- 新增 `test/scope.test.ts`；`test/fixtures/echo-mcp.mjs` 多一個回傳收到參數的工具。

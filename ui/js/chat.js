@@ -617,6 +617,9 @@
     el('session-title').textContent = 'Deska';
     el('session-sub').textContent = sessionId ? '知識庫助理' : '新對話';
     composer.setPlaceholder(sessionId ? '繼續追問' : '問知識庫任何問題');
+    // 範圍跟著對話走：開新對話回到全部，打開舊對話時由 load 填回它的範圍。
+    scope.reset();
+    showScopeNote();
   }
 
   async function load(sessionId) {
@@ -627,6 +630,8 @@
       const snapshot = await Deska.call('load_session', sessionId);
       if (state.sessionId !== sessionId) return;
       if (!snapshot.ok) { showAlert('bad', snapshot.error); return; }
+      scope.set(snapshot.scope || []);
+      showScopeNote();
       state.imageBase = snapshot.imageBase;
       state.imageToken = snapshot.imageToken;
       for (const event of snapshot.events) apply(event);
@@ -646,10 +651,21 @@
     }
   }
 
+  // 提問範圍：這場對話只查哪幾個知識庫。每次送出都帶著，在對話中途改了也會生效。
+  function showScopeNote() { el('scope-note').hidden = scope.get().length === 0; }
+  const scope = DeskaScope.create({
+    button: el('scope-btn'), panel: el('scope-panel'),
+    onChange: showScopeNote,
+    onDone: () => composer.focus(),
+  });
+  // 用 capture：清單點選後會重畫，等事件往上傳到這裡時被點的那一列已經不在畫面上了。
+  document.addEventListener('click', (event) => { if (scope.isOpen() && !event.target.closest('.scope-bar')) scope.open(false); }, true);
+
   const composer = DeskaComposer.create(el('composer'), {
     onSubmit: async (payload) => {
-      const result = await Deska.call('submit', { ...payload, sessionId: state.sessionId, fromChat: true });
+      const result = await Deska.call('submit', { ...payload, sessionId: state.sessionId, fromChat: true, scope: scope.get() });
       if (!result.ok) throw new Error(result.error);
+      scope.open(false);
       if (result.sessionId !== state.sessionId) await load(result.sessionId);
     },
   });

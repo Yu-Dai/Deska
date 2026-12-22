@@ -1,0 +1,181 @@
+/* 初次導覽：連上模型、團隊共享位置、挑知識庫、認識隨手記與筆記本。每一步都可以略過。 */
+(function () {
+  'use strict';
+  const el = (id) => document.getElementById(id);
+  const LAST_STEP = 5;
+  const NEXT_TEXT = ['開始', '儲存並繼續', '繼續', '', '知道了，完成', '開始使用'];
+  let step = 0;
+  let team = { roots: [], entries: [], problems: [], scanning: false };
+
+  function node(tag, className, text) {
+    const created = document.createElement(tag);
+    if (className) created.className = className;
+    if (text !== undefined) created.textContent = text;
+    return created;
+  }
+
+  async function busy(button, work) {
+    if (button.getAttribute('aria-disabled') === 'true') return;
+    button.setAttribute('aria-disabled', 'true');
+    try { await work(); } catch (err) { SAM.toast(`操作失敗：${err.message}`, 8000); } finally { button.removeAttribute('aria-disabled'); }
+  }
+
+  const candidates = () => team.entries.filter((entry) => entry.ok && !entry.mounted);
+  const picked = () => Array.from(el('t-picks').querySelectorAll('input:checked')).map((input) => input.value);
+
+  function nextLabel() {
+    if (step !== 3) return NEXT_TEXT[step];
+    const count = picked().length;
+    return count > 0 ? `加入這 ${count} 個` : '繼續';
+  }
+
+  function show(target) {
+    step = target;
+    for (let index = 0; index <= LAST_STEP; index += 1) el(`step-${index}`).hidden = index !== step;
+    const inSteps = step >= 1 && step <= 4;
+    el('dots').hidden = !inSteps;
+    el('dots').querySelectorAll('i').forEach((dot, index) => {
+      dot.className = index + 1 < step ? 'is-done' : index + 1 === step ? 'is-now' : '';
+    });
+    el('dots-text').textContent = inSteps ? `第 ${step} 步，共 4 步` : '';
+    el('t-back').hidden = step === 0 || step === LAST_STEP;
+    el('t-skip').hidden = !(step >= 1 && step <= 3);
+    // 「全部略過」只在還沒開始時提供；開始之後每一步有自己的略過。
+    el('t-skip-all').hidden = step !== 0;
+    el('t-next').textContent = nextLabel();
+    document.querySelector('.tour-body').scrollTop = 0;
+    if (step === 2 || step === 3) loadTeam();
+  }
+
+  // ---- 第 1 步：模型 ----
+
+  function modelUpdate() {
+    return { model: { base_url: el('t-url').value, model: el('t-model').value, api_key: el('t-key').value } };
+  }
+
+  function modelError(message) {
+    el('t-model-error').hidden = !message;
+    el('t-model-error-text').textContent = message || '';
+  }
+
+  async function saveModel() {
+    const result = await Deska.call('save_settings', modelUpdate());
+    if (!result.ok) { modelError((result.problems || ['儲存失敗']).join('；')); return false; }
+    modelError('');
+    return true;
+  }
+
+  el('t-test').addEventListener('click', () => busy(el('t-test'), async () => {
+    const badge = el('t-test-result');
+    badge.hidden = false;
+    badge.className = 'status info';
+    badge.textContent = '測試中，要等幾秒…';
+    const result = await Deska.call('test_model', modelUpdate());
+    badge.className = 'status ' + (result.ok ? 'ok' : 'bad');
+    badge.textContent = result.ok ? '連線成功' : '連線失敗';
+    modelError(result.ok ? '' : result.message);
+  }));
+
+  // ---- 第 2、3 步：團隊共享位置與知識庫 ----
+
+  function drawTeam() {
+    const roots = el('t-roots');
+    roots.textContent = '';
+    for (const root of team.roots) {
+      const row = node('li');
+      const found = team.entries.filter((entry) => entry.ok && String(entry.path).toLowerCase().startsWith(String(root).toLowerCase())).length;
+      row.append(node('span', 'mono', root), node('span', 'status ' + (team.scanning ? 'info' : found > 0 ? 'ok' : ''), team.scanning ? '掃描中…' : `找到 ${found} 個知識庫`));
+      roots.appendChild(row);
+    }
+    el('t-team-problems').hidden = team.problems.length === 0;
+    el('t-team-problems-text').textContent = team.problems.join(' ');
+
+    const list = el('t-picks');
+    const before = new Set(picked());
+    const hadList = list.children.length > 0;
+    list.textContent = '';
+    for (const entry of candidates()) {
+      const item = node('li');
+      const label = node('label', 'check');
+      const input = node('input');
+      input.type = 'checkbox';
+      input.value = entry.path;
+      // 第一次列出來時先全部勾好；之後照使用者勾的。
+      input.checked = hadList ? before.has(entry.path) : true;
+      input.addEventListener('change', () => { el('t-next').textContent = nextLabel(); });
+      const text = node('span');
+      text.append(node('b', '', entry.title || entry.name), node('span', 'hint', [entry.description, entry.owner ? `擁有者：${entry.owner}` : ''].filter(Boolean).join('　')));
+      label.append(input, node('span', 'box'), text);
+      item.appendChild(label);
+      list.appendChild(item);
+    }
+    list.hidden = list.children.length === 0;
+    el('t-picks-empty').hidden = list.children.length > 0 || team.scanning;
+    if (step === 3) el('t-next').textContent = nextLabel();
+  }
+
+  async function loadTeam() {
+    team = await Deska.call('team_state');
+    drawTeam();
+  }
+
+  el('t-root-add').addEventListener('click', () => busy(el('t-root-add'), async () => {
+    const root = el('t-root').value.trim();
+    if (!root) { SAM.toast('請先填入共享資料夾的位置'); return; }
+    team = await Deska.call('team_set_roots', team.roots.concat(root));
+    el('t-root').value = '';
+    drawTeam();
+  }));
+  el('t-root-browse').addEventListener('click', async () => {
+    const chosen = await Deska.call('kb_browse');
+    if (chosen) el('t-root').value = chosen;
+  });
+  Deska.on('team', (state) => { team = state; drawTeam(); });
+
+  async function addPicked() {
+    const failed = [];
+    for (const path of picked()) {
+      const outcome = await Deska.call('kb_add', path, false);
+      if (!outcome.ok) failed.push(`${path}：${outcome.message}`);
+    }
+    el('t-picks-error').hidden = failed.length === 0;
+    el('t-picks-error-text').textContent = failed.join('；');
+    return failed.length === 0;
+  }
+
+  // ---- 按鈕 ----
+
+  const finish = (action) => Deska.call('tour_finish', action || '');
+
+  el('t-next').addEventListener('click', () => busy(el('t-next'), async () => {
+    if (step === 1 && !(await saveModel())) return;
+    if (step === 3 && picked().length > 0 && !(await addPicked())) return;
+    if (step === LAST_STEP) { await finish(''); return; }
+    show(step + 1);
+  }));
+  el('t-skip').addEventListener('click', () => show(step + 1));
+  el('t-back').addEventListener('click', () => show(step - 1));
+  // 全部略過：尊重使用者的選擇，直接關掉，不再多說。
+  el('t-skip-all').addEventListener('click', () => finish(''));
+  el('t-try-note').addEventListener('click', () => Deska.call('tour_try_note'));
+  document.querySelectorAll('[data-finish]').forEach((card) => card.addEventListener('click', () => finish(card.dataset.finish)));
+
+  async function start() {
+    const state = await Deska.call('tour_state');
+    if (state.ok) {
+      el('tour-version').textContent = `版本 ${state.version}`;
+      el('t-url').value = state.model.baseUrl;
+      el('t-model').value = state.model.model;
+      el('t-key').value = '';
+      el('t-key').placeholder = state.model.hasKey ? '已設定，留空表示不變更' : '';
+      for (const id of ['t-note-key', 't-note-key-2']) el(id).textContent = state.noteHotkey || '系統匣選單';
+      el('t-ask-key').textContent = state.hotkey || '系統匣選單';
+    }
+    el('t-test-result').hidden = true;
+    modelError('');
+    show(0);
+  }
+
+  Deska.on('restart', start);
+  Deska.ready.then(start).catch((err) => SAM.toast(`讀取設定失敗：${err.message}`, 10000));
+})();

@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { defineConfig } from './src/core/config.ts';
 import { createDeskaModel } from './tools/modelclient.ts';
+import { withScope } from './tools/scope.ts';
 
 const env = process.env;
 
@@ -111,6 +112,8 @@ const wikiServer = env.DESKA_WIKI_MCP
     wiki: {
       command: process.execPath,
       args: [env.DESKA_WIKI_MCP, ...(env.DESKA_WIKI_CONFIG ? ['--config', env.DESKA_WIKI_CONFIG] : [])],
+      // 使用者指定「這場對話只查這幾個知識庫」時，把範圍補進每一次呼叫（見 tools/scope.ts）。
+      transformInput: withScope,
     },
   }
   : {};

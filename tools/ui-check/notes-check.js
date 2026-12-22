@@ -26,6 +26,13 @@ const ROOT = path.join(__dirname, '..', '..');
   try {
     // 筆記本先開著：隨手記按「整理」時，殼層會把指令送給它。
     const notebook = await open('notebook', info.base + '/notes/notebook.html', { width: 1120, height: 760 });
+    // 第一次打開筆記本：還沒有任何筆記，要說明怎麼開始；側邊欄可以直接去問知識庫
+    await notebook.waitForSelector('#firstRun', { timeout: 15000 }).catch(() => problems.push('筆記本是空的時候沒有顯示第一次使用的說明'));
+    const firstText = await notebook.locator('#firstRun').innerText().catch(() => '');
+    if (!firstText.includes('筆記本還是空的') || !firstText.includes('寫隨手記') || !firstText.includes('加入知識庫')) problems.push('第一次使用的說明內容不對：' + firstText.slice(0, 120));
+    if (!(await notebook.locator('#firstNote').isVisible()) || !(await notebook.locator('#firstManual').isVisible())) problems.push('第一次使用的說明要有兩個開始的按鈕');
+    if (!(await notebook.locator('#btnAsk').isVisible()) || !(await notebook.locator('#btnChat').isVisible())) problems.push('筆記本側邊欄要有「問知識庫」與「開啟對話」');
+    await shot(notebook, 'notebook-first-run.png');
     const sticky = await open('sticky', info.base + '/notes/sticky.html', { width: 360, height: 320 });
     await sticky.waitForSelector('.ProseMirror', { timeout: 15000 });
     await sticky.click('.ProseMirror');

@@ -28,6 +28,11 @@ const server = http.createServer((req, res) => {
     ['addkb', '/addkb.html?mock', 680, 980, 'light', 600],
     ['addkb-dark', '/addkb.html?mock', 680, 980, 'dark', 600],
     ['input', '/input.html?mock', 720, 130, 'light', 400],
+    ['settings-about', '/settings.html?mock&tab=about', 920, 1000, 'light', 1400],
+    ['settings-about-dark', '/settings.html?mock&tab=about', 920, 1000, 'dark', 1400],
+    ['settings-kb-outdated', '/settings.html?mock&outdated', 900, 760, 'light', 600],
+    ['tour', '/tour.html?mock', 760, 700, 'light', 500],
+    ['tour-dark', '/tour.html?mock', 760, 700, 'dark', 500],
     ['orb', '/orb.html?mock&unread=2', 96, 96, 'light', 700],
   ];
   const problems = [];
@@ -223,6 +228,8 @@ const server = http.createServer((req, res) => {
   const s = await browser.newPage({ viewport: { width: 900, height: 700 } });
   s.on('pageerror', (e) => problems.push(`settings: ${e.message}`));
   await s.goto(base + '/settings.html?mock'); await s.waitForTimeout(500);
+  if (await s.locator('#kb-add-panel').isVisible()) problems.push('「加入現有的位置」的表單一開始應該收著');
+  await s.click('#kb-add-open'); await s.waitForTimeout(150);
   await s.click('#kb-add'); await s.waitForTimeout(200);
   if (!(await s.locator('#kb-path-field.is-error').count())) problems.push('空路徑沒有顯示錯誤');
   if (await s.locator('#kb-list .kb-item').count() !== 4) problems.push('知識庫清單數量不對');
@@ -268,6 +275,10 @@ const server = http.createServer((req, res) => {
   await s.screenshot({ path: path.join(out, 'settings-organize-model.png') });
   if (await s.locator('.busy-bar').isVisible()) problems.push('完成後進度線沒有消失');
   await s.click('#tabbtn-kb');
+  if (await s.locator('#kb-team').isVisible()) problems.push('一開始應該顯示「我的知識庫」');
+  await s.click('#kb-view button[data-value="team"]'); await s.waitForTimeout(150);
+  if (await s.locator('#kb-mine').isVisible() || !(await s.locator('#kb-team').isVisible())) problems.push('切到「團隊的知識庫」沒有換畫面');
+  if ((await s.locator('#kb-view-team').innerText()).trim() !== '2') problems.push('切換鈕上的團隊知識庫數量不對：' + await s.locator('#kb-view-team').innerText());
   // 團隊知識庫：列出共享位置上的知識庫、哪些已經加入、讀不到的可以信任；可以再加一個位置
   const teamText = await s.locator('#team-list').innerText();
   if (!teamText.includes('BSP 開機流程筆記') || !teamText.includes('已加入') || !teamText.includes('DB1 UART 範例知識庫')) problems.push('團隊知識庫沒有列出共享位置上的知識庫：' + teamText);
@@ -296,21 +307,29 @@ const server = http.createServer((req, res) => {
   if (await s.locator('#team-roots li').count() !== 2) problems.push('按 + 之後沒有多一個共享位置');
   await s.locator('#team-roots li button').nth(1).click(); await s.waitForTimeout(300);
   if (await s.locator('#team-roots li').count() !== 1) problems.push('移除共享位置沒有作用');
+  await s.click('#kb-view button[data-value="mine"]'); await s.waitForTimeout(150);
   await s.locator('#tabbtn-kb').scrollIntoViewIfNeeded();
+  // 每一列只留常用的按鈕，其餘在「⋯」裡
+  const openMore = async (text) => { await s.locator('.kb-item', { has: s.locator(`.menu >> text=${text}`) }).first().locator('.kb-more').click(); await s.waitForTimeout(120); };
+  if (await s.locator('.kb-actions > .btn >> text=移除').count() !== 0) problems.push('「移除」應該收進「⋯」選單');
+  await openMore('移除');
+  if (!(await s.locator('.menu-wrap.is-open .menu >> text=移除').isVisible())) problems.push('按「⋯」沒有打開選單');
+  await s.screenshot({ path: path.join(out, 'settings-kb-more.png') });
+  await s.keyboard.press('Escape'); await s.mouse.click(5, 5); await s.waitForTimeout(120);
   // 共享：連結圖示、鎖、更新、推送、分享
   if (await s.locator('.kb-linked').count() !== 1) problems.push('連著共享位置的知識庫要有連結圖示');
   if (!(await s.locator('.kb-sync').first().innerText()).includes('本機 3 筆、共享位置 2 筆')) problems.push('沒有顯示和共享位置的差距');
   await s.screenshot({ path: path.join(out, 'settings-kb-shared.png') });
   // 推送要先確認；共享位置有新變更時推送會被擋下並說明
-  await s.click('.kb-actions >> text=推送變更'); await s.waitForTimeout(250);
+  await openMore('推送變更'); await s.click('.menu-wrap.is-open >> text=推送變更'); await s.waitForTimeout(250);
   if (await s.locator('#push-count').innerText() !== '3') problems.push('推送確認沒有顯示筆數');
   await s.click('#push-submit'); await s.waitForTimeout(300);
   if (!(await s.locator('#push-error-text').innerText()).includes('要先取得才能推送')) problems.push('共享位置有新變更時，推送沒有說明原因');
   await s.click('#dlg-push [data-close]'); await s.waitForTimeout(200);
   if (await s.locator('.kb-actions >> text=更新並合併').count() !== 1) problems.push('兩邊各自有新變更時，按鈕要寫「更新並合併」');
   await s.click('.kb-actions >> text=更新並合併'); await s.waitForTimeout(400);
-  if (await s.locator('.kb-actions >> text=更新').count() !== 0) problems.push('更新之後「更新」按鈕應該消失');
-  await s.click('.kb-actions >> text=推送變更'); await s.waitForTimeout(250);
+  if (await s.locator('.kb-actions > .btn >> text=更新').count() !== 0) problems.push('更新之後「更新」按鈕應該消失');
+  await openMore('推送變更'); await s.click('.menu-wrap.is-open >> text=推送變更'); await s.waitForTimeout(250);
   await s.click('#push-submit'); await s.waitForTimeout(400);
   if (!(await s.locator('.kb-sync').first().innerText()).includes('和共享位置一致')) problems.push('推送後沒有顯示和共享位置一致');
   // 已解鎖的鎖：可以換一把新的金鑰，新的金鑰只顯示一次
@@ -366,7 +385,7 @@ const server = http.createServer((req, res) => {
   if (await s.locator('#kb-list .kb-item').count() !== 5) problems.push('建立後清單應該多一筆');
   // 刪除知識庫：沒輸入正確的代號之前不能按；輸入後才刪得掉
   const beforeDelete = await s.locator('.kb-item').count();
-  await s.locator('.kb-actions >> text=刪除').first().click(); await s.waitForTimeout(300);
+  await openMore('刪除'); await s.click('.menu-wrap.is-open >> text=刪除'); await s.waitForTimeout(300);
   const dialogText = await s.locator('#dlg-delete').innerText();
   if (!dialogText.includes('D:\\kb\\sample-kb') || !dialogText.includes('12 個頁面') || !dialogText.includes('3 筆變更還沒推送') || !dialogText.includes('資源回收筒')) problems.push('刪除確認沒有顯示完整資訊：' + dialogText);
   if (!(await s.locator('#delete-submit').isDisabled())) problems.push('還沒輸入代號，刪除按鈕應該不能按');
@@ -378,6 +397,95 @@ const server = http.createServer((req, res) => {
   await s.click('#delete-submit'); await s.waitForTimeout(400);
   if (await s.locator('.kb-item').count() !== beforeDelete - 1) problems.push('刪除後清單應該少一筆');
   if (await s.locator('.kb-item', { has: s.locator('.tag', { hasText: '共享' }) }).locator('.kb-actions >> text=刪除').count() !== 0) problems.push('共享與有問題的知識庫不應該有刪除按鈕');
+  // 版本不符的知識庫：標「需要更新 Deska」、開關關著不能開、有「怎麼更新」
+  const o = await browser.newPage({ viewport: { width: 900, height: 760 } });
+  o.on('pageerror', (e) => problems.push(`outdated: ${e.message}`));
+  await o.goto(base + '/settings.html?mock&outdated'); await o.waitForTimeout(500);
+  const old = o.locator('.kb-item.is-outdated');
+  const oldText = await old.innerText().catch(() => '');
+  if (!oldText.includes('需要更新 Deska') || !oldText.includes('格式第 2 版') || !oldText.includes('其他知識庫不受影響')) problems.push('版本不符的知識庫沒有白話說明：' + oldText);
+  if (!(await old.locator('input[type=checkbox]').isDisabled()) || await old.locator('input[type=checkbox]').isChecked()) problems.push('版本不符的知識庫開關應該關著而且不能開');
+  await old.locator('text=怎麼更新').click(); await o.waitForTimeout(900);
+  if (!(await o.locator('#tab-about').isVisible())) problems.push('按「怎麼更新」沒有切到關於與支援');
+  // 關於與支援：版本、狀態表、匯出診斷資料、重新開始導覽
+  if ((await o.locator('#about-version').innerText()) !== '0.1.0' || !(await o.locator('#about-format').innerText()).includes('第 1 版')) problems.push('關於頁沒有顯示版本');
+  const statusText = await o.locator('#status-list').innerText();
+  if (await o.locator('#status-list li').count() !== 7 || !statusText.includes('要處理') || !statusText.includes('怎麼處理：到「知識庫」分頁看原因')) problems.push('狀態表不對：' + statusText.slice(0, 200));
+  if (!(await o.locator('#status-summary').innerText()).includes('1 項要處理')) problems.push('狀態表的摘要不對');
+  await o.click('#diag-export'); await o.waitForTimeout(700);
+  if (!(await o.locator('#diag-result').innerText()).includes('Deska-診斷-20261222-0930.zip')) problems.push('匯出後沒有顯示存到哪裡');
+  await o.click('#tour-restart'); await o.waitForTimeout(100);
+  if (!(await o.evaluate(() => window.__tourOpened))) problems.push('「重新開始導覽」沒有作用');
+  await o.close();
+  // 初次導覽：四步，每步可略過；全部略過直接關掉
+  const t = await browser.newPage({ viewport: { width: 760, height: 700 } });
+  t.on('pageerror', (e) => problems.push(`tour: ${e.message}`));
+  await t.goto(base + '/tour.html?mock'); await t.waitForTimeout(400);
+  if (!(await t.locator('#t-skip-all').isVisible())) problems.push('歡迎頁要有「全部略過」');
+  await t.click('#t-next'); await t.waitForTimeout(150);
+  if ((await t.inputValue('#t-url')) !== 'http://llm.corp.example/v1' || (await t.inputValue('#t-model')) !== 'qwen3.6-35b') problems.push('導覽第 1 步沒有預填模型位址與名稱');
+  if (await t.locator('#t-skip-all').isVisible()) problems.push('開始之後不該再出現「全部略過」');
+  await t.fill('#t-key', 'k'); await t.click('#t-test'); await t.waitForTimeout(900);
+  if (!(await t.locator('#t-test-result').innerText()).includes('連線成功')) problems.push('導覽的測試連線沒有顯示結果');
+  await t.screenshot({ path: path.join(out, 'tour-1-model.png') });
+  await t.click('#t-next'); await t.waitForTimeout(300);
+  if (!(await t.locator('#t-roots').innerText()).includes('找到 2 個知識庫')) problems.push('導覽第 2 步沒有顯示找到幾個知識庫：' + await t.locator('#t-roots').innerText());
+  await t.screenshot({ path: path.join(out, 'tour-2-team.png') });
+  await t.click('#t-next'); await t.waitForTimeout(300);
+  const pickCount = await t.locator('#t-picks input').count();
+  if (pickCount < 1 || !(await t.locator('#t-next').innerText()).includes(`加入這 ${pickCount} 個`)) problems.push('導覽第 3 步的按鈕要寫加入幾個：' + await t.locator('#t-next').innerText());
+  await t.screenshot({ path: path.join(out, 'tour-3-pick.png') });
+  await t.click('#t-skip'); await t.waitForTimeout(200);
+  if (!(await t.locator('#step-4').innerText()).includes('隨手記') || !(await t.locator('#t-try-note').isVisible())) problems.push('導覽第 4 步要介紹隨手記與筆記本');
+  await t.screenshot({ path: path.join(out, 'tour-4-notes.png') });
+  await t.click('#t-next'); await t.waitForTimeout(200);
+  if (await t.locator('#step-5 .tour-card').count() !== 4) problems.push('完成頁要有四張卡片');
+  await t.screenshot({ path: path.join(out, 'tour-5-done.png') });
+  await t.click('#step-5 .tour-card[data-finish="support"]'); await t.waitForTimeout(100);
+  if ((await t.evaluate(() => window.__tourFinished)) !== 'support') problems.push('完成頁的卡片沒有帶到對應的地方');
+  await t.goto(base + '/tour.html?mock'); await t.waitForTimeout(400);
+  await t.click('#t-skip-all'); await t.waitForTimeout(100);
+  if ((await t.evaluate(() => window.__tourFinished)) !== 'done') problems.push('「全部略過」應該直接結束導覽');
+  await t.close();
+  // 提問範圍（對話視窗）：預設全部；勾一個變「只問：…」；送出時帶著範圍
+  const c = await browser.newPage({ viewport: { width: 560, height: 820 } });
+  c.on('pageerror', (e) => problems.push(`scope: ${e.message}`));
+  await c.goto(base + '/chat.html?mock'); await c.waitForTimeout(600);
+  if (!(await c.locator('#scope-btn').innerText()).includes('全部知識庫（2）')) problems.push('範圍按鈕預設要寫全部：' + await c.locator('#scope-btn').innerText());
+  await c.click('#scope-btn'); await c.waitForTimeout(300);
+  if (await c.locator('#scope-panel .scope-row').count() !== 2) problems.push('範圍清單只列開著、沒問題的知識庫');
+  await c.locator('#scope-panel .scope-row').first().click(); await c.waitForTimeout(150);
+  if (!(await c.locator('#scope-btn').innerText()).includes('只問：DB1 UART 範例知識庫') || !(await c.locator('#scope-btn.is-scoped').count())) problems.push('勾一個之後按鈕沒有變：' + await c.locator('#scope-btn').innerText());
+  if (!(await c.locator('#scope-note').isVisible())) problems.push('選了範圍要提示這場對話都用這個範圍');
+  await c.screenshot({ path: path.join(out, 'chat-scope.png') });
+  await c.keyboard.press('2'); await c.waitForTimeout(150);
+  if (!(await c.locator('#scope-btn').innerText()).includes('全部知識庫')) problems.push('全部勾起來等於全部');
+  await c.keyboard.press('1'); await c.keyboard.press('Enter'); await c.waitForTimeout(150);
+  if (await c.locator('#scope-panel').isVisible()) problems.push('在清單按 Enter 要收起清單');
+  await c.fill('#message', '鮑率怎麼設'); await c.keyboard.press('Enter'); await c.waitForTimeout(500);
+  const sentScope = await c.evaluate(() => window.__lastSubmit && window.__lastSubmit.scope);
+  if (JSON.stringify(sentScope) !== JSON.stringify(['sample-uart'])) problems.push('送出時沒有帶範圍：' + JSON.stringify(sentScope));
+  if (!(await c.locator('#scope-btn').innerText()).includes('只問：DB1 UART 範例知識庫')) problems.push('送出後同一場對話要沿用範圍');
+  await c.click('#btn-new'); await c.waitForTimeout(200);
+  if (!(await c.locator('#scope-btn').innerText()).includes('全部知識庫')) problems.push('開新對話要回到全部');
+  await c.close();
+  // 提問範圍（熱鍵輸入框）：Ctrl+K 打開、上次用的範圍、數字鍵、視窗跟著長高
+  const i = await browser.newPage({ viewport: { width: 720, height: 420 } });
+  i.on('pageerror', (e) => problems.push(`input-scope: ${e.message}`));
+  await i.goto(base + '/input.html?mock'); await i.waitForTimeout(500);
+  if (!(await i.locator('.bar-keys').innerText()).includes('Ctrl+K 選範圍')) problems.push('輸入框要提示 Ctrl+K');
+  await i.keyboard.press('Control+k'); await i.waitForTimeout(350);
+  if (!(await i.locator('#scope-panel').isVisible()) || !(await i.locator('.scope-last').innerText()).includes('DB1 UART 範例知識庫')) problems.push('Ctrl+K 沒有打開範圍清單，或沒有「上次用的範圍」');
+  if (await i.locator('.scope-key').count() !== 2) problems.push('每一列要標數字鍵');
+  await i.evaluate(() => { document.documentElement.style.background = '#8884'; });
+  await i.screenshot({ path: path.join(out, 'input-scope.png') });
+  await i.click('.scope-last'); await i.waitForTimeout(150);
+  if (!(await i.locator('#scope-btn').innerText()).includes('只問：DB1 UART 範例知識庫')) problems.push('按「上次用的範圍」沒有套用');
+  await i.keyboard.press('Enter'); await i.waitForTimeout(100);
+  await i.fill('#question', '測試'); await i.keyboard.press('Enter'); await i.waitForTimeout(300);
+  if (JSON.stringify(await i.evaluate(() => window.__lastSubmit.scope)) !== JSON.stringify(['sample-uart'])) problems.push('輸入框送出時沒有帶範圍');
+  if (!(await i.locator('#scope-btn').innerText()).includes('全部知識庫')) problems.push('送出後輸入框要回到全部');
+  await i.close();
   await s.click('#tabbtn-window'); await s.click('#w-after button[data-value="stay"]'); await s.waitForTimeout(100);
   if (!(await s.locator('#w-after-hint').innerText()).includes('不收起')) problems.push('送出後行為的說明沒有跟著切換');
   if (await s.locator('#tabbtn-notify').count() !== 0) problems.push('通知分頁應該已移除');

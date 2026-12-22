@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import __version__, autostart, catalog, citations, contextmenu, converter, ingest, kbmanager, links, nothink, packmap, paths, removal, sourcelist, teamdir, versions
+from . import __version__, autostart, catalog, citations, contextmenu, converter, ingest, kbmanager, links, nothink, packmap, paths, removal, scope as scope_module, sourcelist, support, teamdir, versions
 from . import settings as settings_module
 from .client import ApiError
 from .modeltest import test_model
@@ -35,6 +35,7 @@ MAX_LINK_CHECKS = 40  # 一則回答最多確認幾個看起來像出處的文�
 WINDOW_CHAT = "chat"
 WINDOW_SETTINGS = "settings"
 WINDOW_ADD = "addkb"
+WINDOW_TOUR = "tour"
 # 每隔多久檢查一次知識庫的目錄有沒有在 Deska 以外被更新。只看檔案的修改時間，成本很低。
 CATALOG_CHECK_SECONDS = 60
 DUPLICATE_CHECK_MAX_FILES = 50  # 加入檔案時最多比對幾份（每一份都要先很快地轉成文字）
@@ -98,6 +99,12 @@ class _NotesKb:
     def open_progress(self) -> None:
         self._core.open_add([])
 
+    def ask(self) -> None:
+        self._core.show_input()
+
+    def open_chat(self) -> None:
+        self._core.open_chat(None)
+
     def export_dir(self) -> Path:
         return paths.ingest_dir() / "notes-export"
 
@@ -159,6 +166,9 @@ class ShellCore:
         if self.settings.model.is_configured:
             # 先把服務開起來，第一次提問就不用等。失敗不擋啟動，問題會顯示在設定頁。
             threading.Thread(target=self._start_service_quietly, name="deska-service-start", daemon=True).start()
+        elif not self.settings.window.tour_seen:
+            # 第一次啟動：帶著走一遍（連上模型、團隊共享位置、挑知識庫、認識筆記）。看過或略過之後不再自動出現。
+            self.open_tour()
         else:
             self.open_settings("model")
         threading.Thread(target=self._watch_catalog, name="deska-catalog-watch", daemon=True).start()
@@ -197,7 +207,7 @@ class ShellCore:
         self.ui.emit(WINDOW_INPUT, "shown", {})
 
     def hide_window(self, name: str) -> None:
-        if name not in (WINDOW_INPUT, WINDOW_ORB, WINDOW_VIEWER, WINDOW_CHAT, WINDOW_SETTINGS, WINDOW_ADD, *NOTE_WINDOWS):
+        if name not in (WINDOW_INPUT, WINDOW_ORB, WINDOW_VIEWER, WINDOW_CHAT, WINDOW_SETTINGS, WINDOW_ADD, WINDOW_TOUR, *NOTE_WINDOWS):
             return
         self.ui.hide(name)
         if name == WINDOW_CHAT:
@@ -335,8 +345,10 @@ class ShellCore:
         text = str(payload.get("text") or "")
         session_id = payload.get("sessionId") or None
         from_chat = session_id is not None or payload.get("fromChat") is True
+        # scope：這場對話只查哪幾個知識庫。畫面沒帶（None）就不改；新對話沒帶等於查全部。
+        chosen = scope_module.clean(payload.get("scope")) if "scope" in payload else None
         try:
-            new_id = self.coordinator.submit(text, payload.get("images") or [], payload.get("files") or [], session_id)
+            new_id = self.coordinator.submit(text, payload.get("images") or [], payload.get("files") or [], session_id, chosen)
         except ServiceError as err:
             self._service_error = str(err)
             self._publish_state()
@@ -347,6 +359,8 @@ class ShellCore:
             return {"ok": False, "error": f"連不上背景服務：{err}。請稍後再試，或到設定頁確認"}
         self._service_error = None
         self._unread.discard(new_id)
+        if chosen:
+            scope_module.remember(chosen)
         mode = self.settings.window.after_send
         if from_chat:
             # 在對話視窗裡追問：人就是要看這段對話，視窗留著。只有從熱鍵的輸入框送出才照設定收起。
@@ -366,7 +380,17 @@ class ShellCore:
             return {"ok": False, "error": f"讀取這段對話失敗：{err}"}
         self._chat_session = session_id
         self._mark_read(session_id)
-        return {"ok": True, **snapshot}
+        return {"ok": True, **snapshot, "scope": scope_module.of_session(session_id)}
+
+    def scope_choices(self) -> dict[str, Any]:
+        """提問時可以選的知識庫（設定頁開著、沒有問題的那些），以及上次用過的範圍。"""
+        found, error = kbmanager.list_knowledge_bases()
+        if error:
+            return {"ok": False, "error": error, "choices": [], "last": []}
+        choices = [{"name": kb.name, "title": kb.title or kb.name, "kind": kb.kind}
+                   for kb in found if kb.enabled and not kb.problem and kb.name]
+        names = {choice["name"] for choice in choices}
+        return {"ok": True, "choices": choices, "last": [name for name in scope_module.last() if name in names]}
 
     def list_sessions(self) -> dict[str, Any]:
         try:
@@ -851,8 +875,10 @@ class ShellCore:
             item["keyed"] = kb.kind == "shared" and not kb.problem and (Path(kb.target) / "kb-maintain.json").exists()
             item["cloneFolder"] = kbmanager.default_folder(kb.name) if kb.kind == "shared" else ""
             item["sources"] = None if kb.problem else sourcelist.summary(kb)
+            # 用比較新的 Deska 建立的知識庫：這一版讀不了，不會出現在回答裡，其他知識庫不受影響。
+            item["needsUpdate"] = kb.needs_update
             listed.append(item)
-        return {"ok": True, "knowledgeBases": listed}
+        return {"ok": True, "knowledgeBases": listed, "version": __version__, "kbFormat": kbmanager.supported_format()}
 
     def kb_sources(self, target: str) -> dict[str, Any]:
         """這個知識庫裡入庫過哪些來源（已經合併的）。removable 表示可以從這裡移除來源（自己能寫入的本機知識庫）。"""
@@ -899,6 +925,87 @@ class ShellCore:
             state["notice"] = result["message"]
             self.ui.emit(WINDOW_ADD, "add-state", state)
             self.ui.show(WINDOW_ADD, focus=False)
+
+    def tray_labels(self) -> dict[str, str]:
+        """系統匣選單上會變的文字：熱鍵、整理進度、待整理的隨手記、今天的提醒。"""
+        summary = self.ingest_summary()
+        if summary["working"] or summary["queued"]:
+            progress = f"整理進度（整理中 {summary['working'] + summary['queued']}）"
+        elif summary["ready"]:
+            progress = f"整理進度（{summary['ready']} 個等你確認）"
+        elif summary["failed"] or summary["stopped"]:
+            progress = f"整理進度（{summary['failed'] + summary['stopped']} 個沒完成）"
+        else:
+            progress = "整理進度"
+        store = self.notes.store
+        waiting = len([page for page in store.list_pages() if str(page.get("md") or "").strip()])
+        today = time.strftime("%Y-%m-%d")
+        due = len([item for item in store.list_reminders() if not item.get("done") and str(item.get("due", "")).startswith(today)])
+        hotkey, note_hotkey = self.settings.window.hotkey, self.settings.notes.hotkey
+        return {
+            "ask": f"提問　{hotkey}" if hotkey and not self._hotkey_error else "提問",
+            "progress": progress,
+            "note": f"隨手記　{note_hotkey}" if note_hotkey and not self.notes.hotkey_error else "隨手記",
+            "notebook": f"筆記本（{waiting} 頁待整理）" if waiting else "筆記本",
+            "reminders": f"提醒（今天 {due} 筆）" if due else "提醒",
+        }
+
+    # ---- 關於與支援 ----
+
+    def support_about(self) -> dict[str, Any]:
+        info = support.about(self)
+        return {"ok": True, **info, "versionText": support.version_text(info)}
+
+    def support_status(self) -> dict[str, Any]:
+        """這台電腦的狀態表。會實際連一次模型，要幾秒；畫面在等的時候顯示「檢查中」。"""
+        return {"ok": True, "rows": support.status_rows(self)}
+
+    def support_export(self) -> dict[str, Any]:
+        try:
+            target = support.export(self)
+        except OSError as err:
+            return {"ok": False, "message": f"診斷資料存不進去：{err}"}
+        support.reveal(target)
+        return {"ok": True, "path": str(target), "message": f"已存到 {target}"}
+
+    # ---- 初次導覽 ----
+
+    def open_tour(self) -> None:
+        self.ui.show(WINDOW_TOUR)
+        self.ui.emit(WINDOW_TOUR, "restart", {})
+
+    def tour_state(self) -> dict[str, Any]:
+        model = self.settings.model
+        return {
+            "ok": True, "version": __version__, "seen": self.settings.window.tour_seen,
+            "model": {"baseUrl": model.base_url, "model": model.model, "hasKey": bool(model.api_key), "apiFormat": model.api_format},
+            "hotkey": self.settings.window.hotkey, "noteHotkey": self.settings.notes.hotkey,
+        }
+
+    def tour_finish(self, action: str = "") -> dict[str, Any]:
+        """導覽結束（走完或略過）：記下看過了，之後不再自動出現。action 是結束後要順便開的東西。"""
+        if not self.settings.window.tour_seen:
+            self.settings = settings_module.apply_update(self.settings, {"window": {"tour_seen": True}})
+            settings_module.save(paths.settings_file(), self.settings)
+        self.ui.hide(WINDOW_TOUR)
+        if action == "ask":
+            self.show_input()
+        elif action == "note":
+            self.notes.show_sticky()
+        elif action == "notebook":
+            self.notes.open_notebook()
+        elif action == "add":
+            self.open_add([])
+        elif action == "settings":
+            self.open_settings(None)
+        elif action == "support":
+            self.open_settings("about")
+        return {"ok": True}
+
+    def tour_try_note(self) -> dict[str, Any]:
+        """導覽第 4 步的「現在試寫一則隨手記」：叫出隨手記，導覽視窗留著。"""
+        self.notes.show_sticky()
+        return {"ok": True}
 
     # ---- 團隊知識庫目錄 ----
 

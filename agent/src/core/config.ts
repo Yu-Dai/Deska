@@ -11,9 +11,14 @@ export type ModelConfig = {
   includeUsage?: boolean;
 };
 
-export type McpServerConfig =
+// transformInput：每次呼叫這個 server 的工具前，可以依 session 改寫參數（例如補上模型看不到的欄位）。
+// 回傳的值才是實際送出去的參數。
+export type McpInputTransform = (tool: string, input: unknown, context: { sessionDir: string }) => unknown;
+
+export type McpServerConfig = (
   | { command: string; args?: string[]; env?: Record<string, string>; cwd?: string }
-  | { url: string; type?: 'http' | 'sse'; headers?: Record<string, string> };
+  | { url: string; type?: 'http' | 'sse'; headers?: Record<string, string> }
+) & { transformInput?: McpInputTransform };
 
 export type ApprovalPolicy = {
   mode: 'ask' | 'never';

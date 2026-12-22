@@ -7,7 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { LIMITS, compilePattern, enclosingFunction, formatGrepHits, grepAdvice, grepLines, grepSearch, parseContext } from '../src/core/index.js';
 import { loadConfig } from '../src/mcp/config.js';
-import { Mounts } from '../src/mcp/mounts.js';
+import { Mounts, scoped } from '../src/mcp/mounts.js';
 import { fetchImage, fetchRaw, getWikiInfo, normalizePageRef, readWiki, searchWikiTool } from '../src/mcp/tools.js';
 import { KB_JSON, REPO_ROOT, SAMPLE_KB, makeKb, makePage } from './helpers.js';
 
@@ -45,7 +45,10 @@ test('掛載檢查：路徑錯誤、kb.json 不合格、代號重複、版本不
   assert.deepEqual(m.names(), ['sample-uart']);
   assert.equal(m.problems.length, 3);
   assert.match(m.problems[0], /代號「sample-uart」.*重複/);
-  assert.match(m.problems[1], /schema_version 不支援/);
+  assert.match(m.problems[1], /格式是第 99 版.*只讀得懂到第 1 版.*需要更新程式/);
+  assert.doesNotMatch(m.problems[1], /kb\.json 不合格/);
+  const oldVer = makeKb({ 'kb.json': JSON.stringify({ ...KB_JSON, name: 'old', schema_version: 0 }) });
+  assert.match(new Mounts([oldVer]).problems[0], /kb\.json 不合格（schema_version 不支援/);
   assert.match(m.problems[2], /找不到 kb\.json/);
   assert.match(getWikiInfo(m), /以下知識庫沒有掛載成功/);
 });
@@ -494,6 +497,26 @@ test('ReadWiki：有圖片的頁面列出圖片路徑，沒有的不列', () => 
   assert.doesNotMatch(readWiki(m, { pages: ['uart/baud-rate'] }), /本頁的圖片/);
 });
 
+test('範圍：只查指定的知識庫，範圍外的當作不存在，指名要讀時說明原因', () => {
+  const all = new Mounts([SAMPLE_KB, otherKb({ 'wiki/uart/baud-rate.md': makePage({ title: '另一份鮑率', body: '另一個知識庫寫 115200。' }) })]);
+  assert.equal(scoped(all, []), all, '沒有指定範圍就是全部');
+  assert.equal(scoped(all, null), all);
+  const only = scoped(all, ['sample-uart']);
+  assert.deepEqual(only.names(), ['sample-uart']);
+  const info = getWikiInfo(only, {});
+  assert.match(info, /已掛載 1 個知識庫/);
+  assert.doesNotMatch(info, /代號 other/);
+  assert.doesNotMatch(searchWikiTool(only, { terms: ['115200'] }), /2 個知識庫/);
+  assert.match(searchWikiTool(all, { terms: ['115200'] }), /全部 2 個知識庫/);
+  const denied = readWiki(only, { kb: 'other', pages: ['uart/baud-rate'] });
+  assert.match(denied, /不在這場對話要查的範圍內/);
+  assert.match(denied, /只查：sample-uart/);
+  assert.doesNotMatch(denied, /另一個知識庫寫/);
+  // 範圍內的頁面不再提醒範圍外的同主題頁面
+  assert.doesNotMatch(readWiki(only, { kb: 'sample-uart', pages: ['uart/baud-rate'] }), /其他知識庫也有同主題/);
+  assert.match(getWikiInfo(scoped(all, ['gone']), {}), /目前都沒有掛載/);
+});
+
 // ------------------------------------------------------------------ stdio 端到端
 
 test('端到端：MCP client 透過 stdio 走完 查索引 → 搜尋 → 讀頁 → 讀 raw', async () => {
@@ -514,6 +537,10 @@ test('端到端：MCP client 透過 stdio 走完 查索引 → 搜尋 → 讀頁
       return r.content[0].text;
     };
     assert.match(await call('GetWikiInfo', {}), /代號 sample-uart/);
+    // _scope 是呼叫端加的：不在給模型看的參數定義裡，但伺服器收得到
+    for (const t of tools) assert.equal(JSON.stringify(t.inputSchema).includes('_scope'), false);
+    assert.match(await call('GetWikiInfo', { _scope: ['nope'] }), /目前都沒有掛載/);
+    assert.match(await call('GetWikiInfo', { _scope: ['sample-uart'] }), /代號 sample-uart/);
     assert.match(await call('SearchWiki', { terms: ['115200'] }), /頁面 uart\/baud-rate/);
     assert.match(await call('SearchWiki', { terms: 'brr' }), /頁面 uart\/baud-rate-register/);
     assert.match(await call('SearchWiki', { pattern: 'uart_set_\\w+', scope: 'raw' }), /raw\/uart_drv\.c（命中 \d+ 行/);

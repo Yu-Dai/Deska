@@ -117,7 +117,8 @@ test('kb.json：不合格案例', () => {
   assert.deepEqual(bad({ description: undefined }), ['kbjson-description']);
   assert.deepEqual(bad({ owner: 5 }), ['kbjson-owner']);
   assert.deepEqual(bad({ category: '驅動' }), ['kbjson-category']);
-  assert.deepEqual(bad({ schema_version: 99 }), ['kbjson-schema-version']);
+  assert.deepEqual(bad({ schema_version: 99 }), ['kbjson-schema-newer']);
+  assert.deepEqual(bad({ schema_version: 0 }), ['kbjson-schema-version']);
   assert.deepEqual(bad({ schema_version: '1' }), ['kbjson-schema-version']);
   assert.deepEqual(bad({ confidentiality: undefined }), ['kbjson-confidentiality']);
   assert.deepEqual(bad({ extra: 1 }), ['kbjson-unknown']);

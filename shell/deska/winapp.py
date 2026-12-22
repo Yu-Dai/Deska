@@ -8,6 +8,7 @@ import json
 import logging
 import sys
 import threading
+import time
 from typing import Any
 
 import webview
@@ -17,11 +18,12 @@ from .bridge import Api
 from .hotkey import HotkeyListener
 from .notes.bridge import NotesApi
 from .notes.core import WINDOW_ALERT, WINDOW_NOTEBOOK, WINDOW_STICKY, WINDOWS as NOTE_WINDOWS
-from .shellcore import WINDOW_ADD, WINDOW_CHAT, WINDOW_INPUT, WINDOW_ORB, WINDOW_SETTINGS, WINDOW_VIEWER, ShellCore
+from .shellcore import WINDOW_ADD, WINDOW_CHAT, WINDOW_INPUT, WINDOW_ORB, WINDOW_SETTINGS, WINDOW_TOUR, WINDOW_VIEWER, ShellCore
 
 log = logging.getLogger("deska")
 
 INPUT_WIDTH, INPUT_MIN_HEIGHT, INPUT_MAX_HEIGHT = 720, 110, 360
+TRAY_REFRESH_SECONDS = 30
 ORB_SIZE = 96
 STICKY_WIDTH, STICKY_HEIGHT = 360, 320
 STICKY_MIN_WIDTH, STICKY_MIN_HEIGHT = 280, 200
@@ -212,6 +214,7 @@ class WinUi:
         make(WINDOW_CHAT, "chat.html", width=560, height=min(820, height - 2 * SCREEN_MARGIN), x=right - 560,
              y=y + SCREEN_MARGIN, min_size=(400, 480), text_select=True)
         make(WINDOW_SETTINGS, "settings.html", width=920, height=min(760, height - 2 * SCREEN_MARGIN), min_size=(560, 480), text_select=True)
+        make(WINDOW_TOUR, "tour.html", width=760, height=min(700, height - 2 * SCREEN_MARGIN), min_size=(600, 520), text_select=True)
         make(WINDOW_ADD, "addkb.html", width=680, height=min(780, height - 2 * SCREEN_MARGIN), min_size=(520, 480), text_select=True)
         make(WINDOW_VIEWER, "viewer.html", width=min(1200, width - 2 * SCREEN_MARGIN), height=min(860, height - 2 * SCREEN_MARGIN), min_size=(480, 360), text_select=True)
 
@@ -434,6 +437,20 @@ class WinUi:
             self._tray.title = f"Deska：有 {unread} 個回覆還沒看"
         else:
             self._tray.title = "Deska"
+        self._refresh_tray_menu()
+
+    def _refresh_tray_menu(self) -> None:
+        # 選單上的數字（整理進度、待整理的隨手記、今天的提醒）是建立選單時算的，要重建才會更新。
+        if self._tray is not None:
+            try:
+                self._tray.update_menu()
+            except Exception:  # noqa: BLE001 - 系統匣還沒準備好或正在結束
+                log.debug("無法更新系統匣選單", exc_info=True)
+
+    def _keep_tray_fresh(self) -> None:
+        while not self._quitting:
+            time.sleep(TRAY_REFRESH_SECONDS)
+            self._refresh_tray_menu()
 
     # ---- 熱鍵與系統匣 ----
 
@@ -451,14 +468,37 @@ class WinUi:
 
         core = self.core
         assert core is not None
+        labels: dict[str, str] = {}
+
+        def label(key: str, fallback: str) -> Any:
+            # pystray 在建立選單時才呼叫；同一次建立只算一次（第一項負責重算）。
+            def text(_item: Any) -> str:
+                if key == "ask" or not labels:
+                    labels.clear()
+                    try:
+                        labels.update(core.tray_labels())
+                    except Exception:  # noqa: BLE001 - 算不出數字就顯示不帶數字的名稱
+                        log.debug("無法計算系統匣選單的數字", exc_info=True)
+                return labels.get(key, fallback)
+            return text
+
+        def heading(text: str) -> Any:
+            return pystray.MenuItem(text, None, enabled=False)
+
         menu = pystray.Menu(
-            pystray.MenuItem("提問", lambda: core.show_input(), default=True),
+            heading("問"),
+            pystray.MenuItem(label("ask", "提問"), lambda: core.show_input(), default=True),
             pystray.MenuItem("開啟對話", lambda: core.open_chat(None)),
-            pystray.MenuItem("加入我的知識庫／整理進度", lambda: core.open_add([])),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("隨手記", lambda: core.notes.toggle_sticky()),
-            pystray.MenuItem("筆記本", lambda: core.notes.open_notebook()),
-            pystray.MenuItem("提醒", lambda: core.notes.open_notebook({"type": "reminders"})),
+            heading("知識庫"),
+            pystray.MenuItem("把檔案加入知識庫", lambda: core.open_add([])),
+            pystray.MenuItem(label("progress", "整理進度"), lambda: core.open_add([])),
+            pystray.MenuItem("管理知識庫", lambda: core.open_settings("kb")),
+            pystray.Menu.SEPARATOR,
+            heading("筆記"),
+            pystray.MenuItem(label("note", "隨手記"), lambda: core.notes.toggle_sticky()),
+            pystray.MenuItem(label("notebook", "筆記本"), lambda: core.notes.open_notebook()),
+            pystray.MenuItem(label("reminders", "提醒"), lambda: core.notes.open_notebook({"type": "reminders"})),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("設定", lambda: core.open_settings(None)),
             pystray.Menu.SEPARATOR,
@@ -466,6 +506,7 @@ class WinUi:
         )
         self._tray = pystray.Icon("Deska", Image.open(paths.ui_dir() / "assets" / "logo.png"), "Deska", menu)
         self._tray.run_detached()
+        threading.Thread(target=self._keep_tray_fresh, name="deska-tray-refresh", daemon=True).start()
 
     def quit(self) -> None:
         self._remember_sticky()

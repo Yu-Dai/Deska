@@ -6,7 +6,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { loadConfig } from './config.js';
-import { Mounts } from './mounts.js';
+import { Mounts, scoped } from './mounts.js';
 import { SERVER_INSTRUCTIONS, fetchImage, fetchRaw, getWikiInfo, readWiki, searchWikiTool } from './tools.js';
 
 const strOrList = z.union([z.array(z.string()), z.string()]);
@@ -86,10 +86,11 @@ const server = new McpServer({ name: 'wiki', version: '0.1.0' }, { instructions:
 for (const tool of TOOLS) {
   server.registerTool(
     tool.name,
-    { description: tool.description, inputSchema: tool.inputSchema, annotations: { readOnlyHint: true, openWorldHint: false } },
+    // looseObject：留下定義以外的欄位。_scope 是呼叫端（Deska）加上的，不在給模型看的參數定義裡。
+    { description: tool.description, inputSchema: z.looseObject(tool.inputSchema), annotations: { readOnlyHint: true, openWorldHint: false } },
     async (args) => {
       try {
-        const out = tool.fn(mounts, args);
+        const out = tool.fn(scoped(mounts, args._scope), args);
         if (typeof out === 'string') return { content: [{ type: 'text', text: out }] };
         return { content: [{ type: 'text', text: out.text }, { type: 'image', data: out.image.data, mimeType: out.image.mimeType }] };
       } catch (e) {

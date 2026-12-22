@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CONFIDENTIALITY_LEVELS, DEFAULT_MAX_CONFIDENTIALITY } from './constants.js';
 import { git } from './git.js';
-import { validateKbJson } from './kbjson.js';
+import { NEWER_SCHEMA_CODE, kbJsonProblem, validateKbJson } from './kbjson.js';
 import { isBareRepo } from './remote.js';
 import { UNTRUSTED_REASON, trustLocation, untrustedBy, untrustedNext } from './trust.js';
 import {
@@ -92,7 +92,10 @@ function inspect(kind, target) {
   }
   const { meta, issues } = validateKbJson(text);
   const errors = issues.filter((i) => i.level === 'error');
-  return errors.length ? { meta: null, problem: `kb.json 不合格（${errors.map((i) => i.message).join('；')}）` } : { meta, problem: null };
+  if (errors.length === 0) return { meta, problem: null };
+  // 格式比較新的知識庫：內容讀不了，但名稱還認得出來，清單上要看得出是哪一個。
+  const newer = errors.some((i) => i.code === NEWER_SCHEMA_CODE);
+  return { meta: null, problem: kbJsonProblem(errors), ...(newer && typeof meta?.name === 'string' ? { known: { name: meta.name, title: String(meta.title ?? '') } } : {}) };
 }
 
 function entries(ctx, key) {
@@ -124,8 +127,9 @@ function refusal(ctx, meta, label) {
 }
 
 function describe(e, max, names) {
-  const head = `- ${e.meta?.name ?? '（代號不明）'}  ${KIND_LABEL[e.kind] ?? '無效'}  ${e.target}`;
+  const head = `- ${e.meta?.name ?? e.known?.name ?? '（代號不明）'}  ${KIND_LABEL[e.kind] ?? '無效'}  ${e.target}`;
   if (e.untrusted) return `${head}\n    [有問題] ${e.problem}。確定可以信任時執行：kb trust "${e.target}"`;
+  if (e.problem && e.known) return `${head}\n    [有問題] ${e.problem}\n    名稱：${e.known.title}`;
   if (e.problem) return `${head}\n    [有問題] ${e.problem}`;
   if (!e.meta) return `${head}\n    內容要等 wiki MCP 下載後才能檢查`;
   if (e.key === KEY_MOUNTS && levelOf(e.meta.confidentiality) > levelOf(max)) {

@@ -49,6 +49,8 @@ class KbHost(Protocol):
     def submit(self, folder: Path, target: str) -> str: ...  # 交給入庫流程，回傳工作編號。不能加入時丟出 ValueError
     def job_state(self, job_id: str) -> str | None: ...      # 工作目前的狀態；找不到回傳 None
     def open_progress(self) -> None: ...                     # 打開整理進度
+    def ask(self) -> None: ...                               # 叫出提問的輸入框
+    def open_chat(self) -> None: ...                         # 開啟對話視窗
     def export_dir(self) -> Path: ...                        # 匯出暫存檔放哪裡
 
 
@@ -283,6 +285,14 @@ class NotesCore:
         notes = self.settings
         return {"level": notes.level, "customPrompt": notes.custom_prompt, "skipPreview": notes.skip_preview,
                 "hotkey": notes.hotkey if not self.hotkey_error else "", "dataDir": str(self.store.root)}
+
+    # ---------- 從筆記本去問知識庫 ----------
+
+    def ask_kb(self) -> None:
+        self._kb().ask()
+
+    def open_chat(self) -> None:
+        self._kb().open_chat()
 
     # ---------- 加入知識庫 ----------
 

@@ -12,7 +12,8 @@ from fake_openai import FakeOpenAI
 
 from deska import paths
 from deska.bridge import Api
-from deska.shellcore import WINDOW_CHAT, WINDOW_INPUT, WINDOW_ORB, WINDOW_SETTINGS, ShellCore
+from deska.settings import load
+from deska.shellcore import WINDOW_CHAT, WINDOW_INPUT, WINDOW_ORB, WINDOW_SETTINGS, WINDOW_TOUR, ShellCore
 
 NEEDS_NODE = pytest.mark.skipif(not shutil.which("node") or llm_wiki_dir() is None, reason="需要 node 與 DESKA_LLM_WIKI")
 WAIT_SECONDS = 30
@@ -94,11 +95,40 @@ def shell():
         fake.close()
 
 
-def test_first_run_opens_model_settings(shell):
+def test_first_run_opens_the_tour_then_model_settings(shell):
     core, ui, api, _ = shell
     core.start()
-    assert WINDOW_SETTINGS in ui.visible
-    assert api.get_state()["initialTab"] == "model"
+    # 第一次啟動：模型還沒設定，也沒看過導覽 → 開導覽，不開設定頁
+    assert WINDOW_TOUR in ui.visible and WINDOW_SETTINGS not in ui.visible
+    state = api.tour_state()
+    assert state["ok"] and state["seen"] is False and state["model"]["hasKey"] is False
+    # 全部略過：直接關掉，記下看過了，不順便開別的視窗
+    assert api.tour_finish("") == {"ok": True}
+    assert WINDOW_TOUR not in ui.visible and ui.visible == set()
+    assert load(paths.settings_file()).window.tour_seen is True
+    core.shutdown()
+
+    # 之後再啟動（模型還是沒設定）：回到原本的行為，開設定頁的模型分頁
+    ui = FakeUi()
+    core = ShellCore(ui)
+    api = Api(core)
+    try:
+        core.start()
+        assert WINDOW_SETTINGS in ui.visible and WINDOW_TOUR not in ui.visible
+        assert api.get_state()["initialTab"] == "model"
+        # 從「關於與支援」重新開始導覽
+        api.open_tour()
+        assert WINDOW_TOUR in ui.visible and (WINDOW_TOUR, "restart", {}) in ui.emitted
+        # 完成頁的卡片：關掉導覽，順便開對應的地方
+        api.tour_finish("support")
+        assert WINDOW_TOUR not in ui.visible and api.get_state()["initialTab"] == "about"
+    finally:
+        core.shutdown()
+
+
+def test_first_run_still_reports_missing_model(shell):
+    core, ui, api, _ = shell
+    core.start()
     assert ui.hotkeys == ["Ctrl+Alt+Space"]
     result = api.submit({"text": "嗨"})
     assert result["ok"] is False and "設定頁" in result["error"]
@@ -241,7 +271,7 @@ def test_viewer_payload_round_trip(shell):
 def test_knowledge_base_changes_restart_service(shell):
     core, ui, api, configure = shell
     configure(lambda body, index: {"text": "好"})
-    assert api.kb_list() == {"ok": True, "knowledgeBases": []}
+    assert api.kb_list()["knowledgeBases"] == []
     bad = api.kb_add("/no/such/folder", False)
     assert bad["ok"] is False and "找不到" in bad["message"]
 

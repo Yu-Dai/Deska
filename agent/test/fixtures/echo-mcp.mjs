@@ -28,6 +28,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         description: '原樣回傳文字',
         inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
       }, {
+        name: 'args',
+        description: '回傳收到的參數',
+        inputSchema: { type: 'object', properties: { kb: { type: 'string' } } },
+      }, {
         name: 'picture',
         description: '回傳一張圖片',
         inputSchema: { type: 'object', properties: {} },
@@ -35,6 +39,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     });
   } else if (request.method === 'tools/call' && request.params.name === 'picture') {
     reply({ content: [{ type: 'text', text: '這是圖' }, { type: 'image', data: TINY_PNG, mimeType: 'image/png' }] });
+  } else if (request.method === 'tools/call' && request.params.name === 'args') {
+    reply({ content: [{ type: 'text', text: JSON.stringify(request.params.arguments) }] });
   } else if (request.method === 'tools/call') {
     reply({ content: [{ type: 'text', text: `echo: ${request.params.arguments.text}` }] });
   } else {

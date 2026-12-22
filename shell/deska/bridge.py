@@ -151,6 +151,45 @@ class Api:
     def kb_list(self) -> dict[str, Any]:
         return self._core.kb_list()
 
+    def scope_choices(self) -> dict[str, Any]:
+        return self._safe("scope_choices", lambda: self._core.scope_choices(), {"ok": False, "error": "讀取知識庫清單時發生錯誤", "choices": [], "last": []})
+
+    # 關於與支援、初次導覽
+    def _safe(self, name: str, work: Any, fallback: dict[str, Any]) -> dict[str, Any]:
+        """出錯時回傳 fallback 加上訊息，不讓例外傳到畫面。"""
+        try:
+            return work()
+        except Exception as err:  # noqa: BLE001 - 見模組說明
+            log.exception("%s 失敗", name)
+            return {**fallback, "message": f"發生未預期的錯誤：{err}"}
+
+    def support_about(self) -> dict[str, Any]:
+        return self._safe("support_about", lambda: self._core.support_about(), {"ok": False})
+
+    def support_status(self) -> dict[str, Any]:
+        return self._safe("support_status", lambda: self._core.support_status(), {"ok": False, "rows": []})
+
+    def support_export(self) -> dict[str, Any]:
+        return self._safe("support_export", lambda: self._core.support_export(), {"ok": False})
+
+    def open_tour(self) -> None:
+        self._core.open_tour()
+
+    def tour_state(self) -> dict[str, Any]:
+        return self._safe("tour_state", lambda: self._core.tour_state(), {"ok": False})
+
+    def tour_finish(self, action: str = "") -> dict[str, Any]:
+        return self._safe("tour_finish", lambda: self._core.tour_finish(str(action or "")), {"ok": False})
+
+    def tour_try_note(self) -> dict[str, Any]:
+        return self._safe("tour_try_note", lambda: self._core.tour_try_note(), {"ok": False})
+
+    def show_input(self) -> None:
+        self._core.show_input()
+
+    def open_notebook(self) -> None:
+        self._core.notes.open_notebook()
+
     def kb_add(self, path: str, trust: bool = False) -> dict[str, Any]:
         return self._core.kb_add(path, trust)
 

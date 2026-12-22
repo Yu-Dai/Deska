@@ -18,6 +18,9 @@ _SECTION_ENABLED = "已掛載"
 _SECTION_DISABLED = "已停用"
 _UNKNOWN_NAME = "（代號不明）"
 _PROBLEM_PREFIX = "[有問題] "
+_TITLE_PREFIX = "名稱："
+# llm-wiki 對「格式比這個程式新」的知識庫給的原因（packages/llm-wiki/src/core/kbjson.js）。
+_NEWER_FORMAT = re.compile(r"格式是第 (\d+) 版，這個程式只讀得懂到第 (\d+) 版")
 
 
 @dataclass
@@ -30,6 +33,8 @@ class KnowledgeBase:
     enabled: bool
     problem: str
     note: str
+    # 這個知識庫是用比較新的程式建立的（格式第幾版）。0 表示沒有這個問題。
+    needs_update: int = 0
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -95,6 +100,10 @@ def parse_mount_list(text: str) -> list[KnowledgeBase]:
             extra = line.strip()
             if extra.startswith(_PROBLEM_PREFIX):
                 found[-1].problem = extra[len(_PROBLEM_PREFIX):]
+                newer = _NEWER_FORMAT.search(found[-1].problem)
+                found[-1].needs_update = int(newer.group(1)) if newer else 0
+            elif extra.startswith(_TITLE_PREFIX) and found[-1].problem:
+                found[-1].title = extra[len(_TITLE_PREFIX):]
             else:
                 found[-1].note = extra
     return found
@@ -412,3 +421,14 @@ def delete(target: str, typed_name: str) -> KbResult:
         return KbResult(False, f"已經從清單移除，但資料夾沒有刪掉：{problem}。請關閉正在使用它的程式後，自己刪除 {root}")
     where = "資源回收筒" if os.name == "nt" else "Deska 資料夾的 trash"
     return KbResult(True, f"已刪除「{kb.title or kb.name}」，資料夾在{where}，需要時可以還原")
+
+
+def supported_format() -> int:
+    """這個 Deska 內附的 llm-wiki 讀得懂的知識庫格式（第幾版）。讀不到時回傳 0。"""
+    constants = paths.kb_cli_script().parents[1] / "core" / "constants.js"
+    try:
+        found = re.search(r"SUPPORTED_SCHEMA_VERSIONS\s*=\s*\[([^\]]*)\]", constants.read_text(encoding="utf-8"))
+    except OSError:
+        return 0
+    numbers = [int(item) for item in re.findall(r"\d+", found.group(1))] if found else []
+    return max(numbers, default=0)

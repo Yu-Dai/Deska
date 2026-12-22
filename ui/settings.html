@@ -45,7 +45,7 @@ body{overflow-y:auto}
 .kb-actions .btn .icon{width:14px;height:14px}
 .key-box{display:flex;align-items:center;gap:10px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r-box);background:var(--surface)}
 .key-box b{flex:1;font-family:var(--font-mono);font-size:20px;letter-spacing:.06em;user-select:all}
-.kb-actions{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}
+.kb-actions{display:flex;gap:6px;flex:none}
 /* 這一頁的主要按鈕都在右下角（儲存設定、對話框的確認），所以簡短通知改放右上角，不要蓋住按鈕 */
 .toast-stack{top:84px;bottom:auto}
 /* 表單比視窗高時：標題與按鈕固定，只有中間的欄位捲動，按鈕永遠看得到 */
@@ -59,6 +59,32 @@ body{overflow-y:auto}
 .dialog .field>.row>.input{flex:1;min-width:0}
 .savebar{position:fixed;left:0;right:0;bottom:0;z-index:10;display:flex;align-items:center;justify-content:flex-end;gap:12px;padding:10px clamp(16px,3vw,32px);border-top:1px solid var(--line);background:var(--surface)}
 .savebar .muted{margin-right:auto;font-size:13px}
+/* 知識庫分頁：上方切換「我的／團隊的」，右邊是三個最常用的動作 */
+.kb-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.kb-view-n{margin-left:6px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.stack-lg{display:flex;flex-direction:column;gap:16px}
+.stack-lg[hidden]{display:none}
+/* 每一列只留一兩顆常用的按鈕，其餘收在「⋯」裡 */
+.kb-actions{flex-direction:row;align-items:center;flex-wrap:wrap;justify-content:flex-end;max-width:260px}
+.kb-item.is-outdated{background:var(--warn-tint)}
+.kb-item.is-outdated .kb-update{color:var(--ink);font-size:13px}
+/* 關於與支援 */
+.about-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px 24px;margin:0 0 12px}
+.about-facts dt{font-size:12px;color:var(--ink-3)}
+.about-facts dd{margin:2px 0 0;font-size:14px;overflow-wrap:anywhere}
+.status-list{display:flex;flex-direction:column;margin:0;padding:0;list-style:none}
+.status-list li{display:grid;grid-template-columns:150px 92px 1fr;align-items:start;gap:4px 12px;padding:11px 16px;border-top:1px solid var(--line);font-size:13px}
+.status-list li:first-child{border-top:0}
+.status-list b{font-weight:600}
+.status-list .detail{color:var(--ink-2);overflow-wrap:anywhere}
+.status-list .fix{grid-column:3;color:var(--ink)}
+@media (max-width:640px){.status-list li{grid-template-columns:1fr auto}.status-list .detail,.status-list .fix{grid-column:1/-1}}
+.diag-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.diag-col{padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-box);background:var(--surface)}
+.diag-col b{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ok)}
+.diag-col.is-out b{color:var(--ink-2)}
+.diag-col .icon{width:14px;height:14px}
+.diag-col ul{margin:8px 0 0;padding-left:18px;font-size:13px;color:var(--ink-2);display:flex;flex-direction:column;gap:4px}
 </style>
 </head>
 <body>
@@ -102,11 +128,24 @@ body{overflow-y:auto}
       <button role="tab" aria-selected="false" data-panel="tab-model" id="tabbtn-model">模型</button>
       <button role="tab" aria-selected="false" data-panel="tab-notes" id="tabbtn-notes">筆記</button>
       <button role="tab" aria-selected="false" data-panel="tab-window" id="tabbtn-window">對話視窗</button>
+      <button role="tab" aria-selected="false" data-panel="tab-about" id="tabbtn-about">關於與支援</button>
     </div>
 
     <div id="tab-kb" class="section">
-      <div class="panel">
-        <div class="panel-head"><h3>新增知識庫來源</h3><button type="button" class="btn btn-secondary btn-sm" id="kb-create-open"><svg class="icon"><use href="#i-plus"/></svg>建立新的知識庫</button></div>
+      <div class="kb-top">
+        <div class="segmented" id="kb-view" role="group" aria-label="要看哪一邊的知識庫">
+          <button type="button" data-value="mine" aria-pressed="true">我的知識庫<span class="kb-view-n" id="kb-view-mine"></span></button>
+          <button type="button" data-value="team" aria-pressed="false">團隊的知識庫<span class="kb-view-n" id="kb-view-team"></span></button>
+        </div>
+        <div class="row">
+          <button type="button" class="btn btn-primary btn-sm" id="kb-create-open"><svg class="icon"><use href="#i-plus"/></svg>建立新的</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="kb-add-open" aria-expanded="false" aria-controls="kb-add-panel">加入現有的位置</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="open-add">把檔案加入知識庫</button>
+        </div>
+      </div>
+
+      <div class="panel" id="kb-add-panel" hidden>
+        <div class="panel-head"><h3>加入現有的位置</h3><button type="button" class="btn btn-ghost btn-icon btn-sm" id="kb-add-close" aria-label="收起"><svg class="icon"><use href="#i-x"/></svg></button></div>
         <div class="panel-body stack">
           <div class="add-row">
             <div class="field" id="kb-path-field">
@@ -121,37 +160,39 @@ body{overflow-y:auto}
         </div>
       </div>
 
-      <div class="panel">
-        <div class="panel-head"><h3>我的知識庫</h3><span class="faint" id="kb-count"></span></div>
-        <ul class="kb-list" id="kb-list"></ul>
-        <div class="empty" id="kb-empty" hidden><svg class="icon"><use href="#i-book"/></svg><b>還沒有加入任何知識庫</b><span class="muted">在上面填入知識庫位置後按「加入知識庫」。</span></div>
-      </div>
-      <p class="hint">開關知識庫會立即生效。進行中的回答會在背景接續，不會中斷。</p>
-
-      <div class="panel">
-        <div class="panel-head"><h3>團隊知識庫</h3><span class="faint" id="team-count"></span><button type="button" class="btn btn-ghost btn-sm" id="team-refresh">重新整理</button></div>
-        <div class="panel-body stack">
-          <span class="hint">填入團隊放共享知識庫的資料夾，Deska 會列出底下有哪些知識庫、各收了什麼文件。加入檔案與建立知識庫時也會先和它們比對，避免重複。</span>
-          <ul class="team-roots" id="team-roots"></ul>
-          <div class="add-row">
-            <div class="field"><label class="label" for="team-root">團隊共享位置</label><input class="input mono" id="team-root" placeholder="\\fileserver\share\kb" autocomplete="off" spellcheck="false"></div>
-            <button type="button" class="btn btn-secondary" id="team-browse">選擇資料夾</button>
-            <button type="button" class="btn btn-secondary" id="team-add"><svg class="icon"><use href="#i-plus"/></svg>加入位置</button>
-          </div>
-          <div class="alert warn" id="team-problems" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="team-problems-text"></div></div>
-          <div class="field" id="team-search-field" hidden><input class="input" id="team-search" placeholder="搜尋知識庫、頁面主題或入庫過的檔名，例如 uart 鮑率" autocomplete="off" aria-label="搜尋團隊知識庫與入庫過的檔名"><span class="hint">頁面主題與檔名也找得到，不用打得完全一樣：大小寫、底線與連字號不分，差一兩個字母也算。</span></div>
+      <div class="stack-lg" id="kb-mine">
+        <div class="panel">
+          <div class="panel-head"><h3>我的知識庫</h3><span class="faint" id="kb-count"></span></div>
+          <ul class="kb-list" id="kb-list"></ul>
+          <div class="empty" id="kb-empty" hidden><svg class="icon"><use href="#i-book"/></svg><b>還沒有加入任何知識庫</b><span class="muted">按上面的「建立新的」做一個自己的，或到「團隊的知識庫」挑同事整理好的。</span></div>
         </div>
-        <ul class="kb-list" id="team-list"></ul>
+        <p class="hint">開關決定提問時要不要查這個知識庫，立即生效。進行中的回答會在背景接續，不會中斷。</p>
+
+        <div class="panel">
+          <div class="panel-head"><h3>整理進度</h3><button type="button" class="btn btn-ghost btn-sm" id="open-progress"><svg class="icon"><use href="#i-pulse"/></svg>查看整理進度</button></div>
+          <div class="panel-body stack">
+            <div class="row" id="ingest-status"><span class="status" id="ingest-badge">目前沒有整理中的工作</span><span class="muted" id="ingest-step"></span></div>
+            <label class="switch" id="menu-switch"><input type="checkbox" id="menu-toggle"><span class="track"></span>在檔案總管的右鍵選單顯示「加入我的知識庫」</label>
+            <span class="hint" id="menu-hint">Windows 11 上會出現在右鍵選單的「顯示其他選項」裡。</span>
+          </div>
+        </div>
       </div>
 
-      <div class="panel">
-        <div class="panel-head"><h3>把檔案加入知識庫</h3></div>
-        <div class="panel-body stack">
-          <p class="muted">把文字檔、PDF、Office 檔整理成知識庫頁面。整理在背景進行，完成後由你確認才會合併。</p>
-          <div class="row"><button type="button" class="btn btn-secondary" id="open-add"><svg class="icon"><use href="#i-plus"/></svg>加入檔案到知識庫</button><button type="button" class="btn btn-secondary" id="open-progress"><svg class="icon"><use href="#i-pulse"/></svg>查看整理進度</button></div>
-          <div class="row" id="ingest-status"><span class="status" id="ingest-badge">目前沒有整理中的工作</span><span class="muted" id="ingest-step"></span></div>
-          <label class="switch" id="menu-switch"><input type="checkbox" id="menu-toggle"><span class="track"></span>在檔案總管的右鍵選單顯示「加入我的知識庫」</label>
-          <span class="hint" id="menu-hint">Windows 11 上會出現在右鍵選單的「顯示其他選項」裡。</span>
+      <div class="stack-lg" id="kb-team" hidden>
+        <div class="panel">
+          <div class="panel-head"><h3>團隊的知識庫</h3><span class="faint" id="team-count"></span><button type="button" class="btn btn-ghost btn-sm" id="team-refresh">重新掃描</button></div>
+          <div class="panel-body stack">
+            <span class="hint">填入團隊放共享知識庫的資料夾，Deska 會列出底下有哪些知識庫、各收了什麼文件。加入檔案與建立知識庫時也會先和它們比對，避免重複。</span>
+            <ul class="team-roots" id="team-roots"></ul>
+            <div class="add-row">
+              <div class="field"><label class="label" for="team-root">團隊共享位置</label><input class="input mono" id="team-root" placeholder="\\fileserver\share\kb" autocomplete="off" spellcheck="false"></div>
+              <button type="button" class="btn btn-secondary" id="team-browse">選擇資料夾</button>
+              <button type="button" class="btn btn-secondary" id="team-add"><svg class="icon"><use href="#i-plus"/></svg>加入位置</button>
+            </div>
+            <div class="alert warn" id="team-problems" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="team-problems-text"></div></div>
+            <div class="field" id="team-search-field" hidden><input class="input" id="team-search" placeholder="搜尋知識庫、頁面主題或入庫過的檔名，例如 uart 鮑率" autocomplete="off" aria-label="搜尋團隊知識庫與入庫過的檔名"><span class="hint">頁面主題與檔名也找得到，不用打得完全一樣：大小寫、底線與連字號不分，差一兩個字母也算。</span></div>
+          </div>
+          <ul class="kb-list" id="team-list"></ul>
         </div>
       </div>
     </div>
@@ -254,6 +295,49 @@ body{overflow-y:auto}
         <div class="row"><button type="button" class="btn btn-secondary btn-sm" id="w-reset">放回預設位置</button></div>
       </div>
       <label class="switch"><input type="checkbox" id="w-autostart"><span class="track"></span>登入 Windows 時自動啟動 Deska</label>
+    </div>
+
+    <div id="tab-about" class="section" hidden>
+      <div class="panel">
+        <div class="panel-head"><h3>版本</h3><button type="button" class="btn btn-secondary btn-sm" id="about-copy">複製版本資訊</button></div>
+        <div class="panel-body">
+          <dl class="about-facts">
+            <div><dt>Deska 版本</dt><dd class="mono" id="about-version">—</dd></div>
+            <div><dt>知識庫格式</dt><dd id="about-format">—</dd></div>
+            <div><dt>安裝位置</dt><dd class="mono" id="about-install">—</dd></div>
+            <div><dt>資料位置</dt><dd class="mono" id="about-data">—</dd></div>
+          </dl>
+          <span class="hint">知識庫是別人用比較新的 Deska 建立時，這一版可能讀不了；那個知識庫會標上「需要更新 Deska」，其他知識庫不受影響。</span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h3>這台電腦的狀態</h3><span class="faint" id="status-summary"></span><button type="button" class="btn btn-secondary btn-sm" id="status-check">重新檢查</button></div>
+        <ul class="status-list" id="status-list"></ul>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h3>遇到問題要找人幫忙</h3></div>
+        <div class="panel-body stack">
+          <p class="muted">把診斷資料存成一個壓縮檔，交給協助你的同事或 IT。對方看得到哪裡壞了，但看不到你問過什麼。</p>
+          <div class="diag-cols">
+            <div class="diag-col">
+              <b><svg class="icon"><use href="#i-check"/></svg>會放進去</b>
+              <ul><li>版本與上面這張狀態表</li><li>設定（金鑰欄位整個拿掉）</li><li>最近 7 天的紀錄檔（遮掉看起來像金鑰的字串）</li><li>知識庫的名稱與位置</li></ul>
+            </div>
+            <div class="diag-col is-out">
+              <b><svg class="icon"><use href="#i-x"/></svg>不會放進去</b>
+              <ul><li>金鑰</li><li>問過的問題與回答</li><li>知識庫的內容</li><li>筆記與隨手記</li></ul>
+            </div>
+          </div>
+          <div class="row"><button type="button" class="btn btn-primary" id="diag-export"><svg class="icon"><use href="#i-download"/></svg>匯出診斷資料</button><span class="muted" id="diag-result">會存到桌面，並在檔案總管選取那個檔案。</span></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h3>初次導覽</h3><button type="button" class="btn btn-secondary btn-sm" id="tour-restart">重新開始導覽</button></div>
+        <div class="panel-body"><p class="muted">再看一次第一次啟動時的介紹：連上模型、團隊共享位置、挑知識庫、隨手記與筆記本。重看不會改動已經設定好的東西。</p></div>
+      </div>
     </div>
 
   </div>

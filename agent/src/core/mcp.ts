@@ -57,7 +57,8 @@ export async function connectMcpServers(
           inputSchema: remote.inputSchema,
           risk: 'write',
           async execute(input, ctx) {
-            const result = await remote.execute(input, { toolCallId: ctx.callId, messages: [], abortSignal: ctx.signal });
+            const sent = server.transformInput ? server.transformInput(toolName, input, { sessionDir: ctx.sessionDir }) : input;
+            const result = await remote.execute(sent, { toolCallId: ctx.callId, messages: [], abortSignal: ctx.signal });
             const { text, images, isError } = partsOfResult(result);
             if (isError) throw new Error(text);
             return images.length > 0 ? withImages(text, images) : text;

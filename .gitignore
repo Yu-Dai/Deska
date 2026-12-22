@@ -15,3 +15,4 @@ venv/
 /dist/
 /runtime/
 node_modules/
+packaging/team-defaults.json

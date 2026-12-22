@@ -337,6 +337,24 @@ let pendingTurn = null;
 const pendingPicked = new Set(); // 勾選要一起整理的頁（頁的代號）
 function renderPending() {
   const list = pending();
+  if (!list.length && !lib.notes.length) {
+    // 第一次打開：還沒有任何筆記，也沒有待整理的隨手記。說明這裡怎麼用。
+    const step = (n, title, text) => el('li', {}, el('span', { class: 'n', textContent: String(n) }), el('div', {}, el('b', { textContent: title }), el('span', { textContent: text })));
+    return frame({
+      title: '筆記本',
+      body: el('div', { class: 'center first', id: 'firstRun' },
+        el('h2', { textContent: '筆記本還是空的' }),
+        el('p', { textContent: '這裡放整理好的筆記。不用先想分類，照下面三步就可以開始。' }),
+        el('ol', { class: 'first-steps' },
+          step(1, '寫隨手記', `按 ${cfg.hotkey || '系統匣選單的「隨手記」'} 跳出便條，想到什麼就寫，不用管格式。`),
+          step(2, '按「整理」', 'AI 會把零散的隨手記整理成有主題、有頁面的筆記；存進去之前你可以先看過。'),
+          step(3, '想讓它查得到，就加入知識庫', '筆記預設只有你自己看得到。在頁面上按「加入知識庫」，之後提問時才會查到它。')),
+        el('div', { class: 'row-actions' },
+          el('button', { class: 'btn btn-primary', id: 'firstNote', textContent: '寫第一則隨手記', onclick: () => api.showSticky().catch(fail) }),
+          el('button', { class: 'btn', id: 'firstManual', textContent: '不經過 AI，直接建立主題和頁面', onclick: () => newPage() })),
+        el('p', { class: 'hint', textContent: `筆記存放在 ${lib.dataDir || '這台電腦'}，可以到設定頁的「筆記」分頁換位置。` })),
+    });
+  }
   if (!list.length) {
     return frame({
       title: '待整理的隨手記',
@@ -1100,6 +1118,8 @@ $('search').addEventListener('input', () => {
 });
 $('btnNew').addEventListener('click', () => newPage());
 $('btnSettings').addEventListener('click', () => api.openSettings());
+$('btnAsk').addEventListener('click', () => api.askKb().catch(fail));
+$('btnChat').addEventListener('click', () => api.openChat().catch(fail));
 $('btnCollapse').addEventListener('click', () => setCollapsed(true));
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.key === '\\') {

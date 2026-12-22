@@ -175,7 +175,7 @@ def test_shell_blocks_delete_while_ingest_is_pending_and_restarts_service(tmp_pa
         assert not api.kb_delete(str(root), "wrong")["ok"] and root.exists()
         done = api.kb_delete(str(root), "uart-notes")
         assert done["ok"] and "已刪除" in done["message"], done
-        assert not root.exists() and api.kb_list() == {"ok": True, "knowledgeBases": []}
+        assert not root.exists() and api.kb_list()["knowledgeBases"] == []
     finally:
         core.shutdown()
 

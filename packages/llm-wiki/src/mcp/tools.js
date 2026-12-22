@@ -23,6 +23,7 @@ const asList = (v) => (Array.isArray(v) ? v : v === undefined || v === null || v
 const q = (s) => JSON.stringify(s);
 
 function noMounts(mounts) {
+  if (mounts.scope) return `使用者指定這場對話只查：${mounts.scope.join('、')}，但這些知識庫目前都沒有掛載。\n下一步：告訴使用者這個範圍裡沒有可以查的知識庫，請他改選範圍。不要改查其他知識庫。`;
   const out = ['目前沒有掛載任何知識庫。'];
   if (mounts.problems.length) out.push('', '問題：', ...mounts.problems.map((p) => `- ${p}`));
   out.push('', '下一步：請使用者檢查 wiki MCP 的設定檔，確認 knowledge_bases 列出的路徑存在且是知識庫資料夾。設定檔範例：', CONFIG_EXAMPLE);
@@ -38,6 +39,9 @@ function pickKb(mounts, name) {
     return { error: `需要指定 kb。可用的知識庫代號：${names.join('、')}` };
   }
   const kb = mounts.get(String(name).trim());
+  if (!kb && mounts.outside?.(String(name).trim())) {
+    return { error: `知識庫「${name}」不在這場對話要查的範圍內。使用者指定只查：${names.join('、') || '（範圍內的知識庫目前都沒有掛載）'}。\n下一步：只用範圍內的知識庫回答，不要再查其他知識庫，也不要用其他知識庫的內容；範圍內查不到就明說查不到。` };
+  }
   if (!kb) return { error: `沒有「${name}」這個知識庫。可用的知識庫代號：${names.join('、')}\n下一步：改用上面其中一個代號再呼叫一次。` };
   return { kb };
 }

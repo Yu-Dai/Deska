@@ -11,6 +11,7 @@ import { mediaTypeForFile, parseImageInputs } from './core/images.ts';
 import type { ImageInput } from './core/images.ts';
 import { NothingToResumeError, SessionRunningError } from './core/runner.ts';
 import type { SessionRunner } from './core/runner.ts';
+import { parseScope, writeScope } from '../tools/scope.ts';
 
 // 這個 server 能讓呼叫者執行指令，所以只接受本機連線。要給其他機器用，請在前面加一層自己的驗證與代理。
 const LOOPBACK_HOST = '127.0.0.1';
@@ -104,6 +105,12 @@ function withAttachments(agent: Agent, runner: SessionRunner, input: UserInput):
   return [input.text, ...blocks].filter(Boolean).join('\n\n');
 }
 
+// 請求有帶 scope（知識庫代號的陣列）時，記下這場對話之後只查哪幾個知識庫；空陣列代表查全部。沒帶就維持原樣。
+function applyScope(runner: SessionRunner, body: Record<string, unknown> | null): void {
+  const scope = parseScope(body?.scope);
+  if (scope !== null) writeScope(runner.store.dir, scope);
+}
+
 export function createApp(agent: Agent, token: string): Hono {
   const app = new Hono();
 
@@ -133,6 +140,7 @@ export function createApp(agent: Agent, token: string): Hono {
     const input = parseUserInput(body, 'message');
     if (typeof input === 'string') return c.json(errorBody('invalid_request', input), HTTP_BAD_REQUEST);
     const runner = agent.createSession(input.text || input.files[0]?.name || IMAGE_ONLY_TITLE);
+    applyScope(runner, body);
     runner.sendMessage(withAttachments(agent, runner, input), input.images);
     return c.json(runner.describe(), HTTP_CREATED);
   });
@@ -210,6 +218,7 @@ export function createApp(agent: Agent, token: string): Hono {
     if (typeof input === 'string') return c.json(errorBody('invalid_request', input), HTTP_BAD_REQUEST);
     try {
       if (runner.status === 'running' || runner.status === 'waiting_approval') throw new SessionRunningError(runner.id);
+      applyScope(runner, body);
       runner.sendMessage(withAttachments(agent, runner, input), input.images);
     } catch (err) {
       if (err instanceof SessionRunningError) return c.json(errorBody('session_running', err.message), HTTP_CONFLICT);

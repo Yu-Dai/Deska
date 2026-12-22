@@ -42,11 +42,21 @@ class AgentClient:
                 detail = {}
             raise ApiError(err.code, detail.get("code", "http_error"), detail.get("message", f"HTTP {err.code}")) from err
 
-    def create_session(self, message: str, images: list[dict] | None = None, files: list[dict] | None = None) -> dict:
-        return self._request("POST", "/sessions", {"message": message, "images": images or [], "files": files or []})
+    # scope：這場對話只查哪幾個知識庫（代號的清單）。None 表示不改，空清單表示查全部。
 
-    def send_message(self, session_id: str, text: str, images: list[dict] | None = None, files: list[dict] | None = None) -> dict:
-        return self._request("POST", f"/sessions/{session_id}/messages", {"text": text, "images": images or [], "files": files or []})
+    def create_session(self, message: str, images: list[dict] | None = None, files: list[dict] | None = None,
+                       scope: list[str] | None = None) -> dict:
+        body: dict[str, Any] = {"message": message, "images": images or [], "files": files or []}
+        if scope is not None:
+            body["scope"] = scope
+        return self._request("POST", "/sessions", body)
+
+    def send_message(self, session_id: str, text: str, images: list[dict] | None = None, files: list[dict] | None = None,
+                     scope: list[str] | None = None) -> dict:
+        body: dict[str, Any] = {"text": text, "images": images or [], "files": files or []}
+        if scope is not None:
+            body["scope"] = scope
+        return self._request("POST", f"/sessions/{session_id}/messages", body)
 
     def list_sessions(self) -> list[dict]:
         return self._request("GET", "/sessions")["sessions"]

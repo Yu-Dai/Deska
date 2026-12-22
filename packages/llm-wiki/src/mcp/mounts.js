@@ -2,7 +2,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { CONFIDENTIALITY_LEVELS, DEFAULT_MAX_CONFIDENTIALITY, LIMITS, buildSearchIndex, loadKb, readTextFile, sortedPages } from '../core/index.js';
+import { CONFIDENTIALITY_LEVELS, DEFAULT_MAX_CONFIDENTIALITY, LIMITS, buildSearchIndex, kbJsonProblem, loadKb, readTextFile, sortedPages } from '../core/index.js';
 import { cachePathFor, readSyncInfo, syncRemote } from './cache.js';
 import { KB_CLI, defaultCacheDir } from './config.js';
 
@@ -66,7 +66,7 @@ export class Mounts {
     const kb = loadKb(root);
     const metaErrors = kb.issues.filter((i) => i.level === 'error' && i.file === 'kb.json');
     if (!kb.meta || metaErrors.length) {
-      this.problems.push(`${label} 沒有掛載：kb.json 不合格（${metaErrors.map((i) => i.message).join('；')}）`);
+      this.problems.push(`${label} 沒有掛載：${kb.meta ? kbJsonProblem(metaErrors) : 'kb.json 不合格'}`);
       return;
     }
     const name = kb.meta.name;
@@ -157,4 +157,27 @@ export class Mounts {
     }
     return files;
   }
+}
+
+/**
+ * 只看得到指定幾個知識庫的掛載。names 是知識庫代號的清單；不是清單或是空的就回傳原本的掛載（全部都查）。
+ * 給「這場對話只查這幾個知識庫」用：範圍外的知識庫在搜尋、讀取、列目錄時都當作不存在，
+ * 指名要讀時回一句說明（見 tools.js 的 pickKb）。
+ */
+export function scoped(mounts, names) {
+  const wanted = Array.isArray(names) ? names.map((n) => String(n).trim()).filter(Boolean) : [];
+  if (wanted.length === 0) return mounts;
+  const inScope = (name) => wanted.includes(name);
+  return {
+    problems: mounts.problems,
+    entries: mounts.entries,
+    scope: wanted,
+    refresh: () => mounts.refresh(),
+    names: () => mounts.names().filter(inScope),
+    all: () => mounts.all().filter((kb) => inScope(kb.name)),
+    get: (name) => (inScope(name) ? mounts.get(name) : null),
+    /** 這個代號有掛載，只是不在這次的範圍裡。 */
+    outside: (name) => !inScope(name) && mounts.get(name) !== null,
+    rawTexts: (kb) => mounts.rawTexts(kb),
+  };
 }

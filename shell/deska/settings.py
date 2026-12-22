@@ -99,6 +99,8 @@ class WindowSettings:
     input_bottom: int | None = None
     # 登入 Windows 時自動啟動 Deska（提醒要 Deska 開著才會跳）。
     auto_launch: bool = False
+    # 初次導覽看過（或略過）了沒。看過就不再自動跳出來，之後從「關於與支援」重看。
+    tour_seen: bool = False
 
 
 @dataclass
@@ -263,6 +265,12 @@ _KEY_SECTIONS = ("model", "organize")
 
 def load(path: Path) -> Settings:
     settings = Settings()
+    if not path.exists():
+        # 第一次啟動：套用打包時附的團隊預設值（模型位址、模型名稱、共享位置）。之後一律以設定檔為準。
+        from . import teamdefaults
+
+        defaults = teamdefaults.read()
+        return apply_update(settings, defaults) if defaults else settings
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):

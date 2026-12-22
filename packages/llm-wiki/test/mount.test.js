@@ -149,6 +149,19 @@ test('mount list：空的設定、狀態與問題', () => {
   assert.match(out, /已停用（1）：\n- secret-kb/);
 });
 
+test('mount list：格式比較新的知識庫看得出是哪一個，並說明要更新程式', () => {
+  const dir = tmp();
+  const newer = path.join(dir, 'newer');
+  fs.cpSync(SAMPLE_KB, newer, { recursive: true });
+  const meta = readJson(path.join(newer, 'kb.json'));
+  fs.writeFileSync(path.join(newer, 'kb.json'), JSON.stringify({ ...meta, name: 'from-future', title: '未來的知識庫', schema_version: 7, extra_field: 1 }));
+  const { where } = setup({ knowledge_bases: [{ path: SAMPLE_KB }, { path: newer }] });
+  const text = mountList(where).text;
+  assert.match(text, /- from-future  本機  .*newer\n    \[有問題\] 這個知識庫的格式是第 7 版，這個程式只讀得懂到第 1 版，需要更新程式才能使用\n    名稱：未來的知識庫/);
+  assert.match(text, /- sample-uart  本機/);
+  assert.match(mountAdd(setup().where, newer).text, /無法加入：這個知識庫的格式是第 7 版/);
+});
+
 test('mount remove／disable／enable', () => {
   const { dir, file, where } = setup({ knowledge_bases: [{ path: SAMPLE_KB }] });
   const other = makeRepoKb(path.join(dir, 'other'), 'other-kb');

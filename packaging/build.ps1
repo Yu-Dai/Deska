@@ -132,6 +132,18 @@ Pip-Install $Py @("-r", "shell\requirements-dev.txt", "-r", "packages\to-markdow
 if ($LASTEXITCODE -ne 0) { Fail "PyInstaller 打包失敗，請把上面的錯誤訊息回報" }
 if (-not (Test-Path (Join-Path $Root "dist\Deska\Deska.exe"))) { Fail "打包結束了，但找不到 dist\Deska\Deska.exe" }
 
+# 團隊預設設定：有 packaging\team-defaults.json 就放到 Deska.exe 旁邊，同事第一次啟動時會自動帶入
+# 模型位址、模型名稱與團隊共享位置（金鑰不放在這裡，每個人自己填）。格式見 team-defaults.example.json。
+$TeamDefaults = Join-Path $PSScriptRoot "team-defaults.json"
+if (Test-Path $TeamDefaults) {
+    & $Py -c "import json, sys; json.load(open(sys.argv[1], encoding='utf-8-sig'))" $TeamDefaults
+    if ($LASTEXITCODE -ne 0) { Fail "packaging\team-defaults.json 不是正確的 JSON，請對照 team-defaults.example.json 修正" }
+    Copy-Item $TeamDefaults (Join-Path $Root "dist\Deska\team-defaults.json") -Force
+    Write-Host "已附上團隊預設設定 team-defaults.json"
+} else {
+    Write-Host "沒有 packaging\team-defaults.json，這次不附團隊預設設定（同事要自己填模型位址）"
+}
+
 # ---- 5. 壓縮 ----
 Step "5/5 壓縮"
 $Version = (& $Py -c "import sys; sys.path.insert(0, 'shell'); import deska; print(deska.__version__)").Trim()

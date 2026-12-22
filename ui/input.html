@@ -15,9 +15,13 @@
 .bar .logo-chip{margin-bottom:1px}
 .bar .logo-slot{width:28px;height:28px;border:0}
 .bar .composer{flex:1;min-width:0}
-.bar-foot{display:flex;justify-content:space-between;gap:12px;margin-top:4px;padding-left:46px;font-size:12px;color:var(--ink-3)}
-.bar-foot button{padding:0;border:0;background:none;color:var(--blue-strong);font-size:12px;cursor:pointer}
-.bar-foot button:hover{text-decoration:underline}
+.bar-foot{display:flex;align-items:center;gap:10px;margin-top:6px;font-size:12px;color:var(--ink-3)}
+.bar-keys{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar-link{flex:none;padding:0;border:0;background:none;color:var(--blue-strong);font-size:12px;cursor:pointer}
+.bar-link:hover{text-decoration:underline}
+.bar-foot .scope-btn{flex:none;max-width:46%}
+/* 範圍清單接在輸入列下面，視窗跟著長高 */
+.bar>.scope-panel{margin-top:8px;border-color:var(--line)}
 </style>
 </head>
 <body class="floating">
@@ -56,14 +60,17 @@
     </form>
   </div>
   <div class="bar-foot">
-    <span>Enter 送出，Shift+Enter 換行，Esc 關閉</span>
-    <button type="button" id="open-chat">開啟對話紀錄</button>
+    <button type="button" class="scope-btn" id="scope-btn"></button>
+    <span class="bar-keys">Enter 送出　Ctrl+K 選範圍　Esc 關閉</span>
+    <button type="button" class="bar-link" id="open-chat">開啟對話紀錄</button>
   </div>
+  <div class="scope-panel" id="scope-panel"></div>
 </div>
 
 <script src="assets/sam-ui.js"></script>
 <script src="js/deska.js"></script>
 <script src="js/composer.js"></script>
+<script src="js/scope.js"></script>
 <script>
 (function () {
   const bar = document.getElementById('bar');
@@ -78,18 +85,37 @@
     Deska.call('resize_input', height).catch(() => {});
   }
 
+  // 提問範圍：每次叫出輸入框都從「全部」開始；選好的範圍會跟著問題進到那場對話。
+  const scope = DeskaScope.create({
+    button: document.getElementById('scope-btn'), panel: document.getElementById('scope-panel'),
+    withLast: true,
+    onToggle: () => requestAnimationFrame(reportHeight),
+    onChange: () => requestAnimationFrame(reportHeight),
+    onDone: () => composer.focus(),
+  });
+
   const composer = DeskaComposer.create(document.getElementById('composer'), {
     onResize: reportHeight,
     onEscape: () => Deska.call('hide_window', 'input'),
     onSubmit: async (payload) => {
-      const result = await Deska.call('submit', payload);
+      const result = await Deska.call('submit', { ...payload, scope: scope.get() });
       if (!result.ok) throw new Error(result.error);
+      scope.open(false);
+      scope.reset();
     },
   });
 
   document.getElementById('open-chat').addEventListener('click', () => Deska.call('open_chat', null));
-  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') Deska.call('hide_window', 'input'); });
-  Deska.on('shown', () => { composer.focus(); reportHeight(); });
+  document.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      scope.open(!scope.isOpen());
+      if (!scope.isOpen()) composer.focus();
+    } else if (event.key === 'Escape') {
+      Deska.call('hide_window', 'input');
+    }
+  });
+  Deska.on('shown', () => { scope.open(false); scope.reset(); scope.reload(); composer.focus(); reportHeight(); });
   Deska.ready.then(() => { composer.focus(); reportHeight(); });
 })();
 </script>

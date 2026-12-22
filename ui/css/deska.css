@@ -155,3 +155,32 @@ body.floating{background:transparent;overflow:hidden}
 .sources-detail{display:flex;flex-direction:column;gap:4px;padding:0 0 8px 16px}
 .sources-pages{display:flex;flex-wrap:wrap;gap:4px}
 .kb-sources{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink-3)}
+
+/* 提問範圍：按鈕與勾選清單（js/scope.js），對話視窗與熱鍵輸入框共用 */
+.scope-btn{display:inline-flex;align-items:center;gap:6px;max-width:100%;height:26px;padding:0 8px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink-2);font-size:12px;cursor:pointer}
+.scope-btn:hover{border-color:var(--line-strong);color:var(--ink)}
+.scope-btn .icon{width:13px;height:13px;flex:none}
+.scope-btn [data-role="scope-text"]{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scope-btn.is-scoped{border-color:var(--blue-solid);background:var(--blue-tint);color:var(--blue-strong);font-weight:600}
+.scope-panel{display:flex;flex-direction:column;gap:6px;padding:10px;border:1px solid var(--line-strong);border-radius:var(--r-box);background:var(--surface);font-size:13px;color:var(--ink)}
+.scope-panel[hidden]{display:none}
+.scope-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 4px}
+.scope-head b{font-size:13px;font-weight:600}
+.scope-link{padding:0;border:0;background:none;color:var(--blue-strong);font-size:12px;cursor:pointer}
+.scope-link:disabled{color:var(--ink-3);cursor:default}
+.scope-link:not(:disabled):hover{text-decoration:underline}
+.scope-last{display:flex;align-items:baseline;gap:8px;width:100%;padding:7px 10px;border:1px dashed var(--line-strong);border-radius:var(--r-control);background:var(--paper);color:var(--ink);font-size:13px;text-align:left;cursor:pointer}
+.scope-last:hover{border-color:var(--blue-solid)}
+.scope-last-label{flex:none;color:var(--ink-3);font-size:12px}
+.scope-last-names{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scope-list{display:flex;flex-direction:column;max-height:216px;overflow-y:auto}
+.scope-row{display:flex;align-items:center;gap:10px;width:100%;padding:7px 8px;border:0;border-radius:var(--r-control);background:none;color:var(--ink);font-size:13px;text-align:left;cursor:pointer}
+.scope-row:hover,.scope-row:focus-visible{background:var(--sunken)}
+.scope-box{display:inline-flex;align-items:center;justify-content:center;flex:none;width:16px;height:16px;border:1.5px solid var(--line-strong);border-radius:4px;background:var(--surface);color:transparent}
+.scope-box .icon{width:12px;height:12px}
+.scope-row[aria-checked="true"] .scope-box{border-color:var(--blue-solid);background:var(--blue-solid);color:var(--on-navy)}
+.scope-name{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px}
+.scope-name>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scope-kind{flex:none;color:var(--ink-3);font-size:12px}
+.scope-key{flex:none;min-width:18px;padding:0 4px;border:1px solid var(--line);border-radius:4px;color:var(--ink-3);font-family:var(--font-mono);font-size:11px;text-align:center}
+.scope-hint,.scope-empty{margin:0;padding:0 4px;color:var(--ink-3);font-size:12px}
