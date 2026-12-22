@@ -49,8 +49,23 @@
 
   // ---- 第 1 步：模型 ----
 
+  // 說明文字和設定頁「模型」分頁一致（js/settings.js 的 FORMAT_HINTS）。
+  const FORMAT_HINTS = {
+    openai: { format: '公司閘道這類 OpenAI 相容的端點（/chat/completions）。', url: '填到 /v1 這一層，不含 /chat/completions。', header: '金鑰要放在哪個 header。留空表示用標準的 Authorization: Bearer。' },
+    anthropic: { format: 'Anthropic 的 Messages API（/v1/messages）。', url: '填到網域或 /v1 這一層，不含 /messages。', header: '金鑰要放在哪個 header。留空表示用標準的 x-api-key。' },
+  };
+  let apiFormat = 'openai';
+  function showFormat() {
+    const hints = FORMAT_HINTS[apiFormat] || FORMAT_HINTS.openai;
+    for (const button of el('t-format').querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.value === apiFormat));
+    el('t-format-hint').textContent = hints.format;
+    el('t-url-hint').textContent = hints.url;
+    el('t-key-header-hint').textContent = hints.header;
+  }
+  el('t-format').addEventListener('change', (event) => { apiFormat = event.detail; showFormat(); });
+
   function modelUpdate() {
-    return { model: { base_url: el('t-url').value, model: el('t-model').value, api_key: el('t-key').value } };
+    return { model: { api_format: apiFormat, base_url: el('t-url').value, model: el('t-model').value, api_key: el('t-key').value, api_key_header: el('t-key-header').value } };
   }
 
   function modelError(message) {
@@ -166,11 +181,14 @@
       el('tour-version').textContent = `版本 ${state.version}`;
       el('t-url').value = state.model.baseUrl;
       el('t-model').value = state.model.model;
+      el('t-key-header').value = state.model.apiKeyHeader || '';
+      apiFormat = state.model.apiFormat || 'openai';
       el('t-key').value = '';
       el('t-key').placeholder = state.model.hasKey ? '已設定，留空表示不變更' : '';
       for (const id of ['t-note-key', 't-note-key-2']) el(id).textContent = state.noteHotkey || '系統匣選單';
       el('t-ask-key').textContent = state.hotkey || '系統匣選單';
     }
+    showFormat();
     el('t-test-result').hidden = true;
     modelError('');
     show(0);

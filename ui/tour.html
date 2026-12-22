@@ -51,7 +51,8 @@ button.tour-card:hover{border-color:var(--blue-solid)}
 .tour-foot .spacer{flex:1}
 .linkish{padding:0;border:0;background:none;color:var(--ink-2);font-size:13px;cursor:pointer;text-decoration:underline}
 .linkish:hover{color:var(--ink)}
-.row-fields{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px}
+.row-fields{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px}
+#step-2 .row-fields{align-items:flex-end}
 .row-fields .field{flex:1;min-width:220px}
 </style>
 </head>
@@ -99,10 +100,21 @@ button.tour-card:hover{border-color:var(--blue-solid)}
 
   <section class="tour-step" id="step-1" hidden>
     <h1><small>第 1 步，共 4 步</small>連上模型</h1>
-    <p>Deska 用公司的模型回答問題。位址和模型名稱通常已經填好，你只需要填自己的金鑰。</p>
-    <div class="field" id="f-url"><label class="label" for="t-url">模型 URL</label><input class="input mono" id="t-url" autocomplete="off" spellcheck="false"></div>
+    <p>Deska 用公司的模型回答問題。這裡的欄位和設定頁「模型」分頁是同一份；位址和模型名稱通常已經填好，你只需要填自己的 API Key。</p>
+    <div class="field">
+      <span class="label">API 格式</span>
+      <div class="segmented" id="t-format" role="group" aria-label="API 格式">
+        <button type="button" aria-pressed="true" data-value="openai">OpenAI 相容</button>
+        <button type="button" aria-pressed="false" data-value="anthropic">Anthropic</button>
+      </div>
+      <span class="hint" id="t-format-hint"></span>
+    </div>
+    <div class="field" id="f-url"><label class="label" for="t-url">模型 URL</label><input class="input mono" id="t-url" autocomplete="off" spellcheck="false"><span class="hint" id="t-url-hint"></span></div>
     <div class="field" id="f-model"><label class="label" for="t-model">模型名稱</label><input class="input mono" id="t-model" autocomplete="off" spellcheck="false"></div>
-    <div class="field"><label class="label" for="t-key">金鑰</label><input class="input mono" id="t-key" type="password" autocomplete="off" spellcheck="false"><span class="hint" id="t-key-hint">金鑰會加密後存在這台電腦，不會顯示出來。沒有金鑰的話請向 IT 申請。</span></div>
+    <div class="row-fields">
+      <div class="field"><label class="label" for="t-key">API Key</label><input class="input mono" id="t-key" type="password" autocomplete="off" spellcheck="false"><span class="hint" id="t-key-hint">加密後存在這台電腦，不會顯示出來。沒有的話請向 IT 申請。</span></div>
+      <div class="field"><label class="label" for="t-key-header">API Key Header</label><input class="input mono" id="t-key-header" placeholder="api-key" autocomplete="off" spellcheck="false"><span class="hint" id="t-key-header-hint"></span></div>
+    </div>
     <div class="row"><button type="button" class="btn btn-secondary" id="t-test">測試連線</button><span class="status" id="t-test-result" hidden></span></div>
     <div class="alert bad" id="t-model-error" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="t-model-error-text"></div></div>
   </section>

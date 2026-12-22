@@ -425,6 +425,10 @@ const server = http.createServer((req, res) => {
   await t.click('#t-next'); await t.waitForTimeout(150);
   if ((await t.inputValue('#t-url')) !== 'http://llm.corp.example/v1' || (await t.inputValue('#t-model')) !== 'qwen3.6-35b') problems.push('導覽第 1 步沒有預填模型位址與名稱');
   if (await t.locator('#t-skip-all').isVisible()) problems.push('開始之後不該再出現「全部略過」');
+  if ((await t.inputValue('#t-key-header')) !== 'api-key' || !(await t.locator('#t-format button[data-value="openai"][aria-pressed="true"]').count())) problems.push('導覽第 1 步要帶入設定裡的 API 格式與 API Key Header');
+  await t.click('#t-format button[data-value="anthropic"]'); await t.waitForTimeout(100);
+  if (!(await t.locator('#t-key-header-hint').innerText()).includes('x-api-key')) problems.push('導覽切換 API 格式時說明要跟著換');
+  await t.click('#t-format button[data-value="openai"]');
   await t.fill('#t-key', 'k'); await t.click('#t-test'); await t.waitForTimeout(900);
   if (!(await t.locator('#t-test-result').innerText()).includes('連線成功')) problems.push('導覽的測試連線沒有顯示結果');
   await t.screenshot({ path: path.join(out, 'tour-1-model.png') });

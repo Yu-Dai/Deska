@@ -103,6 +103,7 @@ def test_first_run_opens_the_tour_then_model_settings(shell):
     state = api.tour_state()
     assert state["ok"] and state["seen"] is False and state["model"]["hasKey"] is False
     # 全部略過：直接關掉，記下看過了，不順便開別的視窗
+    assert (state["model"]["apiFormat"], state["model"]["apiKeyHeader"]) == ("openai", "")
     assert api.tour_finish("") == {"ok": True}
     assert WINDOW_TOUR not in ui.visible and ui.visible == set()
     assert load(paths.settings_file()).window.tour_seen is True

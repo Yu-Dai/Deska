@@ -180,7 +180,7 @@
     support_export: async () => { await wait(400); return { ok: true, path: 'C:\\Users\\sam\\Desktop\\Deska-診斷-20261222-0930.zip', message: '已存到 C:\\Users\\sam\\Desktop\\Deska-診斷-20261222-0930.zip' }; },
     open_tour: async () => { window.__tourOpened = true; },
     tour_state: async () => ({ ok: true, version: '0.1.0', seen: false, hotkey: 'Ctrl+Alt+Space', noteHotkey: 'Alt+`',
-      model: { baseUrl: 'http://llm.corp.example/v1', model: 'qwen3.6-35b', hasKey: false, apiFormat: 'openai' } }),
+      model: { baseUrl: 'http://llm.corp.example/v1', model: 'qwen3.6-35b', hasKey: false, apiFormat: 'openai', apiKeyHeader: 'api-key' } }),
     tour_finish: async (action) => { window.__tourFinished = action || 'done'; return { ok: true }; },
     tour_try_note: async () => ({ ok: true }),
     show_input: async () => {}, open_notebook: async () => {}, open_settings: async () => {}, hide_window: async () => {},

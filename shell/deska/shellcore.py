@@ -978,7 +978,8 @@ class ShellCore:
         model = self.settings.model
         return {
             "ok": True, "version": __version__, "seen": self.settings.window.tour_seen,
-            "model": {"baseUrl": model.base_url, "model": model.model, "hasKey": bool(model.api_key), "apiFormat": model.api_format},
+            "model": {"baseUrl": model.base_url, "model": model.model, "hasKey": bool(model.api_key), "apiFormat": model.api_format,
+                      "apiKeyHeader": model.api_key_header},
             "hotkey": self.settings.window.hotkey, "noteHotkey": self.settings.notes.hotkey,
         }
 
