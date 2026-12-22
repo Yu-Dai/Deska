@@ -171,6 +171,19 @@ export function searchWikiTool(mounts, args = {}) {
   return [`${first.what}：查無結果。已經查過：`, ...tried.map((place) => `- ${place}`), '', '下一步（擇一）：', ...first.advice].join('\n');
 }
 
+/**
+ * 一次查好幾個知識庫時，說明每個知識庫各命中多少。
+ * 結果照相關程度排、只顯示前幾筆：某個知識庫的頁面標題都有這個詞時會佔滿整頁，
+ * 另一個知識庫只在內文提到的那一頁就看不到了，而答案可能正好在那裡。
+ */
+function perKb(byKb, shown, kbs, unit, argHint) {
+  if (kbs.length < 2 || !byKb || byKb.length === 0) return [];
+  const lines = [`各知識庫命中：${byKb.map((k) => `${k.kb} ${k.count} ${unit}`).join('、')}。`];
+  const hidden = byKb.filter((k) => !shown.some((r) => r.kb === k.kb)).map((k) => k.kb);
+  if (hidden.length > 0) lines.push(`${hidden.join('、')} 的結果不在這次顯示的結果裡：要看的話加上 kb 再查一次，例如 SearchWiki(${argHint}, kb=${q(hidden[0])})。`);
+  return lines;
+}
+
 /** SearchWiki 的關鍵字搜尋。回傳 { none, place, what, advice, text }：none 是完全沒有命中。 */
 function termsReport(mounts, kbs, terms, { scope, where, limit, offset }) {
   const place = `${where}的${scope === 'raw' ? '原始來源檔' : '頁面'}`;
@@ -193,7 +206,7 @@ function termsReport(mounts, kbs, terms, { scope, where, limit, offset }) {
     return { none: found.total === 0, place, what, advice, text };
   }
 
-  const out = [`${label}：共 ${found.total} 筆，顯示第 ${offset + 1}-${offset + shown.length} 筆。`, ''];
+  const out = [`${label}：共 ${found.total} 筆，顯示第 ${offset + 1}-${offset + shown.length} 筆。`, ...perKb(found.byKb, shown, kbs, '筆', 'terms=[…]'), ''];
   shown.forEach((r, i) => {
     if (scope === 'wiki') {
       out.push(`${offset + i + 1}. 知識庫 ${r.kb}｜頁面 ${r.id}｜${r.title}`);
@@ -238,7 +251,7 @@ function grepReport(kbs, pattern, { scope, where, limit, offset, context, narrow
     return { none: found.total === 0, place, what, advice, text };
   }
   const unit = scope === 'raw' ? '個檔案' : '個頁面';
-  const out = [`${note}${label}：共 ${found.total} ${unit}、${found.totalHits} 行命中，顯示第 ${offset + 1}-${offset + shown.length} ${unit.slice(0, 1)}。`, ''];
+  const out = [`${note}${label}：共 ${found.total} ${unit}、${found.totalHits} 行命中，顯示第 ${offset + 1}-${offset + shown.length} ${unit.slice(0, 1)}。`, ...perKb(found.byKb, shown, kbs, unit, 'pattern=…'), ''];
   const byName = new Map(kbs.map((k) => [k.name, k]));
   shown.forEach((r, i) => {
     const id = scope === 'raw' ? null : pathToPageId(r.path);

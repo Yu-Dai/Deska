@@ -83,14 +83,21 @@ export function searchRaw(sources, terms, opts = {}) {
     }
   }
   out.sort((a, b) => Number(b.nameHit) - Number(a.nameHit) || b.hitCount - a.hitCount || (a.path < b.path ? -1 : 1));
-  return { results: out.slice(0, limit), total: out.length };
+  return { results: out.slice(0, limit), total: out.length, byKb: countByKb(out) };
+}
+
+/** 每個知識庫各命中幾筆，多的在前。只顯示前幾筆時，靠這個看得出其他知識庫也有結果。 */
+export function countByKb(hits) {
+  const counts = new Map();
+  for (const hit of hits) counts.set(hit.kb, (counts.get(hit.kb) ?? 0) + 1);
+  return [...counts].map(([kb, count]) => ({ kb, count })).sort((a, b) => b.count - a.count || (a.kb < b.kb ? -1 : 1));
 }
 
 /**
  * @param {{ kb: string|null, pages: object[] }[]} indexes 一個或多個知識庫的搜尋索引
  * @param {string[]} terms 關鍵字，任一命中即算
  * @param {{ limit?: number }} [opts]
- * @returns {{ results: object[], total: number, terms: string[] }}
+ * @returns {{ results: object[], total: number, terms: string[], byKb: { kb: string|null, count: number }[] }}
  */
 export function searchWiki(indexes, terms, opts = {}) {
   const limit = opts.limit ?? LIMITS.searchDefaultLimit;
@@ -105,5 +112,5 @@ export function searchWiki(indexes, terms, opts = {}) {
     }
   }
   hits.sort((a, b) => b.score - a.score || (`${a.kb}:${a.id}` < `${b.kb}:${b.id}` ? -1 : 1));
-  return { results: hits.slice(0, limit), total: hits.length, terms: norm };
+  return { results: hits.slice(0, limit), total: hits.length, terms: norm, byKb: countByKb(hits) };
 }

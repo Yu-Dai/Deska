@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LIMITS, MARKDOWN_EXTENSIONS } from './constants.js';
 import { listHeadings } from './markdown.js';
+import { countByKb } from './search.js';
 import { readTextFile } from './text.js';
 
 const CHILD = path.join(path.dirname(fileURLToPath(import.meta.url)), 'grep-child.js');
@@ -153,7 +154,7 @@ export function grepLines(sources, pattern, opts = {}) {
     if (budget <= 0) break;
   }
   const collapsed = context > 0 ? shown.reduce((n, r) => n + r.hits.filter((h) => !h.expanded).length, 0) : 0;
-  return { results: out, total: out.length, totalHits, literal, context, auto, expanded, collapsed };
+  return { results: out, total: out.length, totalHits, literal, context, auto, expanded, collapsed, byKb: countByKb(out) };
 }
 
 /** 讀出知識庫裡要比對的檔案內容。不是 UTF-8 文字的檔案略過。 */

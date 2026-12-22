@@ -167,6 +167,25 @@ test('SearchWiki：scope=raw 搜尋原始檔並指向 FetchRaw', () => {
   assert.match(searchWikiTool(m, { pattern: 'irq_enable\\(' }), /頁面查無結果，已自動放大範圍。[\s\S]*raw\/uart_drv\.c/);
 });
 
+test('SearchWiki：查好幾個知識庫時列出各自命中多少，沒顯示到的知識庫要點出來', () => {
+  // sample-uart 的頁面標題都有 UART，會佔滿前幾筆；other 只有一頁在內文提到。
+  const other = otherKb({ 'wiki/overview/links.md': makePage({ title: '常用連結', summary: '新人會用到的連結' }, '## 工具\n\n- UART 除錯工具的下載位置：共享資料夾 → Tools\n') });
+  const m = new Mounts([SAMPLE_KB, other]);
+  const out = searchWikiTool(m, { terms: ['uart'], limit: 5 });
+  assert.match(out, /各知識庫命中：sample-uart 12 筆、other 1 筆。/);
+  assert.match(out, /other 的結果不在這次顯示的結果裡：要看的話加上 kb 再查一次，例如 SearchWiki\(terms=\[…\], kb="other"\)。/);
+  assert.doesNotMatch(out, /知識庫 other｜頁面/);
+  // 都顯示得到時只列數量，不多說
+  const shownAll = searchWikiTool(m, { terms: ['uart'], limit: 50 });
+  assert.match(shownAll, /各知識庫命中：sample-uart 12 筆、other 1 筆。/);
+  assert.doesNotMatch(shownAll, /不在這次顯示的結果裡/);
+  // 樣式比對、原始來源檔也一樣
+  assert.match(searchWikiTool(m, { pattern: 'uart', limit: 3 }), /各知識庫命中：sample-uart \d+ 個頁面、other 1 個頁面。\nother 的結果不在這次顯示的結果裡：[^\n]*SearchWiki\(pattern=…, kb="other"\)/);
+  // 只查一個知識庫時不需要這一行
+  assert.doesNotMatch(searchWikiTool(m, { terms: ['uart'], kb: 'sample-uart' }), /各知識庫命中/);
+  assert.doesNotMatch(searchWikiTool(sample(), { terms: ['uart'] }), /各知識庫命中/);
+});
+
 test('SearchWiki：指定的知識庫查無結果時，自動改查其他知識庫', () => {
   // 答案在另一個知識庫的連結頁；提問的一方卻只在它以為相關的那個知識庫裡找。
   const other = otherKb({
