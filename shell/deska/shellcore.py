@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import __version__, autostart, catalog, citations, contextmenu, converter, ingest, kbmanager, links, nothink, packmap, paths, removal, scope as scope_module, sourcelist, support, teamdir, versions
+from . import __version__, autostart, catalog, citations, contextmenu, converter, exttools, ingest, kbmanager, links, nothink, packmap, paths, removal, scope as scope_module, sourcelist, support, teamdir, versions
 from . import settings as settings_module
 from .client import ApiError
 from .modeltest import test_model
@@ -365,6 +365,8 @@ class ShellCore:
         from_chat = session_id is not None or payload.get("fromChat") is True
         # scope：這場對話只查哪幾個知識庫。畫面沒帶（None）就不改；新對話沒帶等於查全部。
         chosen = scope_module.clean(payload.get("scope")) if "scope" in payload else None
+        if chosen and scope_module.nothing_left(chosen, {tool.id for tool in exttools.load() if tool.enabled}):
+            return {"ok": False, "error": "這場對話把知識庫和外部工具都關掉了，沒有地方可以查。請在提問範圍裡至少打開一個"}
         try:
             new_id = self.coordinator.submit(text, payload.get("images") or [], payload.get("files") or [], session_id, chosen)
         except ServiceError as err:
@@ -408,7 +410,10 @@ class ShellCore:
         choices = [{"name": kb.name, "title": kb.title or kb.name, "kind": kb.kind}
                    for kb in found if kb.enabled and not kb.problem and kb.name]
         names = {choice["name"] for choice in choices}
-        return {"ok": True, "choices": choices, "last": [name for name in scope_module.last() if name in names]}
+        # 外部工具：設定頁開著的那些。這場對話可以個別關掉，或關掉知識庫只用它們。
+        tools = [{"id": tool.id, "title": tool.title, "purpose": tool.purpose} for tool in exttools.load() if tool.enabled]
+        return {"ok": True, "choices": choices, "tools": tools,
+                "last": scope_module.keep_known(scope_module.last(), names, {tool["id"] for tool in tools})}
 
     def list_sessions(self) -> dict[str, Any]:
         try:
@@ -865,6 +870,56 @@ class ShellCore:
             except ModelError as err:
                 message += f"（還沒辦法確認怎麼關掉模型的思考：{err}）"
         return {"ok": ok, "message": message}
+
+    # ---- 外部工具（使用者加入的 MCP 伺服器）----
+
+    def ext_list(self) -> dict[str, Any]:
+        return {"ok": True, "tools": [tool.public() for tool in exttools.load()]}
+
+    def ext_parse(self, text: str) -> dict[str, Any]:
+        """把貼上的設定認出來，轉成可以帶進表格的草稿。不儲存。"""
+        try:
+            return {"ok": True, "drafts": exttools.parse_pasted(str(text or ""))}
+        except exttools.ExternalToolError as err:
+            return {"ok": False, "message": str(err)}
+
+    def _ext_changed(self, tools: list[exttools.ExternalTool]) -> None:
+        exttools.save(tools)
+        # 要重啟問答服務才會掛上。放到背景做，設定頁不用等；進行中的回答會接續。
+        threading.Thread(target=self._restart_service, name="deska-service-restart", daemon=True).start()
+
+    def ext_save(self, entry: dict[str, Any]) -> dict[str, Any]:
+        try:
+            tools, saved = exttools.apply(exttools.load(), entry if isinstance(entry, dict) else {})
+        except exttools.ExternalToolError as err:
+            return {"ok": False, "message": str(err)}
+        self._ext_changed(tools)
+        return {"ok": True, "tool": saved.public(), "tools": [tool.public() for tool in tools]}
+
+    def ext_test(self, entry: dict[str, Any]) -> dict[str, Any]:
+        """實際連一次，列出這個伺服器提供的工具。用表格目前填的值測，不儲存；金鑰留空就用已經存的那一把。"""
+        try:
+            _, candidate = exttools.apply(exttools.load(), entry if isinstance(entry, dict) else {})
+        except exttools.ExternalToolError as err:
+            return {"ok": False, "message": str(err), "tools": []}
+        return exttools.probe(candidate)
+
+    def ext_toggle(self, tool_id: str, enabled: bool) -> dict[str, Any]:
+        tools = exttools.load()
+        target = next((tool for tool in tools if tool.id == tool_id), None)
+        if target is None:
+            return {"ok": False, "message": "找不到這個外部工具，可能已經被移除"}
+        target.enabled = bool(enabled)
+        self._ext_changed(tools)
+        return {"ok": True, "tools": [tool.public() for tool in tools]}
+
+    def ext_remove(self, tool_id: str) -> dict[str, Any]:
+        tools = exttools.load()
+        kept = [tool for tool in tools if tool.id != tool_id]
+        if len(kept) == len(tools):
+            return {"ok": False, "message": "找不到這個外部工具，可能已經被移除"}
+        self._ext_changed(kept)
+        return {"ok": True, "tools": [tool.public() for tool in kept]}
 
     def _restart_service(self) -> None:
         """模型設定或知識庫掛載變了就重啟服務。沒設定好模型時只停掉，等使用者補齊。"""

@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { defineConfig } from './src/core/config.ts';
 import { createDeskaModel } from './tools/modelclient.ts';
+import { createSessionPrompt, createToolFilter, externalServers, parseExternalTools } from './tools/exttools.ts';
 import { withScope } from './tools/scope.ts';
 
 const env = process.env;
@@ -118,6 +119,9 @@ const wikiServer = env.DESKA_WIKI_MCP
   }
   : {};
 
+// 使用者在設定頁加入的外部工具（MCP 伺服器）。見 tools/exttools.ts。
+const externalTools = parseExternalTools(env.DESKA_EXTERNAL_TOOLS);
+
 export default defineConfig({
   // 連線方式見 tools/modelclient.ts：每個請求用新連線，超過時限沒回應就放棄並重試。
   model: createDeskaModel(env),
@@ -136,7 +140,10 @@ export default defineConfig({
   // 問答只需要讀取：讀檔工具只在兩種情況用得到：使用者附了很長的文字檔，或某一筆查詢結果超過上面的門檻。
   // 不提供寫檔與執行指令。
   builtinTools: ['read_file', 'list_dir'],
-  mcpServers: wikiServer,
+  mcpServers: { ...wikiServer, ...externalServers(externalTools) },
+  // 提問範圍：關掉的外部工具（或關掉知識庫時的 wiki 工具）這場對話整組不提供。
+  toolFilter: createToolFilter(externalTools),
+  sessionPrompt: createSessionPrompt(externalTools),
   // 預設關閉。設定頁打開後，模型可以把「要讀很多頁」的查詢交給 subagent，只收回摘要，主對話的上下文不會被塞滿。
   subagents: subagentsEnabled
     ? { enabled: true, maxParallel: 3, maxPerTurn: 6,
@@ -147,8 +154,8 @@ export default defineConfig({
     } }
     : { enabled: false },
 
-  // wiki MCP 是唯讀的，不需要每次詢問。
-  approval: { mode: 'ask', allow: ['wiki__*'] },
+  // wiki MCP 是唯讀的，不需要每次詢問。外部工具是使用者自己加入的，一樣不逐次詢問。
+  approval: { mode: 'ask', allow: ['wiki__*', ...externalTools.map((tool) => `${tool.id}__*`)] },
 
   // 用量上限跟著步數走，避免步數還沒到就先被用量擋下。
   // modelRetries 設 0：模型沒回應時由殼層接續重試（看得到第幾次），兩層都重試會讓等待時間相乘。

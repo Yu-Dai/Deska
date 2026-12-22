@@ -171,7 +171,10 @@ export async function runSubagent(parent: LoopDeps, host: SubagentHost, request:
         },
       },
       model: type.model,
-      registry: type.registry,
+      // 主對話這一場被排除的工具，subagent 也不能用。
+      registry: parent.config.toolFilter
+        ? type.registry.subset((t) => parent.config.toolFilter!(t.name, { sessionDir: child.dir }))
+        : type.registry,
       systemPrompt: type.promptFor(child),
       store: child,
       emit,

@@ -9,7 +9,7 @@ import subprocess
 import threading
 from typing import Callable
 
-from . import catalog, paths
+from . import catalog, exttools, paths
 from .settings import Settings
 
 STARTUP_TIMEOUT_SECONDS = 40
@@ -56,6 +56,8 @@ def build_env(settings: Settings, token: str, with_catalog: bool = True) -> dict
         env["DESKA_WIKI_CONFIG"] = str(paths.wiki_config_file())
     else:
         env.pop("DESKA_WIKI_MCP", None)
+    # 使用者加入的外部工具（MCP 伺服器）。含金鑰，和模型的金鑰一樣只放在子行程的環境裡。
+    env["DESKA_EXTERNAL_TOOLS"] = exttools.env_value(exttools.load())
     return env
 
 
@@ -64,7 +66,7 @@ def build_ingest_env(settings: Settings, token: str, workspace: str) -> dict[str
     # 入庫服務不需要目錄，也不能去更新「問答服務目前用的目錄」的紀錄。
     settings = settings.for_organizing()
     env = build_env(settings, token, with_catalog=False)
-    for name in ("DESKA_WIKI_MCP", "DESKA_WIKI_CONFIG", "DESKA_CUSTOM_PROMPT"):
+    for name in ("DESKA_WIKI_MCP", "DESKA_WIKI_CONFIG", "DESKA_CUSTOM_PROMPT", "DESKA_EXTERNAL_TOOLS"):
         env.pop(name, None)
     env.update({
         "DESKA_INGEST_WORKSPACE": workspace,
@@ -114,7 +116,7 @@ class AgentService:
             ready = threading.Event()
             found: dict[str, str] = {}
             process = subprocess.Popen(  # noqa: S603 - 執行的是內附的 node 與固定的腳本
-                [node, str(cli), "serve", "--port", "0", "--config", str(paths.agent_dir() / self._config)],
+                [node, *paths.node_flags(), str(cli), "serve", "--port", "0", "--config", str(paths.agent_dir() / self._config)],
                 cwd=str(paths.agent_dir()),
                 env=env,
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -133,7 +135,7 @@ class AgentService:
                     self._on_log(line)
                     warning = _MCP_WARNING.search(line)
                     if warning:
-                        self.warnings.append(f"知識庫服務（{warning.group(1)}）連線失敗：{warning.group(2)}")
+                        self.warnings.append(self._describe_failure(warning.group(1), warning.group(2)))
                     match = _URL_LINE.search(line)
                     if match:
                         found["url"] = match.group(1)
@@ -148,6 +150,14 @@ class AgentService:
                 raise ServiceError(f"Agent 服務沒有啟動成功。最後的輸出：\n{tail}")
             self.url = found["url"]
             self.generation += 1
+
+    @staticmethod
+    def _describe_failure(server: str, message: str) -> str:
+        """服務回報某個 MCP 伺服器連不上。wiki 是內附的知識庫服務，其餘是使用者加入的外部工具。"""
+        if server == "wiki":
+            return f"知識庫服務（{server}）連線失敗：{message}"
+        title = next((tool.title for tool in exttools.load() if tool.id == server), server)
+        return f"外部工具「{title}」連不上，這次啟動沒有掛上它。到設定頁的「外部工具」按測試連線看原因。（{message}）"
 
     def stop(self) -> None:
         with self._lock:

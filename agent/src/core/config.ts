@@ -18,7 +18,18 @@ export type McpInputTransform = (tool: string, input: unknown, context: { sessio
 export type McpServerConfig = (
   | { command: string; args?: string[]; env?: Record<string, string>; cwd?: string }
   | { url: string; type?: 'http' | 'sse'; headers?: Record<string, string> }
-) & { transformInput?: McpInputTransform };
+) & {
+  transformInput?: McpInputTransform;
+  // 連線並取得工具清單最多等多久。沒設定就一直等（本機啟動的 server 用不到）。
+  // 網路上的 server 連不上時可能卡很久，設了才不會拖住整個 agent 的啟動。
+  connectTimeoutMs?: number;
+};
+
+// 每場對話可以用哪些工具：回傳 false 的工具這場對話完全看不到（不交給模型，模型呼叫了也當作不存在）。
+// subagent 的 sessionDir 在主對話的 subagents/<id> 底下。
+export type ToolFilter = (toolName: string, context: { sessionDir: string }) => boolean;
+// 每場對話各自附在系統提示最後面的一段文字。toolNames 是這場對話實際可用的工具。
+export type SessionPrompt = (context: { sessionDir: string; toolNames: string[] }) => string;
 
 export type ApprovalPolicy = {
   mode: 'ask' | 'never';
@@ -87,6 +98,8 @@ export type AgentConfig = {
   // 內建工具（read_file、write_file、list_dir、run_command）。true 全部提供，false 全部不提供，陣列只提供列出的。
   builtinTools?: boolean | string[];
   mcpServers?: Record<string, McpServerConfig>;
+  toolFilter?: ToolFilter;
+  sessionPrompt?: SessionPrompt;
   approval?: Partial<ApprovalPolicy>;
   limits?: Partial<Limits>;
   context?: Partial<ContextLimits>;
@@ -102,6 +115,8 @@ export type ResolvedConfig = {
   tools: AgentTool[];
   builtinTools: boolean | string[];
   mcpServers: Record<string, McpServerConfig>;
+  toolFilter: ToolFilter | null;
+  sessionPrompt: SessionPrompt | null;
   approval: ApprovalPolicy;
   limits: Limits;
   context: ContextLimits;
@@ -162,6 +177,8 @@ export function resolveConfig(config: AgentConfig, baseDir: string): ResolvedCon
     tools: config.tools ?? [],
     builtinTools: config.builtinTools ?? true,
     mcpServers: config.mcpServers ?? {},
+    toolFilter: config.toolFilter ?? null,
+    sessionPrompt: config.sessionPrompt ?? null,
     approval: { mode: config.approval?.mode ?? 'ask', allow: config.approval?.allow ?? [] },
     limits: { ...DEFAULT_LIMITS, ...config.limits },
     context: { ...DEFAULT_CONTEXT_LIMITS, ...config.context },

@@ -37,19 +37,65 @@ function partsOfResult(result: unknown): { text: string; images: ImageInput[]; i
   return { text, images, isError: (result as { isError?: boolean }).isError === true };
 }
 
+/** 連線失敗時把底層的原因也帶出來（例如憑證不被信任、找不到主機）：只寫「fetch failed」沒有人看得懂。 */
+function explain(err: unknown): string {
+  const parts: string[] = [];
+  for (let current = err as { message?: string; code?: string; cause?: unknown } | undefined; current && parts.length < 4; current = current.cause as typeof current) {
+    const text = [current.code, current.message].filter(Boolean).join('：');
+    if (text && !parts.includes(text)) parts.push(text);
+  }
+  return parts.join(' ← ') || String(err);
+}
+
+type Connected = { client: { close: () => Promise<void> }; tools: Record<string, any> };
+
+async function connect(server: McpServerConfig): Promise<Connected> {
+  let client: Connected['client'] | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let gaveUp = false;
+  const work = (async () => {
+    const created = await createMCPClient({ transport: transportFor(server) as any });
+    client = created;
+    // 已經超過時限才連上：沒有人會用它了，關掉。
+    if (gaveUp) void created.close().catch(() => {});
+    return { client: created, tools: (await created.tools()) as Record<string, any> };
+  })();
+  if (!server.connectTimeoutMs) return work;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      gaveUp = true;
+      if (client) void client.close().catch(() => {});
+      reject(new Error(`等了 ${Math.round(server.connectTimeoutMs! / 1000)} 秒沒有回應`));
+    }, server.connectTimeoutMs);
+  });
+  work.catch(() => {});   // 超過時限之後才失敗的，不要變成沒人接的錯誤
+  try {
+    return await Promise.race([work, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // 單一 MCP server 連不上不該讓整個 agent 起不來，所以失敗會被收集起來回報，其餘 server 照常註冊。
+// 各個 server 同時連線（慢的不拖住快的），但工具照設定裡的順序註冊。
 export async function connectMcpServers(
   servers: Record<string, McpServerConfig>,
   registry: ToolRegistry,
 ): Promise<McpConnection> {
   const clients: { close: () => Promise<void> }[] = [];
   const failures: McpConnection['failures'] = [];
+  const entries = Object.entries(servers);
+  const settled = await Promise.allSettled(entries.map(([, server]) => connect(server)));
 
-  for (const [serverName, server] of Object.entries(servers)) {
+  for (const [index, [serverName, server]] of entries.entries()) {
+    const outcome = settled[index]!;
+    if (outcome.status === 'rejected') {
+      failures.push({ server: serverName, message: explain(outcome.reason) });
+      continue;
+    }
     try {
-      const client = await createMCPClient({ transport: transportFor(server) as any });
+      const { client, tools } = outcome.value;
       clients.push(client);
-      const tools = (await client.tools()) as Record<string, any>;
       for (const [toolName, remote] of Object.entries(tools)) {
         const definition: AgentTool = {
           name: `${serverName}${NAME_SEPARATOR}${toolName}`,

@@ -114,12 +114,20 @@ export class Agent {
     return new Agent(config, model, registry, skills, mcp, subagents);
   }
 
+  /** 這場對話可以用的工具：設定有 toolFilter 時，被它排除的工具這場對話完全看不到。 */
+  registryFor(store: SessionStore): ToolRegistry {
+    const filter = this.config.toolFilter;
+    return filter ? this.registry.subset((t) => filter(t.name, { sessionDir: store.dir })) : this.registry;
+  }
+
   systemPromptFor(store: SessionStore): string {
+    const registry = this.registryFor(store);
     return composePrompt([
       this.config.systemPrompt,
-      environmentSection(store, this.registry),
+      environmentSection(store, registry),
       renderSkillIndex(this.skills),
-      this.#subagents ? delegationGuide(this.config.subagents) : '',
+      this.#subagents && registry.get(DELEGATE_TOOL_NAME) ? delegationGuide(this.config.subagents) : '',
+      this.config.sessionPrompt?.({ sessionDir: store.dir, toolNames: registry.list().map((t) => t.name) }) ?? '',
     ]);
   }
 
@@ -128,6 +136,7 @@ export class Agent {
       config: this.config,
       model: this.model,
       registry: this.registry,
+      registryFor: (s) => this.registryFor(s),
       systemPromptFor: (s) => this.systemPromptFor(s),
       subagents: this.#subagents,
     });

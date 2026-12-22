@@ -7,11 +7,14 @@ import { SessionStore } from './store.ts';
 import type { SessionMeta } from './store.ts';
 import { runSubagent } from './subagents.ts';
 import type { SubagentHost } from './subagents.ts';
+import type { ToolRegistry } from './tools/registry.ts';
 
 export type Listener = (event: StreamEvent) => void;
 
 export type RunnerDeps = Pick<LoopDeps, 'config' | 'model' | 'registry'> & {
   systemPromptFor: (store: SessionStore) => string;
+  // 這場對話可以用的工具。沒給就是全部。
+  registryFor?: (store: SessionStore) => ToolRegistry;
   subagents: SubagentHost | null;
 };
 
@@ -174,7 +177,7 @@ export class SessionRunner {
         const loopDeps: LoopDeps = {
           config: this.#deps.config,
           model: this.#deps.model,
-          registry: this.#deps.registry,
+          registry: this.#deps.registryFor?.(this.store) ?? this.#deps.registry,
           systemPrompt: this.#deps.systemPromptFor(this.store),
           store: this.store,
           emit: (body) => this.#emit(body),

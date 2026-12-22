@@ -41,6 +41,12 @@ def node_exe() -> str | None:
     return shutil.which("node")
 
 
+def node_flags() -> list[str]:
+    """啟動 node 時一律帶的選項。--use-system-ca：信任 Windows 憑證庫裡的憑證，
+    公司內部網站（自家簽的憑證）才連得上，例如使用者加入的外部工具。Node 22.15 起支援。"""
+    return ["--use-system-ca"]
+
+
 def _package(name: str) -> Path:
     """隨 Deska 一起帶的套件。開發時直接用倉庫裡 packages/ 的那一份；打包後沒有 packages/，用 runtime/ 裡帶進來的。"""
     source = resource_root() / "packages" / name
