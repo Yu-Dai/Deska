@@ -799,6 +799,7 @@ class ShellCore:
         tab, self._initial_tab = self._initial_tab, None
         return {
             "version": __version__, "settings": self.settings.public_dict(), "initialTab": tab,
+            "defaultHotkey": settings_module.DEFAULT_HOTKEY, "defaultNoteHotkey": settings_module.DEFAULT_NOTE_HOTKEY,
             "serviceError": self._service_error, "warnings": list(self.service.warnings), "hotkeyError": self._hotkey_error,
             "noteHotkeyError": self.notes.hotkey_error,
         }
@@ -981,6 +982,7 @@ class ShellCore:
             "model": {"baseUrl": model.base_url, "model": model.model, "hasKey": bool(model.api_key), "apiFormat": model.api_format,
                       "apiKeyHeader": model.api_key_header},
             "hotkey": self.settings.window.hotkey, "noteHotkey": self.settings.notes.hotkey,
+            "defaultHotkey": settings_module.DEFAULT_HOTKEY, "defaultNoteHotkey": settings_module.DEFAULT_NOTE_HOTKEY,
         }
 
     def tour_finish(self, action: str = "") -> dict[str, Any]:

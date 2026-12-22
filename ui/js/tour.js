@@ -1,11 +1,12 @@
-/* 初次導覽：連上模型、團隊共享位置、挑知識庫、認識隨手記與筆記本。每一步都可以略過。 */
+/* 初次導覽：連上模型、團隊共享位置、挑知識庫、設定熱鍵。每一步都可以略過。筆記的介紹放在完成頁。 */
 (function () {
   'use strict';
   const el = (id) => document.getElementById(id);
   const LAST_STEP = 5;
-  const NEXT_TEXT = ['開始', '儲存並繼續', '繼續', '', '知道了，完成', '開始使用'];
+  const NEXT_TEXT = ['開始', '儲存並繼續', '繼續', '', '儲存並繼續', '開始使用'];
   let step = 0;
   let team = { roots: [], entries: [], problems: [], scanning: false };
+  let hotkeysReady = false;
 
   function node(tag, className, text) {
     const created = document.createElement(tag);
@@ -39,7 +40,7 @@
     });
     el('dots-text').textContent = inSteps ? `第 ${step} 步，共 4 步` : '';
     el('t-back').hidden = step === 0 || step === LAST_STEP;
-    el('t-skip').hidden = !(step >= 1 && step <= 3);
+    el('t-skip').hidden = !(step >= 1 && step <= 4);
     // 「全部略過」只在還沒開始時提供；開始之後每一步有自己的略過。
     el('t-skip-all').hidden = step !== 0;
     el('t-next').textContent = nextLabel();
@@ -158,6 +159,39 @@
     return failed.length === 0;
   }
 
+  // ---- 第 4 步：熱鍵 ----
+
+  function hotkeyError(message) {
+    el('t-hotkey-error').hidden = !message;
+    el('t-hotkey-error-text').textContent = message || '';
+  }
+
+  // 完成頁上顯示的熱鍵，跟著剛剛存的設定走；沒設熱鍵就說從系統匣開。
+  function showKeys(hotkey, noteHotkey) {
+    el('t-ask-key').textContent = hotkey || '系統匣選單';
+    el('t-note-how').textContent = '';
+    if (noteHotkey) {
+      const key = document.createElement('span');
+      key.className = 'tour-kbd';
+      key.id = 't-note-key';
+      key.textContent = noteHotkey;
+      el('t-note-how').append('按 ', key);
+    } else {
+      el('t-note-how').textContent = '從系統匣選單選「隨手記」';
+    }
+  }
+
+  async function saveHotkeys() {
+    const result = await Deska.call('save_settings', { window: { hotkey: el('t-hotkey').value }, notes: { hotkey: el('t-note-hotkey').value } });
+    if (!result.ok) { hotkeyError((result.problems || ['儲存失敗']).join('；')); return false; }
+    // 存得進去不代表登記得上：被別的程式佔用時殼層會回報，留在這一步讓使用者換一組。
+    const taken = [result.state && result.state.hotkeyError, result.state && result.state.noteHotkeyError].filter(Boolean);
+    if (taken.length > 0) { hotkeyError(taken.join('；') + '　請換一組再存，或先略過這一步。'); return false; }
+    hotkeyError('');
+    showKeys(el('t-hotkey').value, el('t-note-hotkey').value);
+    return true;
+  }
+
   // ---- 按鈕 ----
 
   const finish = (action) => Deska.call('tour_finish', action || '');
@@ -165,6 +199,7 @@
   el('t-next').addEventListener('click', () => busy(el('t-next'), async () => {
     if (step === 1 && !(await saveModel())) return;
     if (step === 3 && picked().length > 0 && !(await addPicked())) return;
+    if (step === 4 && !(await saveHotkeys())) return;
     if (step === LAST_STEP) { await finish(''); return; }
     show(step + 1);
   }));
@@ -185,12 +220,19 @@
       apiFormat = state.model.apiFormat || 'openai';
       el('t-key').value = '';
       el('t-key').placeholder = state.model.hasKey ? '已設定，留空表示不變更' : '';
-      for (const id of ['t-note-key', 't-note-key-2']) el(id).textContent = state.noteHotkey || '系統匣選單';
-      el('t-ask-key').textContent = state.hotkey || '系統匣選單';
+      el('t-hotkey').value = state.hotkey;
+      el('t-note-hotkey').value = state.noteHotkey;
+      if (!hotkeysReady) {
+        hotkeysReady = true;
+        DeskaHotkey.attach(el('t-hotkey'), { fallback: state.defaultHotkey });
+        DeskaHotkey.attach(el('t-note-hotkey'), { fallback: state.defaultNoteHotkey, allowEmpty: true });
+      }
+      showKeys(state.hotkey, state.noteHotkey);
     }
     showFormat();
     el('t-test-result').hidden = true;
     modelError('');
+    hotkeyError('');
     show(0);
   }
 

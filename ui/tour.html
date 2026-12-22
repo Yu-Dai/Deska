@@ -94,7 +94,7 @@ button.tour-card:hover{border-color:var(--blue-solid)}
       <li><span class="n">1</span><div><b>連上模型</b><span>填公司模型的金鑰，測試一下連不連得上。</span></div></li>
       <li><span class="n">2</span><div><b>團隊共享位置</b><span>告訴 Deska 同事整理好的知識庫放在哪裡。</span></div></li>
       <li><span class="n">3</span><div><b>挑幾個知識庫</b><span>勾選想查的，之後提問就會查它們。</span></div></li>
-      <li><span class="n">4</span><div><b>認識隨手記與筆記本</b><span>不用設定，只是讓你知道有這個功能、怎麼打開。</span></div></li>
+      <li><span class="n">4</span><div><b>設定你的熱鍵</b><span>選好叫出提問框和隨手記的按鍵，直接在鍵盤上按就能設定。</span></div></li>
     </ol>
   </section>
 
@@ -140,26 +140,24 @@ button.tour-card:hover{border-color:var(--blue-solid)}
   </section>
 
   <section class="tour-step" id="step-4" hidden>
-    <h1><small>第 4 步，共 4 步</small>還有一件事：隨手記與筆記本</h1>
-    <p>除了問知識庫，Deska 也能幫你記東西。這一步不用設定，知道有、知道怎麼打開就好；細節等你第一次打開筆記本時會再說明。</p>
-    <div class="tour-cards">
-      <div class="tour-card"><svg class="icon"><use href="#i-file"/></svg><b>隨手記</b><span>按 <span class="tour-kbd" id="t-note-key">Alt+`</span> 跳出一張便條，想到什麼先寫下來，不用管格式。</span></div>
-      <div class="tour-card"><svg class="icon"><use href="#i-grid"/></svg><b>AI 幫你整理</b><span>在筆記本按「整理」，零散的隨手記會被整理成有主題、有頁面的筆記。</span></div>
-      <div class="tour-card"><svg class="icon"><use href="#i-calendar"/></svg><b>筆記本與提醒</b><span>整理好的筆記放在筆記本；寫到「明天三點開會」這類內容時可以設提醒。</span></div>
-    </div>
-    <p><b>從哪裡開：</b>按熱鍵，或在螢幕右下角的系統匣對 Deska 圖示按右鍵，選「隨手記」「筆記本」或「提醒」。</p>
-    <div class="row"><button type="button" class="btn btn-secondary" id="t-try-note">現在試寫一則隨手記</button><span class="hint">便條會跳出來，這個視窗留著。</span></div>
+    <h1><small>第 4 步，共 4 步</small>設定你的熱鍵</h1>
+    <p>在任何程式裡按下熱鍵，就能叫出 Deska。點一下欄位，再直接在鍵盤上按想用的組合鍵；用預設的也可以，直接按「儲存並繼續」。</p>
+    <div class="field"><label class="label" for="t-hotkey">叫出提問框</label><input class="input mono" id="t-hotkey" aria-label="叫出提問框的熱鍵" autocomplete="off" spellcheck="false"><span class="hint">按一下就跳出輸入框，問完自動收起來。</span></div>
+    <div class="field"><label class="label" for="t-note-hotkey">叫出隨手記</label><input class="input mono" id="t-note-hotkey" aria-label="叫出隨手記的熱鍵" autocomplete="off" spellcheck="false"><span class="hint">跳出一張便條，想到什麼先寫下來。不想用熱鍵的話，之後從系統匣選單開。</span></div>
+    <div class="alert bad" id="t-hotkey-error" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="t-hotkey-error-text"></div></div>
+    <p class="hint">要搭配 Ctrl、Alt、Shift 或 Win（F1–F12 可以單獨用）。有些組合會被 Windows 自己用掉（例如 Win+L），按了沒反應就換一組。</p>
   </section>
 
   <section class="tour-step" id="step-5" hidden>
     <h1>設定好了，可以開始用</h1>
-    <p>Deska 會待在系統匣。下面是最常用的四件事，點一下可以直接打開。</p>
+    <p>Deska 會待在系統匣（螢幕右下角）。下面是最常用的四件事，點一下可以直接打開。</p>
     <div class="tour-cards">
       <button type="button" class="tour-card" data-finish="ask"><svg class="icon"><use href="#i-search"/></svg><b>隨時提問</b><span>按 <span class="tour-kbd" id="t-ask-key">Ctrl+Alt+Space</span> 叫出輸入框，問完就收起來。</span></button>
       <button type="button" class="tour-card" data-finish="add"><svg class="icon"><use href="#i-upload"/></svg><b>把自己的文件變成知識庫</b><span>在檔案上按右鍵選「加入我的知識庫」，或從這裡加入。</span></button>
-      <button type="button" class="tour-card" data-finish="notebook"><svg class="icon"><use href="#i-book"/></svg><b>隨手記與筆記本</b><span>按 <span class="tour-kbd" id="t-note-key-2">Alt+`</span> 寫隨手記，在筆記本讓 AI 整理。</span></button>
+      <button type="button" class="tour-card" data-finish="notebook"><svg class="icon"><use href="#i-book"/></svg><b>隨手記與筆記本</b><span><span id="t-note-how">按 <span class="tour-kbd" id="t-note-key">Alt+`</span></span> 跳出便條，想到什麼先寫；在筆記本按「整理」，AI 會整理成有主題的筆記，寫到時間還能設提醒。</span></button>
       <button type="button" class="tour-card" data-finish="support"><svg class="icon"><use href="#i-info"/></svg><b>遇到問題</b><span>設定頁的「關於與支援」可以看狀態、匯出診斷資料給協助的人。</span></button>
     </div>
+    <div class="row"><button type="button" class="btn btn-secondary" id="t-try-note">現在試寫一則隨手記</button><span class="hint">便條會跳出來，這個視窗留著。</span></div>
     <p class="hint">想再看一次這份導覽：設定 → 關於與支援 → 重新開始導覽。</p>
   </section>
 </main>
@@ -174,6 +172,7 @@ button.tour-card:hover{border-color:var(--blue-solid)}
 
 <script src="assets/sam-ui.js"></script>
 <script src="js/deska.js"></script>
+<script src="js/hotkey.js"></script>
 <script src="js/tour.js"></script>
 </body>
 </html>

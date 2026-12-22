@@ -71,7 +71,7 @@
   let lastScope = ['sample-uart'];
   const sessionScopes = {};
   const state = {
-    version: '0.1.0（示範資料）', serviceError: null, warnings: [], hotkeyError: null, initialTab: new URLSearchParams(location.search).get('tab'),
+    version: '0.1.0（示範資料）', serviceError: null, warnings: [], hotkeyError: null, initialTab: new URLSearchParams(location.search).get('tab'), defaultHotkey: 'Ctrl+Alt+Space', defaultNoteHotkey: 'Alt+`',
     settings: {
       organize: { enabled: false, api_format: 'anthropic', base_url: 'https://api.anthropic.com', model: 'claude-sonnet-5-5', api_key_set: true, api_key_header: '', context_length: null, max_output_tokens: null, supports_images: true, reasoning_effort: '' },
       model: { api_format: 'openai', base_url: 'https://gateway.example/v1', model: 'demo-model', api_key_set: true, api_key_header: 'api-key', context_length: 32000, max_output_tokens: 4000, custom_prompt: '', supports_images: true, max_turn_minutes: 30, max_steps: 60, request_timeout_seconds: 300, reasoning_effort: 'low', use_subagents: false, max_parallel_ingest: 5, parallel_per_kb: 3 },
@@ -149,13 +149,17 @@
     get_state: async () => state,
     save_settings: async (update) => {
       const problems = [];
-      if (update.model.base_url && !/^https?:\/\//.test(update.model.base_url)) problems.push('模型 URL 要以 http:// 或 https:// 開頭');
+      if (update.model && update.model.base_url && !/^https?:\/\//.test(update.model.base_url)) problems.push('模型 URL 要以 http:// 或 https:// 開頭');
+      const keys = [(update.window || {}).hotkey || state.settings.window.hotkey, update.notes ? update.notes.hotkey : state.settings.notes.hotkey];
+      if (keys[0] && keys[0] === keys[1]) problems.push('輸入框和隨手記不能用同一組熱鍵，請改掉其中一組');
       if (problems.length > 0) return { ok: false, problems };
       Object.assign(state.settings.model, update.model, { api_key_set: true });
       delete state.settings.model.api_key;
       Object.assign(state.settings.organize, update.organize);
       delete state.settings.organize.api_key;
       Object.assign(state.settings.window, update.window);
+      Object.assign(state.settings.notes, update.notes);
+      window.__savedHotkeys = [state.settings.window.hotkey, state.settings.notes.hotkey];
       return { ok: true, state };
     },
     test_model: async () => { await wait(600); return { ok: true, message: '連線成功，模型有回覆。' }; },
@@ -179,7 +183,7 @@
     ] }; },
     support_export: async () => { await wait(400); return { ok: true, path: 'C:\\Users\\sam\\Desktop\\Deska-診斷-20261222-0930.zip', message: '已存到 C:\\Users\\sam\\Desktop\\Deska-診斷-20261222-0930.zip' }; },
     open_tour: async () => { window.__tourOpened = true; },
-    tour_state: async () => ({ ok: true, version: '0.1.0', seen: false, hotkey: 'Ctrl+Alt+Space', noteHotkey: 'Alt+`',
+    tour_state: async () => ({ ok: true, version: '0.1.0', seen: false, hotkey: 'Ctrl+Alt+Space', noteHotkey: 'Alt+`', defaultHotkey: 'Ctrl+Alt+Space', defaultNoteHotkey: 'Alt+`',
       model: { baseUrl: 'http://llm.corp.example/v1', model: 'qwen3.6-35b', hasKey: false, apiFormat: 'openai', apiKeyHeader: 'api-key' } }),
     tour_finish: async (action) => { window.__tourFinished = action || 'done'; return { ok: true }; },
     tour_try_note: async () => ({ ok: true }),

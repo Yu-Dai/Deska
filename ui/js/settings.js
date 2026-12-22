@@ -58,8 +58,15 @@
 
   // ---- 載入與儲存 ----
 
+  let hotkeysReady = false;
   function fill(state) {
     const { model, window: win, notes } = state.settings;
+    if (!hotkeysReady) {
+      // 熱鍵欄位：點一下直接按組合鍵（js/hotkey.js）
+      hotkeysReady = true;
+      DeskaHotkey.attach(el('w-hotkey'), { fallback: state.defaultHotkey });
+      DeskaHotkey.attach(el('n-hotkey'), { fallback: state.defaultNoteHotkey, allowEmpty: true });
+    }
     const organize = state.settings.organize || {};
     formats.m = model.api_format || 'openai';
     formats.o = organize.api_format || 'openai';

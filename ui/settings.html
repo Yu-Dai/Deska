@@ -258,7 +258,7 @@ body{overflow-y:auto}
     <div id="tab-notes" class="section" hidden>
       <div class="stack"><p class="hint">工作時按熱鍵叫出隨手記，想到什麼就寫；之後按「整理」，AI 會把內容整理成筆記本裡的頁面，放在對應的主題底下。筆記本從系統匣的「筆記本」或隨手記裡打開。</p></div>
       <div class="grid">
-        <div class="field"><label class="label" for="n-hotkey">叫出隨手記的熱鍵</label><input class="input mono" id="n-hotkey" placeholder="Alt+`" autocomplete="off" spellcheck="false"><span class="hint">在任何程式裡都有效，不能和輸入框的熱鍵相同。留空表示不用熱鍵，從系統匣開。</span></div>
+        <div class="field"><label class="label" for="n-hotkey">叫出隨手記的熱鍵</label><input class="input mono" id="n-hotkey" aria-label="叫出隨手記的熱鍵" autocomplete="off" spellcheck="false"><span class="hint">點一下欄位，再直接按想用的組合鍵。在任何程式裡都有效，不能和輸入框的熱鍵相同；不使用熱鍵的話從系統匣開。</span></div>
         <div class="field"><label class="label" for="n-dir">筆記存放位置</label><div class="row"><input class="input mono" id="n-dir" autocomplete="off" spellcheck="false"><button type="button" class="btn btn-secondary" id="n-pick">選擇資料夾</button></div><span class="hint">筆記是 notes 資料夾裡的 Markdown 檔，一個分類一個資料夾，可以直接用其他軟體開啟。換位置不會搬動原本的檔案。</span></div>
       </div>
       <div class="field">
@@ -279,7 +279,7 @@ body{overflow-y:auto}
 
     <div id="tab-window" class="section" hidden>
       <div class="grid">
-        <div class="field" id="f-hotkey"><label class="label" for="w-hotkey">開啟輸入框的熱鍵</label><input class="input mono" id="w-hotkey" placeholder="Ctrl+Alt+Space" autocomplete="off" spellcheck="false"><span class="hint" id="w-hotkey-hint">用 + 連接，至少要有 Ctrl、Alt、Shift、Win 其中一個，例如 Ctrl+Alt+Space。</span></div>
+        <div class="field" id="f-hotkey"><label class="label" for="w-hotkey">開啟輸入框的熱鍵</label><input class="input mono" id="w-hotkey" aria-label="開啟輸入框的熱鍵" autocomplete="off" spellcheck="false"><span class="hint" id="w-hotkey-hint">點一下欄位，再直接按想用的組合鍵。要搭配 Ctrl、Alt、Shift 或 Win（F1–F12 可以單獨用）。</span></div>
         <div class="field">
           <span class="label">送出問題後</span>
           <div class="segmented" id="w-after" role="group" aria-label="送出問題後">
@@ -496,6 +496,7 @@ body{overflow-y:auto}
 
 <script src="assets/sam-ui.js"></script>
 <script src="js/deska.js"></script>
+<script src="js/hotkey.js"></script>
 <script src="js/sources.js"></script>
 <script src="js/settings.js"></script>
 </body>

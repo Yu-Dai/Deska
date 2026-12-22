@@ -51,8 +51,10 @@ def parse_hotkey(text: str) -> tuple[int, int]:
             raise ValueError(f"熱鍵「{text}」裡的「{part}」不是認得的按鍵")
     if key is None:
         raise ValueError(f"熱鍵「{text}」只有修飾鍵，還要加一個主要按鍵，例如 Space")
-    if modifiers == 0:
-        raise ValueError(f"熱鍵「{text}」至少要有一個修飾鍵（Ctrl、Alt、Shift、Win），否則會蓋掉一般打字")
+    is_function_key = _FIRST_FUNCTION_KEY <= key < _FIRST_FUNCTION_KEY + _FUNCTION_KEY_COUNT
+    if modifiers == 0 and not is_function_key:
+        # F1–F24 平常打字用不到，可以單獨當熱鍵；其他按鍵單獨用會讓打字時一直跳出視窗。
+        raise ValueError(f"熱鍵「{text}」至少要有一個修飾鍵（Ctrl、Alt、Shift、Win），否則會蓋掉一般打字（F1–F12 可以單獨用）")
     return modifiers, key
 
 

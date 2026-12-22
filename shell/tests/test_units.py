@@ -13,9 +13,11 @@ def test_parse_hotkey_accepts_common_forms():
     assert parse_hotkey("Ctrl+Alt+Space") == (MOD_CONTROL | MOD_ALT, 0x20)
     assert parse_hotkey("ctrl + shift + k") == (MOD_CONTROL | MOD_SHIFT, ord("K"))
     assert parse_hotkey("Alt+F2") == (MOD_ALT, 0x71)
+    # F 鍵平常打字用不到，可以單獨當熱鍵
+    assert parse_hotkey("F8") == (0, 0x77)
 
 
-@pytest.mark.parametrize("text", ["", "Ctrl+Alt", "Space", "Ctrl+A+B", "Ctrl+Nope"])
+@pytest.mark.parametrize("text", ["", "Ctrl+Alt", "Space", "A", "Ctrl+A+B", "Ctrl+Nope"])
 def test_parse_hotkey_rejects_bad_forms(text):
     with pytest.raises(ValueError):
         parse_hotkey(text)

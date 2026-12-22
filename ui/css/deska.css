@@ -184,3 +184,9 @@ body.floating{background:transparent;overflow:hidden}
 .scope-kind{flex:none;color:var(--ink-3);font-size:12px}
 .scope-key{flex:none;min-width:18px;padding:0 4px;border:1px solid var(--line);border-radius:4px;color:var(--ink-3);font-family:var(--font-mono);font-size:11px;text-align:center}
 .scope-hint,.scope-empty{margin:0;padding:0 4px;color:var(--ink-3);font-size:12px}
+
+/* 熱鍵欄位：點一下直接按組合鍵（js/hotkey.js） */
+.hotkey-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.hotkey-row .hotkey-input{flex:1;min-width:180px;max-width:280px;cursor:pointer;text-align:center;font-weight:600}
+.hotkey-input.is-recording{border-color:var(--blue-solid);background:var(--blue-tint);font-weight:400}
+.hotkey-note.is-bad{color:var(--bad)}
