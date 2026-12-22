@@ -245,21 +245,41 @@ const KB_TIPS = {
   changed: '加入知識庫之後這個頁面又改過，知識庫裡還是舊的內容',
 };
 
+// 正在送出的頁面。送出要先檢查知識庫，會花幾秒：這段時間按鈕轉圈並鎖住，免得以為沒反應又按一次。
+const kbSending = new Set();
+
 async function addToKb(rels, target) {
-  await flush(); // 還沒存檔的修改先存，送出去的才是畫面上的內容
-  const done = await api.addToKb(rels, target || null);
-  await reload();
-  if (view.type === 'note' && !P) drawKbActions();
+  if (rels.some((rel) => kbSending.has(rel))) return;
+  rels.forEach((rel) => kbSending.add(rel));
+  drawKbActions();
+  let done;
+  try {
+    await flush(); // 還沒存檔的修改先存，送出去的才是畫面上的內容
+    done = await api.addToKb(rels, target || null);
+    await reload();
+  } finally {
+    rels.forEach((rel) => kbSending.delete(rel));
+    if (!P) drawKbActions();
+  }
   toast(`已送去整理，完成後請到整理進度確認，才會寫進「${done.title}」`, { action: { label: '看整理進度', run: () => api.openKbProgress().catch(fail) }, duration: 9000 });
 }
 
 // 選知識庫的選單。清單要檢查每個知識庫，會花一點時間，所以按了才查。
 async function pickKb(anchor, current, onPick) {
+  if (anchor.disabled) return;
   let found;
+  const before = anchor.innerHTML;
+  anchor.disabled = true;
+  anchor.setAttribute('aria-busy', 'true');
+  anchor.replaceChildren(el('span', { class: 'spinner' }), ...(anchor.classList.contains('iconbtn') ? [] : ['正在讀取知識庫清單…']));
   try {
     found = await api.kbTargets();
   } catch (e) {
     return fail(e);
+  } finally {
+    anchor.disabled = false;
+    anchor.removeAttribute('aria-busy');
+    anchor.innerHTML = before;
   }
   if (!found.targets.length) return toast('還沒有知識庫。請先到設定頁的「知識庫」建立一個。', { action: { label: '開啟設定', run: () => api.openSettings() } });
   showMenu(anchor, found.targets.map((t) => ({ label: t.title, hint: t.writable ? '' : t.reason, value: t.target, disabled: !t.writable, selected: t.target === current })), { align: 'right', onPick });
@@ -271,6 +291,9 @@ function kbActions(rel) {
   const send = (target) => addToKb([rel], target).catch(fail);
   const arrow = el('button', { class: 'iconbtn kb-pick', 'aria-label': '選擇知識庫', 'aria-haspopup': 'menu', 'data-tip': '加入別的知識庫（會記住這次選的）', html: icon('down') });
   arrow.addEventListener('click', () => pickKb(arrow, kb.target, send));
+  if (kbSending.has(rel)) {
+    return [el('button', { class: 'btn btn-sm', disabled: true, 'aria-busy': 'true', 'data-tip': '正在檢查知識庫並送出，通常幾秒鐘' }, el('span', { class: 'spinner' }), '正在送出…')];
+  }
   if (link?.status === 'queued') {
     return [el('button', { class: 'btn btn-sm', 'data-tip': KB_TIPS.queued, html: icon('library'), onclick: () => api.openKbProgress().catch(fail) }, `正在加入「${link.title}」，看進度`)];
   }

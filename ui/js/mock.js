@@ -269,7 +269,8 @@
     ingest_summary: async () => ({ working: 1, ready: 1, failed: 0, queued: 0, stopped: 0, step: '「我的筆記」：寫入與檢查中：已處理 1/2 份' }),
     orb_drag: async () => {},
     reset_positions: async () => ({ ok: true }),
-    add_state: async () => addState,
+    add_state: async () => { if (query.has('slow')) await new Promise((done) => setTimeout(done, 1500)); return addState; },
+    add_jobs: async () => addState.jobs,
     add_duplicates: async () => ({ ok: true, checking: false, note: '', items: [
       { path: 'D:\\doc\\uart-timing.pdf', name: 'uart-timing.md', matches: [
         { kb: 'db1-uart', title: 'DB1 UART 範例知識庫', repo: '\\\\fileserver\\team-kb\\db1-uart.git', source: 'uart-timing.md', date: '2026-11-03', level: 'same', ratio: 1, shared: 42, total: 42, exact: true, target: '', sameName: true },

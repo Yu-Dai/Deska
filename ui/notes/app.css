@@ -166,6 +166,7 @@ body.notebook { display: grid; grid-template-columns: 264px minmax(0, 1fr); }
 #workStat { font-variant-numeric: tabular-nums; }
 .work-tail { width: 100%; max-height: 7.5em; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; text-align: left; font-size: 12.5px; line-height: 1.5; color: var(--ink-3); background: var(--sunken); border-radius: var(--r-control); padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .work-tail[hidden] { display: none; }
+.btn .spinner, .iconbtn .spinner { width: 12px; height: 12px; }
 .center .spinner { width: 26px; height: 26px; border-width: 3px; }
 .listing { max-width: 46em; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
 .listing h2 { margin: 0; font-size: 18px; }

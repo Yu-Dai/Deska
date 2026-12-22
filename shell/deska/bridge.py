@@ -288,6 +288,10 @@ class Api:
     def add_state(self) -> dict[str, Any]:
         return self._core.add_state()
 
+    def add_jobs(self) -> list[dict[str, Any]]:
+        """只回整理中的工作。完整狀態要檢查每個知識庫，比較慢；視窗剛開時先用這個把進度畫出來。"""
+        return self._core.ingest.jobs()
+
     def add_pick(self, folder: bool = False) -> dict[str, Any]:
         return self._core.add_pick(bool(folder))
 

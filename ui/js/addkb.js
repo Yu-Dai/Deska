@@ -324,7 +324,8 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
       const body = node('div', 'panel-body job');
       const working = ['converting', 'working'].includes(job.state);
       const step = node('div', 'row');
-      if (working) step.appendChild(node('span', 'spinner'));
+      // 排隊中也轉圈：剛送出、還沒輪到的這段時間，要看得出來有收到
+      if (working || job.state === 'queued') step.appendChild(node('span', 'spinner'));
       // 排隊中說明在等什麼；被停止的說明原因與還剩幾份。
       const done = job.sources.filter((source) => source.ok && source.kind === 'source').length;
       const stoppedText = job.merge ? `${job.stop_reason || '已停止'}。` + (job.merge_info && job.merge_info.done ? '合併的結果還在，可以確認合併或放棄。' : '還沒有合併，知識庫沒有變動。')
@@ -548,6 +549,7 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
 
   function render(state) {
     lastState = state;
+    el('loading').hidden = true;
     window.__lastAddState = state;   // 介面檢查用
     renderItems(state);
     renderTargets(state);
@@ -649,5 +651,16 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
     renderJobs(lastState);
     tick();
   });
-  Deska.ready.then(() => Deska.call('add_state')).then(render).catch((err) => fail(`讀取狀態失敗：${err.message}`));
+  // 完整的狀態要檢查每個知識庫，會花幾秒。整理中的工作先拿到先畫，其餘的等完整狀態。
+  Deska.ready.then(async () => {
+    const early = Deska.call('add_jobs').then((jobs) => {
+      if (lastState) return;
+      renderJobs({ jobs });
+      tick();
+      el('loading-text').textContent = '正在讀取知識庫清單…';
+    }).catch(() => {});
+    const state = await Deska.call('add_state');
+    await early;
+    render(state);
+  }).catch((err) => { el('loading').hidden = true; fail(`讀取狀態失敗：${err.message}`); });
 })();

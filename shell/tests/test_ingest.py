@@ -304,6 +304,7 @@ def test_whole_flow_through_the_shell(lab):
         assert ui.focus_requests[-1] == (WINDOW_ADD, False), "自動跳出的視窗不能搶走鍵盤焦點"
         assert api.get_activity() == {"running": 0, "unread": 1, "failed": False}
         job = api.add_state()["jobs"][0]
+        assert api.add_jobs() == api.add_state()["jobs"]  # 視窗剛開時先用這個畫進度，內容要和完整狀態一樣
         assert job["state"] == "ready" and not (kb_root / "wiki" / "uart").exists()
 
         merged = api.ingest_action("merge", job["id"])
