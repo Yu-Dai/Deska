@@ -141,8 +141,9 @@ test('SearchWiki：查無結果與參數錯誤都給下一步', () => {
   const m = sample();
   const none = searchWikiTool(m, { terms: ['量子糾纏'], kb: 'sample-uart' });
   assert.match(none, /查無結果/);
-  assert.match(none, /scope="raw"/);
-  assert.match(none, /不指定 kb/);
+  // 原始來源檔已經自動查過了：列在「已經查過」，不再叫人自己加 scope="raw"
+  assert.match(none, /已經查過：\n- 知識庫 sample-uart的頁面\n- 全部 1 個知識庫的原始來源檔/);
+  assert.doesNotMatch(none, /scope="raw"|不指定 kb/);
   assert.match(searchWikiTool(m, {}), /缺少 terms 或 pattern/);
   assert.match(searchWikiTool(m, { terms: [] }), /缺少 terms 或 pattern/);
   assert.match(none, /改用樣式比對：SearchWiki\(pattern=/);
@@ -157,8 +158,39 @@ test('SearchWiki：scope=raw 搜尋原始檔並指向 FetchRaw', () => {
   assert.match(out, /L29: static volatile uint32_t rx_dropped;/);
   assert.match(out, /下一步：FetchRaw\(kb="sample-uart", path="raw\/uart_drv\.c", start_line=19, end_line=59\)/);
   // 只在 raw 出現、頁面沒寫到的詞
-  assert.match(searchWikiTool(m, { terms: ['irq_enable'] }), /查無結果/);
   assert.match(searchWikiTool(m, { terms: ['irq_enable'], scope: 'raw' }), /raw\/uart_drv\.c/);
+  // 頁面查無結果：不用再呼叫一次，直接附上原始來源檔的結果，並說明範圍放大了
+  const widened = searchWikiTool(m, { terms: ['irq_enable'] });
+  assert.match(widened, /^全部 1 個知識庫的頁面查無結果，已自動放大範圍。以下是全部 1 個知識庫的原始來源檔的結果：/);
+  assert.match(widened, /raw\/uart_drv\.c/);
+  assert.match(widened, /下一步：FetchRaw\(kb="sample-uart"/);
+  assert.match(searchWikiTool(m, { pattern: 'irq_enable\\(' }), /頁面查無結果，已自動放大範圍。[\s\S]*raw\/uart_drv\.c/);
+});
+
+test('SearchWiki：指定的知識庫查無結果時，自動改查其他知識庫', () => {
+  // 答案在另一個知識庫的連結頁；提問的一方卻只在它以為相關的那個知識庫裡找。
+  const other = otherKb({
+    'wiki/overview/links.md': makePage({ title: '常用連結', summary: '新人會用到的連結' }, '## 工具\n\n- ZQX TOOL 的下載位置：共享資料夾 → Tools → ZQX\n'),
+    'raw/notes.txt': 'only-in-other-raw 9981\n',
+  });
+  const m = new Mounts([SAMPLE_KB, other]);
+  const out = searchWikiTool(m, { terms: ['ZQX'], kb: 'sample-uart' });
+  assert.match(out, /^知識庫 sample-uart的頁面查無結果，已自動放大範圍。以下是知識庫 other的頁面的結果：/);
+  assert.match(out, /1\. 知識庫 other｜頁面 overview\/links｜常用連結/);
+  assert.match(out, /下一步：ReadWiki\(kb="other", pages=\["overview\/links"\]\)/);
+  // 樣式比對也一樣
+  assert.match(searchWikiTool(m, { pattern: 'ZQX\\s+TOOL', kb: 'sample-uart' }), /已自動放大範圍。以下是知識庫 other的頁面的結果：[\s\S]*overview\/links/);
+  // 其他知識庫的頁面也沒有：再查全部知識庫的原始來源檔
+  const raw = searchWikiTool(m, { terms: ['only-in-other-raw'], kb: 'sample-uart' });
+  assert.match(raw, /^知識庫 sample-uart的頁面、知識庫 other的頁面查無結果，已自動放大範圍。以下是全部 2 個知識庫的原始來源檔的結果：/);
+  assert.match(raw, /知識庫 other｜raw\/notes\.txt/);
+  // 到處都沒有：說清楚查過哪些地方
+  const none = searchWikiTool(m, { terms: ['量子糾纏'], kb: 'sample-uart' });
+  assert.match(none, /搜尋「量子糾纏」：查無結果。已經查過：\n- 知識庫 sample-uart的頁面\n- 知識庫 other的頁面\n- 全部 2 個知識庫的原始來源檔\n\n下一步（擇一）：/);
+  // 有命中時不放大範圍：指定哪個知識庫就只回那個知識庫的結果
+  assert.doesNotMatch(searchWikiTool(m, { terms: ['uart'], kb: 'sample-uart' }), /放大範圍|知識庫 other/);
+  // 翻頁翻過頭不是查無結果
+  assert.doesNotMatch(searchWikiTool(m, { terms: ['uart'], kb: 'sample-uart', offset: 500 }), /放大範圍/);
 });
 
 test('grep：樣式編譯、逐行比對、全形半形、排序', () => {
@@ -326,7 +358,7 @@ test('SearchWiki：pattern 逐行比對頁面與原始檔，並指向下一步',
 
   assert.match(searchWikiTool(m, { pattern: 'uart_init(', scope: 'raw' }), /^注意：這個樣式不是合法的 regex，已當成一般文字比對。\n[\s\S]*raw\/uart_drv\.c/);
   const none = searchWikiTool(m, { pattern: 'zzz\\d{9}', kb: 'sample-uart' });
-  assert.match(none, /查無結果[\s\S]*scope="raw"[\s\S]*不指定 kb[\s\S]*改用 terms 關鍵字搜尋/);
+  assert.match(none, /查無結果。已經查過：[\s\S]*原始來源檔[\s\S]*改用 terms 關鍵字搜尋/);
   assert.match(searchWikiTool(m, { pattern: 'x', terms: ['y'] }), /terms 與 pattern 只能給一個/);
   assert.match(searchWikiTool(m, { pattern: '   ' }), /缺少 terms 或 pattern/);
   assert.match(searchWikiTool(m, { pattern: 'a'.repeat(LIMITS.grepMaxPatternChars + 1) }), /pattern 太長/);

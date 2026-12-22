@@ -26,7 +26,7 @@ const TOOLS = [
   {
     name: 'SearchWiki',
     fn: searchWikiTool,
-    description: '搜尋知識庫，兩種方式擇一。（1）terms：關鍵字搜尋，多個關鍵字任一命中即算，不分大小寫，不是語意搜尋；中文、英文、縮寫都放進去命中率較高；回傳頁面代號、摘要、命中片段。（2）pattern：樣式比對（regex，像 grep），逐行比對並列出命中的行、行數、所在的函式或章節，適合找函式名、暫存器位址、錯誤碼這類有固定格式的東西；找程式碼時加 scope="raw"。',
+    description: '搜尋知識庫，兩種方式擇一。（1）terms：關鍵字搜尋，多個關鍵字任一命中即算，不分大小寫，不是語意搜尋；中文、英文、縮寫都放進去命中率較高；回傳頁面代號、摘要、命中片段。（2）pattern：樣式比對（regex，像 grep），逐行比對並列出命中的行、行數、所在的函式或章節，適合找函式名、暫存器位址、錯誤碼這類有固定格式的東西；找程式碼時加 scope="raw"。查無結果時會自動放大範圍再查一次（指定了 kb 就改查其他知識庫，查頁面就再查原始來源檔），回傳內容會說明查過哪些地方。',
     inputSchema: {
       terms: strOrList.optional().describe('關鍵字陣列，例如 ["鮑率", "baud rate", "BRR"]。與 pattern 擇一'),
       pattern: z.string().optional().describe('regex 樣式（語法與 JavaScript 相同），逐行比對、不分大小寫。例子：找一類函式名 "uart_\\w+_init"；找十六進位數值 "0x[0-9A-F]{4}"；找定義 "^#define\\s+EVENT_"；兩者之一 "(read|write)_reg"（「或」直接寫 (a|b)，不要寫成 \\(a\\|b\\)）；完整的字 "\\bRESET\\b"。與 terms 擇一'),

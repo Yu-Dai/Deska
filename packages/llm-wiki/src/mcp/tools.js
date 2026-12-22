@@ -146,9 +146,36 @@ export function searchWikiTool(mounts, args = {}) {
   }
   const limit = Math.min(Math.max(1, Number(args.limit) || LIMITS.searchDefaultLimit), LIMITS.searchMaxLimit);
   const offset = Math.max(0, Number(args.offset) || 0);
-  const where = args.kb ? `知識庫 ${kbs[0].name}` : `全部 ${kbs.length} 個知識庫`;
-  if (pattern.trim()) return grepReport(kbs, pattern, { scope, where, limit, offset, context: parseContext(args.context), narrowed: Boolean(args.kb) });
-  const label = `搜尋「${terms.join('、')}」（${where}，${scope === 'raw' ? '原始來源檔' : '頁面'}）`;
+  const context = parseContext(args.context);
+  const run = (targets, inScope, where, narrowed) => (pattern.trim()
+    ? grepReport(targets, pattern, { scope: inScope, where, limit, offset, context, narrowed })
+    : termsReport(mounts, targets, terms, { scope: inScope, where, limit, offset }));
+  const all = mounts.all();
+  const whole = `全部 ${all.length} 個知識庫`;
+  const first = run(kbs, scope, args.kb ? `知識庫 ${kbs[0].name}` : whole, Boolean(args.kb));
+  if (!first.none) return first.text;
+
+  // 查無結果時，工具自己把範圍放大再查，不等呼叫的一方想到：
+  // 指定了一個知識庫就改查其餘的知識庫；查的是頁面就再查原始來源檔。
+  // 答案常常在另一個知識庫，或只留在原文裡；只回「查無結果」的話，呼叫的一方多半就此下結論說沒有。
+  const wider = [];
+  if (args.kb && all.length > 1) wider.push({ kbs: all.filter((k) => k !== kbs[0]), scope, where: all.length === 2 ? `知識庫 ${all.find((k) => k !== kbs[0]).name}` : `其他 ${all.length - 1} 個知識庫` });
+  if (scope === 'wiki') wider.push({ kbs: all, scope: 'raw', where: whole });
+  const tried = [first.place];
+  for (const step of wider) {
+    const next = run(step.kbs, step.scope, step.where, false);
+    if (!next.none) return [`${tried.join('、')}查無結果，已自動放大範圍。以下是${next.place}的結果：`, '', next.text].join('\n');
+    tried.push(next.place);
+  }
+  if (wider.length === 0) return first.text;
+  return [`${first.what}：查無結果。已經查過：`, ...tried.map((place) => `- ${place}`), '', '下一步（擇一）：', ...first.advice].join('\n');
+}
+
+/** SearchWiki 的關鍵字搜尋。回傳 { none, place, what, advice, text }：none 是完全沒有命中。 */
+function termsReport(mounts, kbs, terms, { scope, where, limit, offset }) {
+  const place = `${where}的${scope === 'raw' ? '原始來源檔' : '頁面'}`;
+  const what = `搜尋「${terms.join('、')}」`;
+  const label = `${what}（${where}，${scope === 'raw' ? '原始來源檔' : '頁面'}）`;
 
   const found = scope === 'wiki'
     ? searchWiki(kbs.map((k) => k.index), terms, { limit: offset + limit })
@@ -156,13 +183,14 @@ export function searchWikiTool(mounts, args = {}) {
   const shown = found.results.slice(offset);
 
   if (shown.length === 0) {
-    const out = [`${label}：${found.total === 0 ? '查無結果' : `共 ${found.total} 筆，offset=${offset} 已超過範圍`}。`, '', '下一步（擇一）：'];
-    out.push('- 換關鍵字再搜尋：同義詞、英文、縮寫、較短的詞。這裡是關鍵字比對，不是語意搜尋。');
-    out.push('- 要找有固定格式的東西（函式名、位址、錯誤碼），改用樣式比對：SearchWiki(pattern="regex 樣式")。');
-    if (scope === 'wiki') out.push('- 加上 scope="raw" 搜尋原始來源檔。');
-    if (args.kb) out.push('- 不指定 kb，搜尋全部知識庫。');
-    out.push(`- 用 GetWikiInfo(kb=${q(kbs[0].name)}) 看頁面目錄，直接挑頁面。`);
-    return out.join('\n');
+    const advice = [
+      '- 換關鍵字再搜尋：同義詞、英文、縮寫、較短的詞。這裡是關鍵字比對，不是語意搜尋。',
+      '- 要找有固定格式的東西（函式名、位址、錯誤碼），改用樣式比對：SearchWiki(pattern="regex 樣式")。',
+      ...(scope === 'raw' ? ['- 去掉 scope，搜尋整理過的頁面。'] : []),
+      `- 用 GetWikiInfo(kb=${q(kbs[0].name)}) 看頁面目錄，直接挑頁面。`,
+    ];
+    const text = [`${label}：${found.total === 0 ? '查無結果' : `共 ${found.total} 筆，offset=${offset} 已超過範圍`}。`, '', '下一步（擇一）：', ...advice].join('\n');
+    return { none: found.total === 0, place, what, advice, text };
   }
 
   const out = [`${label}：共 ${found.total} 筆，顯示第 ${offset + 1}-${offset + shown.length} 筆。`, ''];
@@ -184,27 +212,30 @@ export function searchWikiTool(mounts, args = {}) {
     const at = first.hits[0]?.line ?? 1;
     out.push(`下一步：FetchRaw(kb=${q(first.kb)}, path=${q(first.path)}, start_line=${Math.max(1, at - 10)}, end_line=${at + 30}) 讀取命中位置前後的內容。`);
   }
-  return out.join('\n');
+  return { none: false, place, text: out.join('\n') };
 }
 
-/** SearchWiki 的樣式比對：逐行比對頁面檔或原始來源檔，列出命中的行。 */
+/** SearchWiki 的樣式比對：逐行比對頁面檔或原始來源檔，列出命中的行。回傳的形狀和 termsReport 相同。 */
 function grepReport(kbs, pattern, { scope, where, limit, offset, context, narrowed }) {
   const sources = kbs.map((k) => ({ kb: k.name, files: readFilesForGrep(k.root, scope === 'raw' ? k.rawFiles : k.pageList.map((p) => `wiki/${p.id}.md`)) }));
   const found = grepSearch(sources, pattern, { context, offset, limit });
-  const label = `用樣式 ${q(pattern)} 比對（${where}，${scope === 'raw' ? '原始來源檔' : '頁面'}）`;
+  const place = `${where}的${scope === 'raw' ? '原始來源檔' : '頁面'}`;
+  const what = `用樣式 ${q(pattern)} 比對`;
+  const label = `${what}（${where}，${scope === 'raw' ? '原始來源檔' : '頁面'}）`;
   if (!found.ok) {
     const why = found.reason === 'timeout' ? `${found.message}，已中止。這個樣式太複雜（常見原因：巢狀的重複，例如 (a+)+ 或 (.*)*）` : `無法執行（${found.message}）`;
-    return `${label}：${why}。\n下一步：改用較簡單的樣式，或改用 terms 關鍵字搜尋。`;
+    return { none: false, place, text: `${label}：${why}。\n下一步：改用較簡單的樣式，或改用 terms 關鍵字搜尋。` };
   }
   const note = found.literal ? '注意：這個樣式不是合法的 regex，已當成一般文字比對。\n' : '';
   const shown = found.results.slice(offset, offset + limit);
   if (shown.length === 0) {
-    const out = [`${note}${label}：${found.total === 0 ? '查無結果' : `共 ${found.total} 筆，offset=${offset} 已超過範圍`}。`, '', '下一步（擇一）：'];
-    out.push('- 放寬樣式再試。比對不分大小寫，一次比對一行，不能跨行。「或」要寫成 (a|b)，不是 \\(a\\|b\\)。');
-    out.push(scope === 'wiki' ? '- 加上 scope="raw" 比對原始來源檔（程式碼、規格原文）。' : '- 去掉 scope，比對整理過的頁面。');
-    if (narrowed) out.push('- 不指定 kb，比對全部知識庫。');
-    out.push('- 改用 terms 關鍵字搜尋：SearchWiki(terms=["關鍵字"])。');
-    return out.join('\n');
+    const advice = [
+      '- 放寬樣式再試。比對不分大小寫，一次比對一行，不能跨行。「或」要寫成 (a|b)，不是 \\(a\\|b\\)。',
+      ...(scope === 'raw' ? ['- 去掉 scope，比對整理過的頁面。'] : []),
+      '- 改用 terms 關鍵字搜尋：SearchWiki(terms=["關鍵字"])。',
+    ];
+    const text = [`${note}${label}：${found.total === 0 ? '查無結果' : `共 ${found.total} 筆，offset=${offset} 已超過範圍`}。`, '', '下一步（擇一）：', ...advice].join('\n');
+    return { none: found.total === 0, place, what, advice, text };
   }
   const unit = scope === 'raw' ? '個檔案' : '個頁面';
   const out = [`${note}${label}：共 ${found.total} ${unit}、${found.totalHits} 行命中，顯示第 ${offset + 1}-${offset + shown.length} ${unit.slice(0, 1)}。`, ''];
@@ -223,7 +254,7 @@ function grepReport(kbs, pattern, { scope, where, limit, offset, context, narrow
     const at = first.hits[0].line;
     out.push(`下一步：FetchRaw(kb=${q(first.kb)}, path=${q(first.path)}, start_line=${Math.max(1, at - 10)}, end_line=${at + 30}) 讀取命中位置前後的內容。`);
   } else out.push(`下一步：ReadWiki(kb=${q(first.kb)}, pages=[${q(pathToPageId(first.path))}]) 讀取頁面全文。`);
-  return out.join('\n');
+  return { none: false, place, text: out.join('\n') };
 }
 
 // ------------------------------------------------------------------- ReadWiki
