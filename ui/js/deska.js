@@ -54,18 +54,32 @@
   const ready = isMock
     ? loadScript('js/mock.js').then(() => window.DeskaMock)
     : isDev ? Promise.resolve(devApi())
-    : new Promise((resolve, reject) => {
-      if (window.pywebview && window.pywebview.api) return resolve(window.pywebview.api);
-      const timer = setTimeout(() => reject(new Error('連不上 Deska 殼層')), READY_TIMEOUT_MS);
-      window.addEventListener('pywebviewready', () => { clearTimeout(timer); resolve(window.pywebview.api); }, { once: true });
+    : new Promise((resolve) => {
+      // 殼層在頁面載入後才把方法放進 window.pywebview.api，放好會送 pywebviewready。
+      // 這裡不設期限：啟動時電腦忙，可能十幾秒後才放好。若在這裡逾時就判定失敗，這個視窗之後每一次呼叫都會失敗，
+      // 即使殼層早就好了。等多久算太久由每一次呼叫自己決定（見 call）。
+      const hasMethods = () => Boolean(window.pywebview && window.pywebview.api && Object.keys(window.pywebview.api).length > 0);
+      if (hasMethods()) return resolve(window.pywebview.api);
+      // 事件之外再定時看一次，免得事件在這段程式掛上之前就送過了。
+      const poll = setInterval(() => { if (hasMethods()) done(); }, 250);
+      function done() { clearInterval(poll); resolve(window.pywebview.api); }
+      window.addEventListener('pywebviewready', done, { once: true });
     });
+
+  /** 等殼層就緒，最多等 READY_TIMEOUT_MS。逾時只讓這一次呼叫失敗；殼層之後就緒，下一次呼叫照常。 */
+  function shell() {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Deska 還沒準備好，請稍等幾秒再試一次')), READY_TIMEOUT_MS);
+      ready.then((api) => { clearTimeout(timer); resolve(api); }, (err) => { clearTimeout(timer); reject(err); });
+    });
+  }
 
   window.Deska = {
     isMock,
     isDev,
     ready,
     async call(name, ...args) {
-      const api = await ready;
+      const api = await shell();
       if (!isDev && typeof api[name] !== 'function') throw new Error('殼層沒有這個方法：' + name);
       if (QUIET_CALLS.has(name)) return api[name](...args);
       const button = clickedButton;

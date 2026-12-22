@@ -589,6 +589,26 @@ const server = http.createServer((req, res) => {
   await e.screenshot({ path: path.join(out, 'settings-exttools-dark.png') });
   await e.close();
 
+  // 殼層比較晚才就緒（啟動時電腦忙）：之後的呼叫要照常，不能整個視窗從此都說連不上
+  const late = await browser.newPage({ viewport: { width: 900, height: 700 } });
+  await late.goto(base + '/viewer.html'); await late.waitForTimeout(11000);
+  await late.evaluate(() => {
+    window.__calls = [];
+    window.pywebview = { api: {
+      get_view: async () => ({ kind: 'page', title: '晚到的頁面', content: '# 標題\n\n[連結](other.md)', kb: 'k', path: 'a.md', canReveal: true }),
+      reveal_view: async () => { window.__calls.push('reveal'); return { ok: true }; },
+      open_link: async (payload) => { window.__calls.push('link:' + payload.href); return { ok: true }; },
+      page_images: async () => ({}), hide_window: async () => ({}),
+    } };
+    window.dispatchEvent(new CustomEvent('pywebviewready'));
+    window.Deska.emit('view', { kind: 'page', title: '晚到的頁面', content: '# 標題\n\n[連結](other.md)', kb: 'k', path: 'a.md', canReveal: true });
+  });
+  await late.waitForTimeout(300);
+  await late.click('#reveal'); await late.click('#canvas a'); await late.waitForTimeout(300);
+  const lateCalls = await late.evaluate(() => window.__calls.join(','));
+  if (lateCalls !== 'reveal,link:other.md') problems.push('殼層晚就緒之後，檢視視窗的按鈕與連結要能用：' + lateCalls + ' ' + await late.locator('.toast').allInnerTexts());
+  await late.close();
+
   // 知識庫很多：清單自己捲動，輸入列不能被擠出視窗（視窗最高 520）
   for (const scheme of ['light', 'dark']) {
     const m = await browser.newPage({ viewport: { width: 720, height: 520 }, colorScheme: scheme });

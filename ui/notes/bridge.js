@@ -39,23 +39,27 @@
       fetch('/notes-api/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args) }).then((r) => r.json())
     );
   } else {
-    ready = new Promise((resolve, reject) => {
+    // 不在這裡設期限：背景程式啟動時可能十幾秒後才把方法放好。若在這裡逾時就判定失敗，這個視窗之後每一次呼叫都會失敗。
+    // 等多久算太久由每一次呼叫自己決定（見 call）。
+    ready = new Promise((resolve) => {
+      const hasMethods = () => Boolean(window.pywebview && window.pywebview.api && Object.keys(window.pywebview.api).length > 0);
       const use = () => resolve((name, args) => {
         const method = window.pywebview.api[name];
         if (typeof method !== 'function') return Promise.reject(new Error('殼層沒有這個方法：' + name));
         return method(...args);
       });
-      if (window.pywebview && window.pywebview.api) return use();
-      const timer = setTimeout(() => reject(new Error('連不上 Deska 的背景程式，請從系統匣結束 Deska 後重新啟動。')), READY_TIMEOUT_MS);
-      window.addEventListener('pywebviewready', () => {
-        clearTimeout(timer);
-        use();
-      }, { once: true });
+      if (hasMethods()) return use();
+      const poll = setInterval(() => { if (hasMethods()) done(); }, 250);
+      function done() { clearInterval(poll); use(); }
+      window.addEventListener('pywebviewready', done, { once: true });
     });
   }
 
   async function call(name, ...args) {
-    const send = await ready;
+    const send = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Deska 的背景程式還沒準備好，請稍等幾秒再試一次。')), READY_TIMEOUT_MS);
+      ready.then((value) => { clearTimeout(timer); resolve(value); }, (err) => { clearTimeout(timer); reject(err); });
+    });
     const result = await send(name, args);
     if (!result || !result.ok) throw new Error((result && result.error) || '背景程式沒有回應');
     return result.data;
