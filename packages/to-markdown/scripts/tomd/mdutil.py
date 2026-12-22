@@ -37,6 +37,26 @@ def escape_cell(text):
     return text.replace("\n", "<br>")
 
 
+def link(text, url):
+    """Markdown 連結。網址含空白或括號時用角括號包住，文字裡不成對的中括號加上跳脫。"""
+    text = " ".join(text.split())
+    url = url.strip().replace("<", "%3C").replace(">", "%3E")
+    if not url:
+        return text
+    if not text:
+        text = url
+    depth = 0
+    for ch in text:
+        depth += (ch == "[") - (ch == "]")
+        if depth < 0:
+            break
+    if depth != 0:
+        text = text.replace("[", "\\[").replace("]", "\\]")
+    if re.search(r"[\s()]", url):
+        url = "<%s>" % url.replace("\n", "")
+    return "[%s](%s)" % (text, url)
+
+
 def front_matter(fields):
     """輸出 YAML front matter。字串與清單用 JSON 寫法，這在 YAML 裡同樣合法。"""
     lines = ["---"]

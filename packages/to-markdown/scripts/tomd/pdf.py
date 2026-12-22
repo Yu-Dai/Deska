@@ -22,11 +22,14 @@ _RENDER_SCALE = 2          # 截圖解析度倍率（1 = 72 dpi）
 # 字距判斷依字級比例，否則字距緊的文件（例如部分原廠 datasheet）單字會黏在一起
 _TEXT = {"x_tolerance_ratio": 0.15}
 _BULLET_RE = re.compile(r"^(?:[•●▪■◦‣·\-–—*\uf000-\uf8ff]|\(?\d{1,2}[.)]|\(?[a-zA-Z][.)])\s+")
+_BULLET_START_RE = re.compile(r"^[•●▪■◦‣·–—*\uf000-\uf8ff]\s")
 _NUMBERED_RE = re.compile(r"^\d+(?:\.\d+)*\.?\s+\S")
 _CJK_RE = re.compile(r"[　-鿿＀-￯]")
 _DIGITS_RE = re.compile(r"\d+")
 _PUA_RE = re.compile(r"[\uf000-\uf8ff]")
 _LEADER_RE = re.compile(r"(?:\s*\.){4,}\s*")
+_PAGE_BODY_LINES = 3       # 一頁裡同一個字級至少有這麼多行，才當成那一頁的內文字級
+_SPLIT_LINK_RE = re.compile(r"\[([^\]\n]*)\]\(([^)\n]*)\)( ?)\[([^\]\n]*)\]\(\2\)")
 
 
 def _load_libs():
@@ -55,7 +58,7 @@ def _index(axis, value):
     return min(range(len(axis)), key=lambda i: abs(axis[i] - value))
 
 
-def _table_grid(page, table):
+def _table_grid(page, table, links=(), words=()):
     """依每個儲存格的實際範圍建立表格，合併儲存格填滿。回傳 (grid, merges) 或 None。"""
     cells = [cell for cell in table.cells if cell]
     if len(cells) < 4:
@@ -77,6 +80,15 @@ def _table_grid(page, table):
         except ValueError:
             text = ""
         text = text.strip()
+        pairs = []
+        for item in links:
+            if not item["used"] and _inside({"x0": item["bbox"][0], "x1": item["bbox"][2],
+                                             "top": item["bbox"][1], "bottom": item["bbox"][3]},
+                                            (x0, top, x1, bottom)):
+                item["used"] = True
+                pairs.append((_linked_text(words, item["bbox"]), item["uri"]))
+        if pairs:
+            text = _apply_links(text, pairs)
         for r in range(r1, r2 + 1):
             for c in range(c1, c2 + 1):
                 grid[r][c] = text
@@ -146,6 +158,75 @@ def _columnar_lines(words):
     return count
 
 
+# ---------- 連結與註解 ----------
+
+def _text(value):
+    if isinstance(value, bytes):
+        for encoding in ("utf-8", "utf-16", "latin-1"):
+            try:
+                return value.decode(encoding)
+            except UnicodeDecodeError:
+                continue
+    return value if isinstance(value, str) else ""
+
+
+def _page_links(page):
+    """頁面上的外部連結：[{"uri", "bbox", "used"}]。PDF 的連結是貼在頁面上的可點區域，不在文字裡。"""
+    out = []
+    try:
+        found = page.hyperlinks
+    except Exception:
+        return out
+    for item in found:
+        uri = _text(item.get("uri")).strip()
+        if uri:
+            out.append({"uri": uri, "used": False,
+                        "bbox": (item["x0"], item["top"], item["x1"], item["bottom"])})
+    return out
+
+
+def _linked_text(words, bbox):
+    """連結區域蓋住的文字。"""
+    inside = [w for w in words if _inside(w, bbox)]
+    inside.sort(key=lambda w: (round(w["top"] / 3), w["x0"]))
+    return " ".join(w["text"] for w in inside)
+
+
+def _apply_links(text, pairs):
+    """把文字裡被連結蓋住的那一段換成 Markdown 連結；找不到那一段時把連結接在後面。"""
+    for covered, uri in pairs:
+        compact = covered.replace(" ", "")
+        if covered and covered in text:
+            text = text.replace(covered, mdutil.link(covered, uri), 1)
+        elif compact and compact == text.replace(" ", ""):
+            text = mdutil.link(text, uri)
+        else:
+            text += " " + mdutil.link(covered or "連結", uri)
+    return text
+
+
+def _page_notes(page):
+    """頁面上的註解（便利貼、文字註解等）的內容。"""
+    out = []
+    try:
+        found = page.annots
+    except Exception:
+        return out, 0
+    fields = 0
+    for item in found:
+        data = item.get("data") or {}
+        kind = str(data.get("Subtype", "")).strip("/'")
+        if kind == "Widget":
+            fields += 1 if data.get("V") not in (None, "", b"") else 0
+            continue
+        if kind in ("Link", "Popup"):
+            continue
+        content = " ".join(_text(item.get("contents")).split())
+        if content and content not in out:
+            out.append(content)
+    return out, fields
+
+
 # ---------- 單頁分析 ----------
 
 def _inside(obj, bbox):
@@ -157,13 +238,16 @@ def _inside(obj, bbox):
 def _analyse(page):
     record = {"blocks": [], "images": [], "reasons": [], "margin_lines": [],
               "width": page.width, "height": page.height, "words": []}
+    links = record["links"] = _page_links(page)
+    record["notes"], record["fields"] = _page_notes(page)
+    all_words = (page.extract_words(**_TEXT) or []) if links else []
     tables = []
     try:
         found = page.find_tables()
     except Exception:
         found = []
     for table in found:
-        parsed = _table_grid(page, table)
+        parsed = _table_grid(page, table, links, all_words)
         if parsed:
             tables.append((table.bbox, parsed))
     boxes = [bbox for bbox, _ in tables]
@@ -196,7 +280,24 @@ def _analyse(page):
     for order, region in regions:
         for line in _lines(region):
             line["order"] = order
+            line["links"] = []
+            for item in links:
+                x0, top, x1, bottom = item["bbox"]
+                middle = (line["top"] + line["bottom"]) / 2
+                if item["used"] or not top <= middle <= bottom or x1 < line["x0"] or x0 > line["x1"]:
+                    continue
+                covered = " ".join(w["text"] for w in sorted(
+                    (w for w in all_words if _inside(w, item["bbox"])
+                     and line["top"] - 1 <= (w["top"] + w["bottom"]) / 2 <= line["bottom"] + 1),
+                    key=lambda w: w["x0"]))
+                if covered:
+                    line["links"].append((covered, item["uri"], item))
             record["blocks"].append(("line", line))
+    # 跨行的連結每一行都要接上，所以全部配完才標記用過
+    for kind, line in record["blocks"]:
+        if kind == "line":
+            for _, _, item in line["links"]:
+                item["used"] = True
 
     for bbox, parsed in tables:
         order = 0
@@ -290,13 +391,16 @@ def _render_page(record, body_size, repeated, out, kept_ranges):
             kept_ranges.append((item["top"] - 1, item["bottom"] + 1))
             continue
 
-        ratio = item["size"] / body_size if body_size else 1
+        # 投影片轉成的 PDF 整頁字都很大：標題要比「這一頁的內文」大才算，項目符號開頭的也不是標題
+        base = max(body_size, record.get("body_size") or 0)
+        ratio = item["size"] / base if base else 1
         short = len(text) <= 120
-        heading = short and (ratio >= 1.15 or (
+        heading = short and not _BULLET_START_RE.match(text) and (ratio >= 1.15 or (
             item["bold"] and ratio >= 0.98 and len(text) <= 80 and _NUMBERED_RE.match(text)))
+        pairs = [(_PUA_RE.sub("•", covered), uri) for covered, uri, _ in item.get("links", ())]
         if heading:
             flush()
-            out.append(("### " if ratio >= 1.35 else "#### ") + text)
+            out.append(("### " if ratio >= 1.35 else "#### ") + _apply_links(text, pairs))
             last = None
             continue
 
@@ -309,7 +413,7 @@ def _render_page(record, body_size, repeated, out, kept_ranges):
                          or _BULLET_RE.match(text) or leader)
         if new_paragraph:
             flush()
-        paragraph.append(text)
+        paragraph.append(_apply_links(text, pairs))
         last = item
     flush()
 
@@ -318,7 +422,12 @@ def _reduce(lines):
     text = lines[0]
     for line in lines[1:]:
         text = _join(text, line)
-    return text
+    # 同一個連結跨了好幾行：接回一個
+    while True:
+        merged = _SPLIT_LINK_RE.sub(lambda m: "[%s%s%s](%s)" % (m.group(1), m.group(3), m.group(4), m.group(2)), text)
+        if merged == text:
+            return text
+        text = merged
 
 
 def convert(path, out_dir, options):
@@ -349,6 +458,15 @@ def convert(path, out_dir, options):
         for text in {_DIGITS_RE.sub("#", line["text"]) for line in record["margin_lines"]}:
             margin_counts[text] += 1
     body_size = sizes.most_common(1)[0][0] if sizes else 0
+    for record in records:
+        zone_top, zone_bottom = record["height"] * _MARGIN, record["height"] * (1 - _MARGIN)
+        page_sizes, page_lines = collections.Counter(), collections.Counter()
+        for kind, item in record["blocks"]:
+            if kind == "line" and item["size"] and zone_top < item["top"] and item["bottom"] < zone_bottom:
+                page_sizes[round(item["size"] * 2) / 2] += len(item["text"])
+                page_lines[round(item["size"] * 2) / 2] += 1
+        common = page_sizes.most_common(1)[0][0] if page_sizes else 0
+        record["body_size"] = common if page_lines[common] >= _PAGE_BODY_LINES else 0
     # 奇偶頁的頁首頁尾常常不同，所以門檻取三成而不是一半
     threshold = max(3, n_pages * 0.3)
     repeated = {text for text, count in margin_counts.items() if count >= threshold}
@@ -417,6 +535,19 @@ def convert(path, out_dir, options):
         _render_page(record, body_size, repeated, out, removed)
         for number, link in enumerate(l for l in image_links[index] if l not in logos):
             out.append("![圖 %d-%d](%s)" % (index + 1, number + 1, link))
+        # 蓋在圖片或沒有文字的地方的連結；被移除的頁首頁尾上的連結不列
+        loose = []
+        for item in record["links"]:
+            middle = (item["bbox"][1] + item["bbox"][3]) / 2
+            if any(low <= middle <= high for low, high in removed):
+                continue
+            if not item["used"] and item["uri"] not in loose:
+                loose.append(item["uri"])
+            source_texts.add(item["uri"])
+        if loose:
+            out.append("**本頁其他連結**（在圖片或沒有文字的位置）：\n" + "\n".join("- <%s>" % uri for uri in loose))
+        if record["notes"]:
+            out.append("**頁面註解**\n" + "\n".join("- " + note for note in record["notes"]))
         if record["reasons"]:
             reason = "；".join(record["reasons"])
             if index in page_links:
@@ -430,6 +561,9 @@ def convert(path, out_dir, options):
             if not any(low <= word["top"] <= high for low, high in removed):
                 source_texts.add(_PUA_RE.sub("•", _LEADER_RE.sub(" … ", word["text"])).strip(". "))
 
+    fields = sum(record["fields"] for record in records)
+    if fields:
+        warnings.append("這份 PDF 有 %d 個表單欄位填了內容，這些內容沒有輸出" % fields)
     if problem_pages:
         warnings.append("有 %d 頁含腳本無法可靠抽取的內容，已附整頁截圖：第 %s 頁"
                         % (len(problem_pages), "、".join(map(str, problem_pages[:30]))
@@ -440,5 +574,7 @@ def convert(path, out_dir, options):
          "images": sum(len([l for l in links if l not in logos]) for links in image_links),
          "images_skipped": sum(skipped.values()) + sum(
              1 for links in image_links for l in links if l in logos),
-         "page_screenshots": len(page_links)},
+         "page_screenshots": len(page_links),
+         "links": sum(len(record["links"]) for record in records),
+         "notes": sum(len(record["notes"]) for record in records)},
         sorted(source_texts))

@@ -9,8 +9,21 @@ from .ooxml import all_text, main_part, read_xml, rels
 
 _HEADING_RE = re.compile(r"^(?:heading|標題)\s*(\d)", re.I)
 _TOC_RE = re.compile(r"^(?:toc|目錄|table of figures)", re.I)
-_SKIP_TAGS = {"pPr", "rPr", "del", "moveFrom", "instrText", "delText",
-              "commentReference", "footnoteReference", "endnoteReference"}
+_SKIP_TAGS = {"pPr", "rPr", "del", "moveFrom", "delText", "annotationRef",
+              "footnoteRef", "endnoteRef"}
+_FIELD_LINK_RE = re.compile(r'HYPERLINK\s+"([^"]+)"(?:.*?\\l\s+"([^"]+)")?', re.S)
+# 欄位做成的連結：先在文字裡放記號，整段轉完再換成 Markdown 連結
+_FIELD_OPEN, _FIELD_CLOSE, _FIELD_END = "\x01", "\x02", "\x03"
+_FIELD_RE = re.compile("\x01([^\x01\x02]*)\x02(\\d+)\x03")
+_NOTE_KINDS = (("footnotes", "footnote", "", "註腳"), ("endnotes", "endnote", "e", "尾註"),
+               ("comments", "comment", "c", "註解"))
+
+
+def _field_url(instr):
+    match = _FIELD_LINK_RE.search(instr or "")
+    if not match:
+        return ""
+    return match.group(1) + ("#" + match.group(2) if match.group(2) else "")
 
 
 class _Doc:
@@ -22,10 +35,54 @@ class _Doc:
         self.bullets = {}     # (numId, ilvl) -> 是否為項目符號
         self.warnings = []
         self.images = 0
+        self.links = []       # 輸出的外部網址（文字覆蓋檢查用）
+        self.fields = []      # 還沒結束的欄位：每個是 {"instr", "url"}
+        self.field_urls = []
+        self.notes = {}       # 記號（例如 1、e1、c1）-> 內容
+        self.note_order = []  # 內文裡出現過的記號，依出現順序
+        self.note_texts = []
         by_type = {rel_type.rsplit("/", 1)[-1]: target
                    for rel_type, target in self.rels.values()}
         self._load_styles(by_type.get("styles"))
         self._load_numbering(by_type.get("numbering"))
+        for part, tag, prefix, _ in _NOTE_KINDS:
+            self._load_notes(by_type.get(part), tag, prefix)
+
+    def _load_notes(self, path, tag, prefix):
+        """註腳、尾註、註解各自在另一個檔案裡，裡面的連結也有自己的對照表。"""
+        root = read_xml(self.archive, path) if path else None
+        if root is None:
+            return
+        own, self.rels = self.rels, rels(self.archive, path, external=True)
+        try:
+            for node in root.iter(tag):
+                if node.get("type") in ("separator", "continuationSeparator", "continuationNotice"):
+                    continue
+                lines = []
+                for para in node.iter("p"):
+                    extras = []
+                    text = self.inline(para, extras).strip()
+                    lines.extend(extras)
+                    if text:
+                        lines.append(text)
+                if lines:
+                    self.notes[prefix + node.get("id", "")] = " ".join(" ".join(lines).split())
+                    self.note_texts.extend(all_text(node))
+        finally:
+            self.rels = own
+
+    def _link(self, text, url):
+        if url and text.strip() and "\n" not in text:
+            self.links.append(url)
+            return mdutil.link(text, url)
+        return text
+
+    def _note_mark(self, key):
+        if key not in self.notes:
+            return ""
+        if key not in self.note_order:
+            self.note_order.append(key)
+        return "[^%s]" % key
 
     def _load_styles(self, path):
         root = read_xml(self.archive, path) if path else None
@@ -100,6 +157,12 @@ class _Doc:
 
     def inline(self, node, extras):
         """把段落或其子節點轉成一行文字。"""
+        text = self._inline(node, extras)
+        if _FIELD_CLOSE in text:
+            text = _FIELD_RE.sub(lambda m: self._link(m.group(1), self.field_urls[int(m.group(2))]), text)
+        return text.replace(_FIELD_OPEN, "").replace(_FIELD_CLOSE, "").replace(_FIELD_END, "")
+
+    def _inline(self, node, extras):
         out = []
         for child in node:
             tag = child.tag
@@ -119,14 +182,38 @@ class _Doc:
             elif tag == "txbxContent":
                 continue
             elif tag == "hyperlink":
-                text = self.inline(child, extras)
+                text = self._inline(child, extras)
                 target = self.rels.get(child.get("r:id"))
-                if target and text.strip() and "\n" not in text:
-                    out.append("[%s](%s)" % (text.strip(), target[1]))
-                else:
-                    out.append(text)
+                url = target[1] if target else ""
+                if url and child.get("anchor"):
+                    url += "#" + child.get("anchor")
+                out.append(self._link(text, url))
+            elif tag == "fldSimple":
+                out.append(self._link(self._inline(child, extras), _field_url(child.get("instr"))))
+            elif tag == "instrText":
+                if self.fields:
+                    self.fields[-1]["instr"] += child.text or ""
+            elif tag == "fldChar":
+                kind = child.get("fldCharType")
+                if kind == "begin":
+                    self.fields.append({"instr": "", "url": ""})
+                elif kind == "separate" and self.fields:
+                    self.fields[-1]["url"] = _field_url(self.fields[-1]["instr"])
+                    if self.fields[-1]["url"]:
+                        out.append(_FIELD_OPEN)
+                elif kind == "end" and self.fields:
+                    field = self.fields.pop()
+                    if field["url"]:
+                        self.field_urls.append(field["url"])
+                        out.append("%s%d%s" % (_FIELD_CLOSE, len(self.field_urls) - 1, _FIELD_END))
+            elif tag == "footnoteReference":
+                out.append(self._note_mark(child.get("id", "")))
+            elif tag == "endnoteReference":
+                out.append(self._note_mark("e" + child.get("id", "")))
+            elif tag == "commentReference":
+                out.append(self._note_mark("c" + child.get("id", "")))
             else:
-                out.append(self.inline(child, extras))
+                out.append(self._inline(child, extras))
         return "".join(out)
 
     # ---------- 段落類型 ----------
@@ -292,6 +379,10 @@ def convert(path, out_dir, options):
             for node in deleted.iter("t"):
                 node.text = ""
         source_texts = all_text(root)
+        # 沒被引用到的註解不會輸出，也就不列入檢查
+        if doc.note_order:
+            source_texts += doc.note_texts
+        source_texts += doc.links
 
     parts = [mdutil.front_matter([
         ("source", name), ("type", "docx"), ("converter", CONVERTER),
@@ -305,7 +396,14 @@ def convert(path, out_dir, options):
         previous = kind
     if body:
         parts.append(body)
+    for _, _, prefix, label in _NOTE_KINDS:
+        keys = [key for key in doc.note_order if key[:1] == prefix or (not prefix and key[:1].isdigit())]
+        if keys:
+            parts.append("\n".join("[^%s]: %s%s" % (key, "" if label == "註腳" else label + "：", doc.notes[key])
+                                   for key in keys))
 
     stats["paragraphs"] = len(blocks)
     stats["images"] = doc.images
+    stats["links"] = len(doc.links)
+    stats["notes"] = len(doc.note_order)
     return mdutil.Result("\n\n".join(parts) + "\n", doc.warnings, stats, source_texts)

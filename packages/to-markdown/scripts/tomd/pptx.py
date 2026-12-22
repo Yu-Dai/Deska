@@ -24,21 +24,46 @@ _PS_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "export_sl
 
 # ---------- 文字 ----------
 
-def _paragraphs(body):
-    """回傳 [(層級, 文字)]。"""
+def _paragraphs(body, links=None, found=None):
+    """回傳 [(層級, 文字)]。
+
+    links 是 {關聯編號: 網址}：有給時，帶超連結的文字輸出成 Markdown 連結。
+    found 有給時，把遇到的 (文字, 網址) 記進去。
+    """
     out = []
     for para in (body.findall("p") if body is not None else []):
         parts = []
         for node in para:
             if node.tag in ("r", "fld"):
-                parts.extend(t.text or "" for t in node.findall("t"))
+                text = "".join(t.text or "" for t in node.findall("t"))
+                props = node.find("rPr")
+                click = props.find("hlinkClick") if props is not None else None
+                url = (links or {}).get(click.get("r:id")) if click is not None else None
+                if url and text.strip():
+                    if found is not None:
+                        found.append((text.strip(), url))
+                    # 同一個連結被切成好幾段文字時接回一個
+                    if parts and isinstance(parts[-1], tuple) and parts[-1][1] == url:
+                        parts[-1] = (parts[-1][0] + text, url)
+                    else:
+                        parts.append((text, url))
+                else:
+                    parts.append(text)
             elif node.tag == "br":
                 parts.append("\n")
-        text = "".join(parts).strip()
+        text = "".join(mdutil.link(part[0], part[1]) if isinstance(part, tuple) else part
+                       for part in parts).strip()
         if text:
             ppr = para.find("pPr")
             out.append((int(ppr.get("lvl", "0")) if ppr is not None else 0, text))
     return out
+
+
+def _hyperlinks(archive, path):
+    """某個組件裡的外部連結：{關聯編號: 網址}。"""
+    return {rel_id: target for rel_id, (rel_type, target)
+            in rels(archive, path, external=True).items()
+            if rel_type.endswith("/hyperlink")}
 
 
 def _label(shape):
@@ -149,7 +174,7 @@ def _position(bbox, slide_w, slide_h):
 
 # ---------- 投影片解析 ----------
 
-def _table_grid(tbl):
+def _table_grid(tbl, links=None, found=None):
     grid, merges = [], []
     for r, row in enumerate(tbl.findall("tr")):
         line = []
@@ -159,7 +184,7 @@ def _table_grid(tbl):
             elif cell.get("vMerge") == "1" and r > 0 and c < len(grid[r - 1]):
                 text = grid[r - 1][c]
             else:
-                text = "\n".join(t for _, t in _paragraphs(cell.find("txBody")))
+                text = "\n".join(t for _, t in _paragraphs(cell.find("txBody"), links, found))
                 cols, rows = int(cell.get("gridSpan", "1")), int(cell.get("rowSpan", "1"))
                 if cols > 1 or rows > 1:
                     merges.append((r, c, r + rows - 1, c + cols - 1))
@@ -178,6 +203,9 @@ class _Slide:
         self.archive = archive
         self.assets = assets
         self.rels = rels(archive, path)
+        self.links = _hyperlinks(archive, path)
+        self.found_links = []  # 這張投影片上所有的 (文字, 網址)
+        self.comments = _comments(archive, self.rels)
         self.root = read_xml(archive, path)
         self.shapes = []      # 有文字或被連接的圖案
         self.lines = []       # 連接線與直線
@@ -224,6 +252,8 @@ class _Slide:
         geom = props.find("prstGeom") if props is not None else None
         preset = geom.get("prst", "") if geom is not None else ""
         paras = _paragraphs(node.find("txBody"))
+        rich = _paragraphs(node.find("txBody"), self.links, self.found_links)
+        self._shape_link(c_nv, paras[0][1] if paras else "圖案")
         is_line = node.tag == "cxnSp" or (preset.startswith(_LINE_SHAPES) and not paras)
 
         if is_line:
@@ -251,14 +281,22 @@ class _Slide:
             "id": c_nv.get("id") if c_nv is not None else None,
             "name": c_nv.get("name", "") if c_nv is not None else "",
             "ph": placeholder.get("type", "body") if placeholder is not None else None,
-            "bbox": bbox, "paras": paras,
+            "bbox": bbox, "paras": paras, "rich": rich,
         })
+
+    def _shape_link(self, c_nv, label):
+        """整個圖案或圖片上的超連結（點圖案就開網頁的那種）。"""
+        click = c_nv.find("hlinkClick") if c_nv is not None else None
+        url = self.links.get(click.get("r:id")) if click is not None else None
+        if url:
+            self.found_links.append((label, url))
 
     def _picture(self, node, transform):
         props = node.find("spPr")
         bbox, _ = self._bbox(props.find("xfrm") if props is not None else None, transform)
         c_nv = next(node.iter("cNvPr"), None)
         alt = (c_nv.get("descr") or "").strip().replace("\n", " ") if c_nv is not None else ""
+        self._shape_link(c_nv, alt or "圖片")
         for blip in node.iter("blip"):
             target = self.rels.get(blip.get("r:embed"))
             if not target:
@@ -280,7 +318,7 @@ class _Slide:
 
         tbl = next(node.iter("tbl"), None)
         if tbl is not None:
-            parsed = _table_grid(tbl)
+            parsed = _table_grid(tbl, self.links, self.found_links)
             if parsed:
                 self.tables.append(parsed)
                 place("表格 %d" % len(self.tables))
@@ -520,13 +558,33 @@ def _notes(archive, slide):
             root = read_xml(archive, target)
             if root is None:
                 return "", []
-            lines = []
+            links = _hyperlinks(archive, target)
+            lines, plain = [], []
             for shape in root.iter("sp"):
                 placeholder = next(shape.iter("ph"), None)
                 if placeholder is not None and placeholder.get("type") == "body":
-                    lines.extend(text for _, text in _paragraphs(shape.find("txBody")))
-            return "  \n".join(lines), lines
+                    body = shape.find("txBody")
+                    lines.extend(text for _, text in _paragraphs(body, links, slide.found_links))
+                    plain.extend(text for _, text in _paragraphs(body))
+            return "  \n".join(lines), plain
     return "", []
+
+
+def _comments(archive, slide_rels):
+    """審閱註解的文字（舊式與新式兩種檔案格式都讀）。"""
+    out = []
+    for rel_type, target in slide_rels.values():
+        if not rel_type.endswith("/comments"):
+            continue
+        root = read_xml(archive, target)
+        for node in (root.iter("cm") if root is not None else []):
+            old = node.find("text")
+            body = node.find("txBody")
+            text = (old.text or "") if old is not None else " ".join(t for _, t in _paragraphs(body))
+            text = " ".join(text.split())
+            if text:
+                out.append(text)
+    return out
 
 
 def convert(path, out_dir, options):
@@ -580,10 +638,11 @@ def convert(path, out_dir, options):
         if number in rendered:
             out.append("![slide-%02d](%s)" % (number, rendered[number]))
 
+        slide_start = len(out)
         for shape in slide.shapes:
             if shape["ph"] and shape["ph"] not in _SKIP_PLACEHOLDERS and shape["paras"] \
                     and shape not in titles[:1]:
-                out.append(_bullets(shape["paras"]))
+                out.append(_bullets(shape["rich"]))
 
         free = slide.free_shapes(slide_h / 20)
         if slide.is_diagram():
@@ -597,7 +656,7 @@ def convert(path, out_dir, options):
                 out.append("（另有 %d 條線無法判定連接對象）" % unresolved)
         else:
             for shape in free:
-                out.append(_bullets(shape["paras"]))
+                out.append(_bullets(shape["rich"]))
 
         for grid, merges in slide.tables:
             if len(grid[0]) == 1:
@@ -632,13 +691,27 @@ def convert(path, out_dir, options):
             out.append("（此頁含 %d 個圖表，資料尚未輸出）" % slide.charts)
         if slide.notes:
             out.append("**講者備註：** " + slide.notes)
+        if slide.comments:
+            out.append("**審閱註解**\n" + "\n".join("- " + text for text in slide.comments))
+            source_texts.extend(slide.comments)
+        # 標題、圖解裡的文字、圖片上的連結不會寫在原本的位置，統一補在這張投影片的最後
+        written = "\n".join(out[slide_start:])
+        loose = []
+        for text, url in slide.found_links:
+            if "(%s)" % url not in written and "(<%s>)" % url not in written \
+                    and (text, url) not in loose:
+                loose.append((text, url))
+            source_texts.append(url)
+        if loose:
+            out.append("**連結：** " + "、".join(mdutil.link(text, url) for text, url in loose))
 
     if charts:
         warnings.append("共有 %d 個圖表的資料沒有輸出" % charts)
 
     result = mdutil.Result(
         "\n\n".join(out) + "\n", warnings,
-        {"slides": len(slides), "visual_slides": len(wanted), "screenshots": len(rendered)},
+        {"slides": len(slides), "visual_slides": len(wanted), "screenshots": len(rendered),
+         "links": len({link for slide in slides for link in slide.found_links})},
         source_texts)
     if unclear_slides:
         pages = "、".join(map(str, unclear_slides[:20])) + ("…" if len(unclear_slides) > 20 else "")

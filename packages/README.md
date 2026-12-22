@@ -6,7 +6,7 @@
 | 資料夾 | 內容 | 版本 |
 |---|---|---|
 | `llm-wiki/` | 知識庫工具：`kb` 指令與 wiki MCP server（Node.js） | 1762eaf |
-| `to-markdown/` | 把 PDF、Word、Excel、PowerPoint、CSV 轉成 Markdown（Python） | 1c238f9 |
+| `to-markdown/` | 把 PDF、Word、Excel、PowerPoint、CSV 轉成 Markdown（Python） | 612942d |
 
 相依套件不進版控：
 

@@ -39,8 +39,12 @@ Note: all registers reset to default on power-on.
 
 | Cmd | Length | Total |
 |---|---|---|
-| 0xA0 | 4 |  |
-| 0xA1 | 16 |  |
+| 0xA0 | 4 | =B14*2 |
+| 0xA1 | 16 | =B15*2 |
+
+**公式**（表格裡是計算結果，這裡是算法）
+
+- C14:C15：`=B14*2`（共 2 格，以 C14 為例，其餘各格依相對位置類推）
 
 **儲存格註解**
 
