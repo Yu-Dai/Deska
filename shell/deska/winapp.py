@@ -22,8 +22,10 @@ from .shellcore import WINDOW_ADD, WINDOW_CHAT, WINDOW_INPUT, WINDOW_ORB, WINDOW
 
 log = logging.getLogger("deska")
 
-# 高度上限要和 ui/input.html 的 WINDOW_MAX_PX 一致：頁面保證內容不超過這個高度（範圍清單太長時自己捲動）。
-INPUT_WIDTH, INPUT_MIN_HEIGHT, INPUT_MAX_HEIGHT = 720, 110, 520
+# 輸入框的視窗大小固定不變，輸入列貼在視窗底部往上長，上面多出來的部分是透明的。
+# 透明視窗在 Windows 上一改大小，原本那塊範圍的背景就會變回白色，重新套用透明也救不回來，所以乾脆不改大小。
+# 高度要和 ui/input.html 的 WINDOW_MAX_PX 一致：頁面保證內容不超過這個高度（範圍清單太長時自己捲動）。
+INPUT_WIDTH, INPUT_MIN_HEIGHT, INPUT_HEIGHT = 720, 110, 520
 TRAY_REFRESH_SECONDS = 30
 ORB_SIZE = 96
 STICKY_WIDTH, STICKY_HEIGHT = 360, 320
@@ -108,34 +110,6 @@ def _show_without_focus(window: Any) -> bool:
         return False
 
 
-def _restore_transparency(window: Any) -> None:
-    """透明視窗調整大小之後，背景會變成不透明。把透明的設定重新套用一次，並要求整個視窗重畫。"""
-    if sys.platform != "win32":
-        return
-    try:
-        import ctypes
-
-        from System import Action  # pythonnet，pywebview 在 Windows 上本來就會載入
-        from System.Drawing import Color
-
-        form = window.native
-
-        def apply() -> None:
-            # pywebview 的透明作法：表單用一個特定的顏色當「透明色」，裡面的瀏覽器元件背景設成透明。兩個都重設。
-            key = form.TransparencyKey
-            form.BackColor = key
-            form.TransparencyKey = key
-            browser = getattr(getattr(form, "browser", None), "webview", None) or getattr(getattr(form, "browser", None), "web_view", None)
-            if browser is not None:
-                browser.DefaultBackgroundColor = Color.Transparent
-            rdw_invalidate, rdw_erase, rdw_allchildren, rdw_frame = 0x0001, 0x0004, 0x0080, 0x0400
-            ctypes.windll.user32.RedrawWindow(int(form.Handle.ToInt64()), None, None, rdw_invalidate | rdw_erase | rdw_allchildren | rdw_frame)
-
-        form.Invoke(Action(apply))
-    except Exception:  # noqa: BLE001 - 這只影響外觀，失敗時記下來就好
-        log.warning("無法重新套用輸入框的透明背景", exc_info=True)
-
-
 def _hide_from_taskbar(window: Any, no_activate: bool = False) -> None:
     """浮動小視窗不該在工作列出現按鈕。pywebview 沒有這個選項，所以兩種做法都做：
     先請 WinForms 把視窗的 ShowInTaskbar 關掉（正規做法），再把視窗樣式改成工具視窗（Alt+Tab 也不會出現）。"""
@@ -178,7 +152,6 @@ class WinUi:
         self._visible: dict[str, bool] = {}
         self._positions: dict[str, tuple[int, int]] = {}
         self._loaded: dict[str, threading.Event] = {}
-        self._input_height = INPUT_MIN_HEIGHT
         self._hotkey = HotkeyListener(self._on_hotkey)
         self._note_hotkey = HotkeyListener(self._on_note_hotkey)
         # 筆記的頁面還沒載入完就送來的事件先記著，載入完再送（例如一啟動就要求整理）。
@@ -208,7 +181,7 @@ class WinUi:
             self._positions[WINDOW_ORB] = (saved.orb_x, saved.orb_y)
         else:
             self._positions[WINDOW_ORB] = default_orb
-        make(WINDOW_INPUT, "input.html", width=INPUT_WIDTH, height=INPUT_MIN_HEIGHT, x=OFFSCREEN, y=OFFSCREEN,
+        make(WINDOW_INPUT, "input.html", width=INPUT_WIDTH, height=INPUT_HEIGHT, x=OFFSCREEN, y=OFFSCREEN,
              frameless=True, on_top=True, transparent=True, resizable=False, shadow=False, easy_drag=False)
         make(WINDOW_ORB, "orb.html", width=ORB_SIZE, height=ORB_SIZE, x=OFFSCREEN, y=OFFSCREEN,
              frameless=True, on_top=True, transparent=True, resizable=False, shadow=False, easy_drag=False, focus=False)
@@ -339,14 +312,8 @@ class WinUi:
             log.debug("emit 失敗：%s %s", name, event, exc_info=True)
 
     def set_input_height(self, height: int) -> None:
-        # 先記下使用者可能剛拖過的位置，再依新的高度重新擺放，否則會被拉回舊位置。
-        self._input_height = max(INPUT_MIN_HEIGHT, min(INPUT_MAX_HEIGHT, height))
-        if not self._visible.get(WINDOW_INPUT):
-            # 輸入框已經收起來了（送出後頁面清空文字，會再回報一次高度）：只記下高度，下次顯示時再套用。
-            # 這時去調整視窗大小會讓它重新出現在畫面上。
-            return
-        self._remember_input()
-        self._place_input()
+        # 視窗大小固定（見 INPUT_HEIGHT 的說明），輸入列變高時由頁面自己在視窗裡往上長，這裡不用做事。
+        return
 
     def _input_anchor(self) -> tuple[int, int]:
         """輸入框的左邊界與下邊界。使用者拖過就用記住的位置，否則放在主螢幕底部中間。"""
@@ -358,13 +325,11 @@ class WinUi:
         return x + (width - INPUT_WIDTH) // 2, y + height - INPUT_BOTTOM_GAP
 
     def _place_input(self) -> None:
-        """把輸入框放到定位。內容變多時往上長，下邊界不動。"""
+        """把輸入框放到定位：下邊界對齊記住的位置。只移動，不改大小。"""
         window = self._windows[WINDOW_INPUT]
         left, bottom = self._input_anchor()
-        window.resize(INPUT_WIDTH, self._input_height)
-        window.move(left, bottom - self._input_height)
-        self._input_placed = (left, bottom - self._input_height)
-        _restore_transparency(window)
+        window.move(left, bottom - INPUT_HEIGHT)
+        self._input_placed = (left, bottom - INPUT_HEIGHT)
 
     def _remember_input(self) -> None:
         """收起輸入框之前看它是不是被拖到別的地方了；是的話記下來，下次在同一個位置出現（包含第二個螢幕）。"""
@@ -377,7 +342,7 @@ class WinUi:
             return
         placed = getattr(self, "_input_placed", None)
         if placed is not None and (abs(x - placed[0]) > 2 or abs(y - placed[1]) > 2):
-            self.core.remember_input_position(x, y + self._input_height)
+            self.core.remember_input_position(x, y + INPUT_HEIGHT)
 
     def reset_positions(self) -> None:
         x, y, width, height = _work_area()

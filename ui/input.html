@@ -77,8 +77,8 @@
   const WINDOW_MARGIN_PX = 24;
   let lastHeight = 0;
 
-  // 輸入列長高時請殼層把視窗跟著加高（視窗貼著螢幕底部往上長）。
-  // 視窗最高到這裡（和殼層 winapp.py 的 INPUT_MAX_HEIGHT 一致）。範圍清單太長時讓清單自己捲動，
+  // 回報輸入列的高度給殼層（開在瀏覽器的開發模式用得到；正式的視窗大小固定，不會跟著變）。
+  // 視窗的高度固定是這個數字（和殼層 winapp.py 的 INPUT_HEIGHT 一致），輸入列貼著底部往上長，上面是透明的。範圍清單太長時讓清單自己捲動，
   // 整條輸入列永遠留在視窗裡；不這樣做的話，輸入框會被擠出視窗上緣。
   const WINDOW_MAX_PX = 520;
   const LIST_MIN_PX = 72;
@@ -117,6 +117,9 @@
       scope.reset();
     },
   });
+
+  // 視窗比輸入列高，上面那塊是透明的。萬一點到那裡（系統沒有把點擊讓給後面的視窗），就當成點了外面，收起輸入框。
+  document.addEventListener('mousedown', (event) => { if (!event.target.closest('#bar')) Deska.call('hide_window', 'input'); });
 
   document.getElementById('open-chat').addEventListener('click', () => Deska.call('open_chat', null));
   document.addEventListener('keydown', (event) => {
