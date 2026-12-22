@@ -113,18 +113,22 @@ MCP 只讀不寫。模型只需要給「知識庫代號」與「頁面代號」�
 | 工具 | 參數 | 用途 |
 | --- | --- | --- |
 | `GetWikiInfo` | `kb`、`category`、`offset`（皆可省略） | 不帶參數列出所有知識庫；帶 `kb` 列出頁面目錄，頁數多時先回分類大綱 |
-| `SearchWiki` | `terms` 或 `pattern`、`kb`、`scope`、`context`、`limit`、`offset` | `terms`：關鍵字搜尋，任一命中即算。`pattern`：regex 逐行比對，列出命中的行。`scope` 為 `wiki`（預設）或 `raw` |
+| `SearchWiki` | `terms`、`kb`、`scope`、`limit`、`offset` | 關鍵字搜尋，任一命中即算。`scope` 為 `wiki`（預設）或 `raw` |
+| `GrepWiki` | `pattern`、`kb`、`scope`、`context`、`limit`、`offset` | regex 逐行比對，列出命中的行。`scope` 為 `wiki`（預設）或 `raw` |
 | `ReadWiki` | `kb`、`pages` | 讀取頁面全文，附該頁連到的頁面與來源清單；別的知識庫有同代號或同標題的頁面時會提醒 |
 | `FetchRaw` | `kb`、`path`、`section`、`start_line`、`end_line` | 讀取原始來源檔的指定章節或行數範圍 |
 | `FetchImage` | `kb`、`path` | 讀取頁面裡的一張圖片，以 MCP 的圖片內容回傳 |
 
-典型流程：`GetWikiInfo` → `SearchWiki` 或從目錄挑頁 → `ReadWiki` → 內容不足時 `FetchRaw`，需要看圖時 `FetchImage`。
+典型流程：`GetWikiInfo` → `SearchWiki`（或 `GrepWiki`）或從目錄挑頁 → `ReadWiki` → 內容不足時 `FetchRaw`，需要看圖時 `FetchImage`。
 
-- `SearchWiki` 兩種搜尋方式擇一：`terms` 適合找主題（依標題、關鍵字、摘要、內文加權排序）；
-  `pattern` 適合找有固定格式的東西（函式名、暫存器位址、錯誤碼），不分大小寫、一次比對一行，找程式碼時加 `scope="raw"`。
+- `SearchWiki` 適合找主題（依標題、關鍵字、摘要、內文加權排序）。
+- `GrepWiki` 適合找有固定格式的東西（函式名、暫存器位址、錯誤碼），不分大小寫、一次比對一行，找程式碼時加 `scope="raw"`。
   樣式的語法與 JavaScript 的 regex 相同，例如「或」寫成 `(a|b)`。
   每個命中行會標出所在的函式（程式碼）或章節（markdown），讓模型不用逐筆讀取就能挑。函式是用通用規則判斷的，認不出來時不標。
-- `pattern` 的前後文：沒給 `context` 時自動決定，命中 5 行以內附上前後各 20 行，更多時只列出每一行並提示把樣式改得更精確。
+  原本是 `SearchWiki` 的 `pattern` 參數。拆成獨立的工具，是因為藏在搜尋工具裡當選填參數時，模型幾乎不會想到要用。
+- 兩個工具查無結果時都會自己把範圍放大再查一次：指定了 `kb` 就改查其餘的知識庫，查頁面就再查原始來源檔；回傳內容會說明查過哪些地方。
+  一次查好幾個知識庫時，結果開頭列出每個知識庫各命中多少，有知識庫的結果沒顯示到時會點出來。
+- `GrepWiki` 的前後文：沒給 `context` 時自動決定，命中 5 行以內附上前後各 20 行，更多時只列出每一行並提示把樣式改得更精確。
   也可以自己指定 `context`（0 到 50）。前後文一次最多回傳 300 行，放不下的命中只列出那一行。
   樣式寫錯時會當成一般文字比對；比對超過 3 秒會中止並請模型換較簡單的樣式。
 - 每個工具都有輸出上限，超過時截斷並說明如何取得後續。

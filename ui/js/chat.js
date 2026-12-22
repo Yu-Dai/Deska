@@ -13,7 +13,8 @@
   };
   const TOOL_LABELS = {
     wiki__GetWikiInfo: (input) => (input.kb ? `查看知識庫目錄：${input.kb}` : '查看有哪些知識庫'),
-    wiki__SearchWiki: (input) => `搜尋知識庫：${input.terms || input.pattern || ''}`,
+    wiki__SearchWiki: (input) => `搜尋知識庫：${[].concat(input.terms || []).join('、')}`,
+    wiki__GrepWiki: (input) => `比對知識庫${input.scope === 'raw' ? '的原始檔' : ''}：${input.pattern || ''}`,
     wiki__ReadWiki: (input) => `閱讀頁面：${[].concat(input.pages || []).join('、')}`,
     wiki__FetchRaw: (input) => `查看原始來源：${input.path || ''}`,
     wiki__FetchImage: (input) => `查看圖片：${input.path || ''}`,

@@ -8,7 +8,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { LIMITS, compilePattern, enclosingFunction, formatGrepHits, grepAdvice, grepLines, grepSearch, parseContext } from '../src/core/index.js';
 import { loadConfig } from '../src/mcp/config.js';
 import { Mounts, scoped } from '../src/mcp/mounts.js';
-import { fetchImage, fetchRaw, getWikiInfo, normalizePageRef, readWiki, searchWikiTool } from '../src/mcp/tools.js';
+import { fetchImage, fetchRaw, getWikiInfo, grepWikiTool, normalizePageRef, readWiki, searchWikiTool } from '../src/mcp/tools.js';
 import { KB_JSON, REPO_ROOT, SAMPLE_KB, makeKb, makePage } from './helpers.js';
 
 const SERVER = path.join(REPO_ROOT, 'src', 'mcp', 'server.js');
@@ -144,9 +144,14 @@ test('SearchWiki：查無結果與參數錯誤都給下一步', () => {
   // 原始來源檔已經自動查過了：列在「已經查過」，不再叫人自己加 scope="raw"
   assert.match(none, /已經查過：\n- 知識庫 sample-uart的頁面\n- 全部 1 個知識庫的原始來源檔/);
   assert.doesNotMatch(none, /scope="raw"|不指定 kb/);
-  assert.match(searchWikiTool(m, {}), /缺少 terms 或 pattern/);
-  assert.match(searchWikiTool(m, { terms: [] }), /缺少 terms 或 pattern/);
-  assert.match(none, /改用樣式比對：SearchWiki\(pattern=/);
+  assert.match(searchWikiTool(m, {}), /缺少 terms。[\s\S]*GrepWiki\(pattern=/);
+  assert.match(searchWikiTool(m, { terms: [] }), /缺少 terms/);
+  assert.match(none, /改用樣式比對：GrepWiki\(pattern=/);
+  // 樣式比對是另一個工具：填錯地方時指過去，連樣式一起帶上
+  assert.match(searchWikiTool(m, { pattern: 'uart_init' }), /沒有 pattern 這個參數。\n下一步：樣式比對改用 GrepWiki\(pattern="uart_init"\)/);
+  assert.match(grepWikiTool(m, {}), /缺少 pattern。[\s\S]*SearchWiki\(terms=/);
+  assert.match(grepWikiTool(m, { pattern: 'a', scope: 'all' }), /scope 只能是/);
+  assert.match(grepWikiTool(m, { pattern: 'a', kb: 'nope' }), /可用的知識庫代號/);
   assert.match(searchWikiTool(m, { terms: ['a'], scope: 'all' }), /scope 只能是/);
   assert.match(searchWikiTool(m, { terms: ['a'], kb: 'nope' }), /可用的知識庫代號/);
 });
@@ -164,7 +169,7 @@ test('SearchWiki：scope=raw 搜尋原始檔並指向 FetchRaw', () => {
   assert.match(widened, /^全部 1 個知識庫的頁面查無結果，已自動放大範圍。以下是全部 1 個知識庫的原始來源檔的結果：/);
   assert.match(widened, /raw\/uart_drv\.c/);
   assert.match(widened, /下一步：FetchRaw\(kb="sample-uart"/);
-  assert.match(searchWikiTool(m, { pattern: 'irq_enable\\(' }), /頁面查無結果，已自動放大範圍。[\s\S]*raw\/uart_drv\.c/);
+  assert.match(grepWikiTool(m, { pattern: 'irq_enable\\(' }), /頁面查無結果，已自動放大範圍。[\s\S]*raw\/uart_drv\.c/);
 });
 
 test('SearchWiki：查好幾個知識庫時列出各自命中多少，沒顯示到的知識庫要點出來', () => {
@@ -180,7 +185,7 @@ test('SearchWiki：查好幾個知識庫時列出各自命中多少，沒顯示�
   assert.match(shownAll, /各知識庫命中：sample-uart 12 筆、other 1 筆。/);
   assert.doesNotMatch(shownAll, /不在這次顯示的結果裡/);
   // 樣式比對、原始來源檔也一樣
-  assert.match(searchWikiTool(m, { pattern: 'uart', limit: 3 }), /各知識庫命中：sample-uart \d+ 個頁面、other 1 個頁面。\nother 的結果不在這次顯示的結果裡：[^\n]*SearchWiki\(pattern=…, kb="other"\)/);
+  assert.match(grepWikiTool(m, { pattern: 'uart', limit: 3 }), /各知識庫命中：sample-uart \d+ 個頁面、other 1 個頁面。\nother 的結果不在這次顯示的結果裡：[^\n]*GrepWiki\(pattern=…, kb="other"\)/);
   // 只查一個知識庫時不需要這一行
   assert.doesNotMatch(searchWikiTool(m, { terms: ['uart'], kb: 'sample-uart' }), /各知識庫命中/);
   assert.doesNotMatch(searchWikiTool(sample(), { terms: ['uart'] }), /各知識庫命中/);
@@ -198,7 +203,7 @@ test('SearchWiki：指定的知識庫查無結果時，自動改查其他知識�
   assert.match(out, /1\. 知識庫 other｜頁面 overview\/links｜常用連結/);
   assert.match(out, /下一步：ReadWiki\(kb="other", pages=\["overview\/links"\]\)/);
   // 樣式比對也一樣
-  assert.match(searchWikiTool(m, { pattern: 'ZQX\\s+TOOL', kb: 'sample-uart' }), /已自動放大範圍。以下是知識庫 other的頁面的結果：[\s\S]*overview\/links/);
+  assert.match(grepWikiTool(m, { pattern: 'ZQX\\s+TOOL', kb: 'sample-uart' }), /已自動放大範圍。以下是知識庫 other的頁面的結果：[\s\S]*overview\/links/);
   // 其他知識庫的頁面也沒有：再查全部知識庫的原始來源檔
   const raw = searchWikiTool(m, { terms: ['only-in-other-raw'], kb: 'sample-uart' });
   assert.match(raw, /^知識庫 sample-uart的頁面、知識庫 other的頁面查無結果，已自動放大範圍。以下是全部 2 個知識庫的原始來源檔的結果：/);
@@ -330,22 +335,22 @@ test('grep：前後文總量有上限，超過的命中只列出那一行，且�
   assert.deepEqual([page2.expanded, page2.collapsed], [2, 3]);
 });
 
-test('SearchWiki：pattern 的結果標出函式，context 顯示前後文', () => {
+test('GrepWiki：結果標出函式，context 顯示前後文', () => {
   const m = sample();
-  const plain = searchWikiTool(m, { pattern: 'UART_BRR', scope: 'raw', context: 0 });
+  const plain = grepWikiTool(m, { pattern: 'UART_BRR', scope: 'raw', context: 0 });
   assert.match(plain, /\n {3}L6: #define UART_BRR REG\(0x04\)\n {3}L44（在 uart_set_baud 裡）: UART_BRR = div;/);
   // 命中少、沒給 context：自動附上前後各 20 行，兩筆的範圍相連所以併成一塊
-  const auto = searchWikiTool(m, { pattern: 'UART_BRR', scope: 'raw' });
+  const auto = grepWikiTool(m, { pattern: 'UART_BRR', scope: 'raw' });
   assert.match(auto, /\n {3}L1-L64，命中 L6、L44（在 uart_set_baud 裡）:\n/);
   assert.match(auto, /已附上命中行前後各 20 行，> 標示命中的行。/);
-  const ctx = searchWikiTool(m, { pattern: 'UART_BRR =', scope: 'raw', context: '2' });
+  const ctx = grepWikiTool(m, { pattern: 'UART_BRR =', scope: 'raw', context: '2' });
   assert.match(ctx, /\n {3}L42-L46，命中 L44（在 uart_set_baud 裡）:\n[\s\S]*\n {3}> {4}44 {6}UART_BRR = div;\n {8}45 {6}return UART_OK;/);
   // 超過上限的 context 壓回上限，不是數字的當成沒給
-  assert.match(searchWikiTool(m, { pattern: 'UART_BRR =', scope: 'raw', context: 99 }), /L1-L94，命中 L44/);
-  assert.match(searchWikiTool(m, { pattern: 'UART_BRR =', scope: 'raw', context: 'abc' }), /L24-L64，命中 L44（在 uart_set_baud 裡）:/);
-  assert.match(searchWikiTool(m, { pattern: '四捨五入計算除數' }), /命中 L36（章節：驅動程式的做法）:/);
+  assert.match(grepWikiTool(m, { pattern: 'UART_BRR =', scope: 'raw', context: 99 }), /L1-L94，命中 L44/);
+  assert.match(grepWikiTool(m, { pattern: 'UART_BRR =', scope: 'raw', context: 'abc' }), /L24-L64，命中 L44（在 uart_set_baud 裡）:/);
+  assert.match(grepWikiTool(m, { pattern: '四捨五入計算除數' }), /命中 L36（章節：驅動程式的做法）:/);
   // 命中多：只列出每一行，並說明怎麼縮小或展開
-  const many = searchWikiTool(m, { pattern: 'uart_', scope: 'raw' });
+  const many = grepWikiTool(m, { pattern: 'uart_', scope: 'raw' });
   assert.match(many, /共命中 \d+ 行，超過 5 行，所以只列出每一行[\s\S]*再呼叫一次並加上 context=20/);
   assert.doesNotMatch(many, /\n {3}> /);
 });
@@ -357,31 +362,30 @@ test('grep：樣式太複雜時逾時中止，不會卡住', () => {
   assert.deepEqual({ ok: r.ok, reason: r.reason }, { ok: false, reason: 'timeout' });
   assert.ok(Date.now() - started < LIMITS.grepTimeoutMs + 3000);
   const m = new Mounts([makeKb({ 'raw/slow.txt': `${'a'.repeat(60)}!\n` })]);
-  assert.match(searchWikiTool(m, { pattern: '(a+)+$', scope: 'raw' }), /比對超過 \d+ 秒，已中止[\s\S]*改用較簡單的樣式，或改用 terms 關鍵字搜尋/);
+  assert.match(grepWikiTool(m, { pattern: '(a+)+$', scope: 'raw' }), /比對超過 \d+ 秒，已中止[\s\S]*改用較簡單的樣式，或改用 SearchWiki\(terms=/);
 });
 
-test('SearchWiki：pattern 逐行比對頁面與原始檔，並指向下一步', () => {
+test('GrepWiki：逐行比對頁面與原始檔，並指向下一步', () => {
   const m = sample();
-  const raw = searchWikiTool(m, { pattern: 'uart_\\w+_irq', scope: 'raw', context: 0 });
+  const raw = grepWikiTool(m, { pattern: 'uart_\\w+_irq', scope: 'raw', context: 0 });
   assert.match(raw, /用樣式 "uart_\\\\w\+_irq" 比對（全部 1 個知識庫，原始來源檔）：共 \d+ 個檔案、\d+ 行命中/);
   assert.match(raw, /1\. 知識庫 sample-uart｜raw\/uart_drv\.c（命中 \d+ 行/);
   assert.match(raw, /\n {3}L\d+: .*uart_\w+_irq/i);
   assert.match(raw, /下一步：FetchRaw\(kb="sample-uart", path="raw\/uart_drv\.c", start_line=\d+, end_line=\d+\)/);
 
-  const wiki = searchWikiTool(m, { pattern: '0x0[48]\\b', limit: 2 });
+  const wiki = grepWikiTool(m, { pattern: '0x0[48]\\b', limit: 2 });
   assert.match(wiki, /（全部 1 個知識庫，頁面）：共 \d+ 個頁面、\d+ 行命中，顯示第 1-2 個。/);
   assert.match(wiki, /1\. 知識庫 sample-uart｜頁面 uart\/[a-z-]+｜\S+/);
   assert.match(wiki, /還有 \d+ 個頁面：再呼叫一次並加上 offset=2/);
   assert.match(wiki, /下一步：ReadWiki\(kb="sample-uart", pages=\["uart\/[a-z-]+"\]\)/);
-  assert.match(searchWikiTool(m, { pattern: '0x0[48]\\b', limit: 2, offset: 2 }), /顯示第 3-/);
+  assert.match(grepWikiTool(m, { pattern: '0x0[48]\\b', limit: 2, offset: 2 }), /顯示第 3-/);
 
-  assert.match(searchWikiTool(m, { pattern: 'uart_init(', scope: 'raw' }), /^注意：這個樣式不是合法的 regex，已當成一般文字比對。\n[\s\S]*raw\/uart_drv\.c/);
-  const none = searchWikiTool(m, { pattern: 'zzz\\d{9}', kb: 'sample-uart' });
-  assert.match(none, /查無結果。已經查過：[\s\S]*原始來源檔[\s\S]*改用 terms 關鍵字搜尋/);
-  assert.match(searchWikiTool(m, { pattern: 'x', terms: ['y'] }), /terms 與 pattern 只能給一個/);
-  assert.match(searchWikiTool(m, { pattern: '   ' }), /缺少 terms 或 pattern/);
-  assert.match(searchWikiTool(m, { pattern: 'a'.repeat(LIMITS.grepMaxPatternChars + 1) }), /pattern 太長/);
-  assert.match(searchWikiTool(m, { pattern: 'x', scope: 'all' }), /scope 只能是/);
+  assert.match(grepWikiTool(m, { pattern: 'uart_init(', scope: 'raw' }), /^注意：這個樣式不是合法的 regex，已當成一般文字比對。\n[\s\S]*raw\/uart_drv\.c/);
+  const none = grepWikiTool(m, { pattern: 'zzz\\d{9}', kb: 'sample-uart' });
+  assert.match(none, /查無結果。已經查過：[\s\S]*原始來源檔[\s\S]*改用關鍵字搜尋：SearchWiki/);
+  assert.match(grepWikiTool(m, { pattern: '   ' }), /缺少 pattern/);
+  assert.match(grepWikiTool(m, { pattern: 'a'.repeat(LIMITS.grepMaxPatternChars + 1) }), /pattern 太長/);
+  assert.match(grepWikiTool(m, { pattern: 'x', scope: 'all' }), /scope 只能是/);
 });
 
 test('SearchWiki：不指定 kb 時跨知識庫', () => {
@@ -577,7 +581,7 @@ test('端到端：MCP client 透過 stdio 走完 查索引 → 搜尋 → 讀頁
   try {
     assert.match(client.getInstructions(), /GetWikiInfo/);
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map((t) => t.name).sort(), ['FetchImage', 'FetchRaw', 'GetWikiInfo', 'ReadWiki', 'SearchWiki']);
+    assert.deepEqual(tools.map((t) => t.name).sort(), ['FetchImage', 'FetchRaw', 'GetWikiInfo', 'GrepWiki', 'ReadWiki', 'SearchWiki']);
     for (const t of tools) {
       assert.equal(t.annotations.readOnlyHint, true);
       assert.ok(t.description.length > 20);
@@ -594,7 +598,7 @@ test('端到端：MCP client 透過 stdio 走完 查索引 → 搜尋 → 讀頁
     assert.match(await call('GetWikiInfo', { _scope: ['sample-uart'] }), /代號 sample-uart/);
     assert.match(await call('SearchWiki', { terms: ['115200'] }), /頁面 uart\/baud-rate/);
     assert.match(await call('SearchWiki', { terms: 'brr' }), /頁面 uart\/baud-rate-register/);
-    assert.match(await call('SearchWiki', { pattern: 'uart_set_\\w+', scope: 'raw' }), /raw\/uart_drv\.c（命中 \d+ 行/);
+    assert.match(await call('GrepWiki', { pattern: 'uart_set_\\w+', scope: 'raw' }), /raw\/uart_drv\.c（命中 \d+ 行/);
     const page = await call('ReadWiki', { kb: 'sample-uart', pages: ['uart/baud-rate'] });
     assert.match(page, /- raw\/uart_drv\.c:L31-L46/);
     assert.match(await call('FetchRaw', { kb: 'sample-uart', path: 'raw/uart_drv.c:L31-L46' }), /int uart_set_baud\(uint32_t baud\)/);

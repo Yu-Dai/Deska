@@ -7,7 +7,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { loadConfig } from './config.js';
 import { Mounts, scoped } from './mounts.js';
-import { SERVER_INSTRUCTIONS, fetchImage, fetchRaw, getWikiInfo, readWiki, searchWikiTool } from './tools.js';
+import { SERVER_INSTRUCTIONS, fetchImage, fetchRaw, getWikiInfo, grepWikiTool, readWiki, searchWikiTool } from './tools.js';
 
 const strOrList = z.union([z.array(z.string()), z.string()]);
 const intLike = z.union([z.number(), z.string()]).optional();
@@ -26,13 +26,24 @@ const TOOLS = [
   {
     name: 'SearchWiki',
     fn: searchWikiTool,
-    description: '搜尋知識庫，兩種方式擇一。（1）terms：關鍵字搜尋，多個關鍵字任一命中即算，不分大小寫，不是語意搜尋；中文、英文、縮寫都放進去命中率較高；回傳頁面代號、摘要、命中片段。（2）pattern：樣式比對（regex，像 grep），逐行比對並列出命中的行、行數、所在的函式或章節，適合找函式名、暫存器位址、錯誤碼這類有固定格式的東西；找程式碼時加 scope="raw"。查無結果時會自動放大範圍再查一次（指定了 kb 就改查其他知識庫，查頁面就再查原始來源檔），回傳內容會說明查過哪些地方。',
+    description: '用關鍵字搜尋知識庫，找某個主題的頁面時用。多個關鍵字任一命中即算，不分大小寫，不是語意搜尋；中文、英文、縮寫都放進去命中率較高。回傳頁面代號、摘要、命中片段。查無結果時會自動放大範圍再查一次（指定了 kb 就改查其他知識庫，查頁面就再查原始來源檔），回傳內容會說明查過哪些地方。知道確切的寫法（函式名、位址、錯誤碼）時改用 GrepWiki。',
     inputSchema: {
-      terms: strOrList.optional().describe('關鍵字陣列，例如 ["鮑率", "baud rate", "BRR"]。與 pattern 擇一'),
-      pattern: z.string().optional().describe('regex 樣式（語法與 JavaScript 相同），逐行比對、不分大小寫。例子：找一類函式名 "uart_\\w+_init"；找十六進位數值 "0x[0-9A-F]{4}"；找定義 "^#define\\s+EVENT_"；兩者之一 "(read|write)_reg"（「或」直接寫 (a|b)，不要寫成 \\(a\\|b\\)）；完整的字 "\\bRESET\\b"。與 terms 擇一'),
+      terms: strOrList.optional().describe('關鍵字陣列，例如 ["鮑率", "baud rate", "BRR"]'),
       kb: z.string().optional().describe('知識庫代號。省略則搜尋所有知識庫'),
-      scope: z.string().optional().describe('"wiki"（預設，搜尋整理過的頁面）或 "raw"（搜尋原始來源檔：頁面找不到時，或用 pattern 找程式碼時）'),
-      context: intLike.describe('只用於 pattern：連同命中行前後各幾行一起回傳，0 到 50。通常不用給：命中 5 行以內時自動附上前後各 20 行，更多時只列出每一行。要自己決定時：看附近幾行用 3，看整個函式用 20 到 40'),
+      scope: z.string().optional().describe('"wiki"（預設，搜尋整理過的頁面）或 "raw"（搜尋原始來源檔）'),
+      limit: intLike.describe('最多回傳幾筆，預設 10'),
+      offset: intLike.describe('略過前幾筆，回傳內容說「還有 N 筆」時才需要'),
+    },
+  },
+  {
+    name: 'GrepWiki',
+    fn: grepWikiTool,
+    description: '用 regex 樣式逐行比對知識庫（像 grep），列出每一個命中的行：行數、所在的函式或章節、前後文。知道確切的寫法或格式時用這個，比關鍵字搜尋準：函式名、巨集、變數、暫存器名稱或位址、錯誤碼、設定鍵、指令、檔名；要列出某一類全部的出現位置時也用這個（例如所有 EVENT_ 開頭的定義）。找程式碼或規格原文時加 scope="raw"。查無結果時會自動放大範圍再查一次（指定了 kb 就改查其他知識庫，查頁面就再查原始來源檔）。要找某個主題或概念的頁面，用 SearchWiki。',
+    inputSchema: {
+      pattern: z.string().describe('regex 樣式（語法與 JavaScript 相同），逐行比對、不分大小寫。例子：找一類函式名 "uart_\\w+_init"；找十六進位數值 "0x[0-9A-F]{4}"；找定義 "^#define\\s+EVENT_"；兩者之一 "(read|write)_reg"（「或」直接寫 (a|b)，不要寫成 \\(a\\|b\\)）；完整的字 "\\bRESET\\b"。與 terms 擇一'),
+      kb: z.string().optional().describe('知識庫代號。省略則比對所有知識庫'),
+      scope: z.string().optional().describe('"wiki"（預設，比對整理過的頁面）或 "raw"（比對原始來源檔：程式碼、規格原文）'),
+      context: intLike.describe('連同命中行前後各幾行一起回傳，0 到 50。通常不用給：命中 5 行以內時自動附上前後各 20 行，更多時只列出每一行。要自己決定時：看附近幾行用 3，看整個函式用 20 到 40'),
       limit: intLike.describe('最多回傳幾筆，預設 10'),
       offset: intLike.describe('略過前幾筆，回傳內容說「還有 N 筆」時才需要'),
     },
