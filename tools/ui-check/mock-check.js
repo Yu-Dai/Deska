@@ -83,6 +83,15 @@ const server = http.createServer((req, res) => {
   if (!last.includes('示範回覆')) problems.push('沒有收到串流回覆：' + last);
   if (last.includes('think') || last.includes('整理成一句話')) problems.push('寫在 <think> 裡的思考不應該出現在正文：' + last);
   if (await page.locator('.pending').count() !== 0) problems.push('完成後等待狀態列應該消失');
+  // 剛回答完：團隊有還沒加入、可能相關的知識庫時提醒，可以直接加入再問；重看舊對話時不提醒
+  await page.waitForTimeout(200);
+  if (await page.locator('.team-hint').count() !== 1) problems.push('回答完沒有提醒團隊還有相關的知識庫（或重看舊對話時也提醒了）：' + await page.locator('.team-hint').count());
+  const hintText = await page.locator('.team-hint').innerText().catch(() => '');
+  if (!hintText.includes('團隊的「DB1 UART 範例知識庫」可能也有相關內容') || !hintText.includes('UART 時序') || !hintText.includes('kevin')) problems.push('提醒的內容不對：' + hintText);
+  await page.locator('.team-hint').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(out, 'chat-team-hint.png') });
+  await page.click('.team-hint button'); await page.waitForTimeout(200);
+  if (!(await page.locator('.team-hint').innerText()).includes('已加入') || (await page.locator('.team-hint button').innerText()) !== '用它再問一次') problems.push('按加入之後沒有變成可以再問一次');
   // 思考區塊：預設收起，點了才展開
   const thinks = page.locator('.think');
   if (await thinks.count() < 3) problems.push('思考區塊數量不對：' + await thinks.count());
@@ -252,12 +261,15 @@ const server = http.createServer((req, res) => {
   if (!teamText.includes('BSP 開機流程筆記') || !teamText.includes('已加入') || !teamText.includes('DB1 UART 範例知識庫')) problems.push('團隊知識庫沒有列出共享位置上的知識庫：' + teamText);
   if (!(await s.locator('#team-count').innerText()).includes('2 個知識庫，已加入 1 個')) problems.push('團隊知識庫的數量不對：' + await s.locator('#team-count').innerText());
   if (await s.locator('#team-list >> text=信任這個位置').count() !== 1) problems.push('讀不到的知識庫要有「信任這個位置」');
+  if (!teamText.includes('涵蓋：boot（21 頁）、debug（14 頁）、power（11 頁）')) problems.push('團隊知識庫沒有列出涵蓋哪些分類：' + teamText);
   await s.locator('#team-list').scrollIntoViewIfNeeded();
   await s.screenshot({ path: path.join(out, 'settings-team.png') });
   // 搜尋入庫過的檔名：不分大小寫與底線，打錯一個字母也找得到；沒有的要說沒有
   const searchTeam = async (text) => { await s.fill('#team-search', text); await s.waitForTimeout(150); return s.locator('#team-list').innerText(); };
   let hitText = await searchTeam('uart console');
   if (!hitText.includes('boot/UART_Console_Setup_V3.md') || hitText.includes('DB1 UART 範例知識庫')) problems.push('用檔名搜尋沒有找到收過那份文件的知識庫：' + hitText);
+  hitText = await searchTeam('鮑率');
+  if (!hitText.includes('有 1 頁相關') || !hitText.includes('開機序列埠設定') || !hitText.includes('UART 時序')) problems.push('用頁面的關鍵字搜尋沒有找到：' + hitText);
   hitText = await searchTeam('regster');
   if (!hitText.includes('uart-register-map.md') || hitText.includes('BSP 開機流程筆記')) problems.push('打錯一個字母時應該還是找得到檔名：' + hitText);
   hitText = await searchTeam('uart');

@@ -172,6 +172,9 @@ class Api:
     def team_sources(self, path: str) -> dict[str, Any]:
         return self._core.team_sources(path)
 
+    def team_hints(self, question: str) -> dict[str, Any]:
+        return self._core.team_hints(question)
+
     def kb_similar(self, form: dict[str, Any]) -> dict[str, Any]:
         return self._core.kb_similar(form)
 

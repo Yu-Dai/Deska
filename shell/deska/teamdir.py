@@ -183,7 +183,7 @@ def read_repo(git_dir: str, cache: dict[str, Any]) -> dict[str, Any]:
         return {"path": git_dir, "ok": False, "problem": problem, "untrusted": untrusted}
     head = out.decode("ascii", errors="replace").strip()
     known = repos.get(git_dir)
-    if isinstance(known, dict) and known.get("head") == head and all(source.get("blob") in sketches for source in known.get("sources", []) if source.get("text")):
+    if isinstance(known, dict) and known.get("head") == head and "topics" in known and all(source.get("blob") in sketches for source in known.get("sources", []) if source.get("text")):
         return known
 
     try:
@@ -217,13 +217,24 @@ def read_repo(git_dir: str, cache: dict[str, Any]) -> dict[str, Any]:
     for blob in wanted:
         sketches.setdefault(blob, {"origin": "", "units": []})  # 太大或讀不到：記成空的，不再重試
 
+    # 頁面索引是知識庫自己從頁面算出來的（標題、摘要、整理時寫的關鍵字與別名），比人寫的一句說明更能代表裡面有什麼。
+    topics = []
+    try:
+        indexed = json.loads(_show(git_dir, ".kb/search-index.json") or "{}").get("pages", [])
+    except (ValueError, AttributeError):
+        indexed = []
+    for page in indexed if isinstance(indexed, list) else []:
+        if isinstance(page, dict) and page.get("id"):
+            words = [str(word) for key in ("keywords", "aliases") for word in (page.get(key) or []) if isinstance(page.get(key), list)]
+            topics.append({"id": str(page["id"]), "title": str(page.get("title") or ""), "summary": str(page.get("summary") or ""), "words": words})
+
     sources.sort(key=lambda item: item["path"].lower())
     result = {
         "path": git_dir, "ok": True, "head": head,
         "name": str(info.get("name") or ""), "title": str(info.get("title") or info.get("name") or ""),
         "description": str(info.get("description") or ""), "owner": str(info.get("owner") or ""),
         "category": str(info.get("category") or ""), "confidentiality": str(info.get("confidentiality") or ""),
-        "sources": sources, "pages": len(pages), "last": max((source["date"] for source in sources), default=""),
+        "sources": sources, "topics": topics, "pages": len(topics) or len(pages), "last": max((source["date"] for source in sources), default=""),
     }
     repos[git_dir] = result
     return result
@@ -376,3 +387,63 @@ def similar(entries: list[dict[str, Any]], name: str, title: str, description: s
             scored.append((score, entry))
     scored.sort(key=lambda item: -item[0])
     return [entry for _, entry in scored[:5]]
+
+
+# ---- 提問時：還沒加入的知識庫裡，哪些可能有答案 ----
+
+SUGGEST_MIN_SCORE = 3
+# 檔名與問句裡常見、但不代表主題的字。
+_COMMON_WORDS = frozenset("the and for with how what why when can not are was pdf doc docx ppt pptx xls xlsx txt md spec note notes draft final copy new old ver version rev".split())
+_CJK_RUN = re.compile(r"[\u4e00-\u9fff]{2,}")
+
+
+def _topic_tokens(text: str) -> set[str]:
+    """英數的詞：uart、i2c、stm32。帶數字結尾的（uart0）也算它前面的字母部分。"""
+    found: set[str] = set()
+    for token in re.findall(r"[a-z0-9]+", text.lower()):
+        if token.isdigit() or token in _COMMON_WORDS or re.fullmatch(r"(?:v|r|rev|ver)[0-9]+", token):  # 版本號不代表主題
+            continue
+        if len(token) >= 3 or (len(token) == 2 and not token.isalpha()):
+            found.add(token)
+        head = re.match(r"[a-z]{3,}(?=[0-9]+$)", token)
+        if head and head.group(0) not in _COMMON_WORDS:
+            found.add(head.group(0))
+    return found
+
+
+def _bigrams(text: str) -> set[str]:
+    return {run[index:index + 2] for run in _CJK_RUN.findall(text) for index in range(len(run) - 1)}
+
+
+def suggest(entries: list[dict[str, Any]], question: str, limit: int = 2) -> list[dict[str, Any]]:
+    """問題和哪些知識庫的內容對得上。比的是知識庫的名稱與說明、入庫過的檔名、每一頁的標題／關鍵字／別名；只比字，不問模型。
+    回傳 [{"entry", "score", "pages": [對得上的頁面標題], "files": [對得上的檔名]}]，最像的在前面。"""
+    asked = _topic_tokens(question)
+    asked_pairs = _bigrams(question)
+    if not asked and not asked_pairs:
+        return []
+    found = []
+    for entry in entries:
+        pages = []
+        for topic in entry.get("topics", []):
+            words = topic.get("words", [])
+            score = 3 * len(asked & _topic_tokens(" ".join([topic["id"], topic["title"], *words])))
+            # 中文的關鍵字與別名整個出現在問題裡才算（「鮑率」在「鮑率怎麼設定」裡）；標題則看有幾組相鄰的兩個字相同。
+            score += 3 * len({word for word in words if _CJK_RUN.fullmatch(word) and word in question})
+            score += 1 if len(asked_pairs & _bigrams(topic["title"])) >= 2 else 0
+            if score >= SUGGEST_MIN_SCORE:
+                pages.append((score, topic["title"] or topic["id"]))
+        files = []
+        for source in entry.get("sources", []):
+            score = 3 * len(asked & _topic_tokens(source["path"].rsplit(".", 1)[0]))
+            if score:
+                files.append((score, source["path"]))
+        about = " ".join([entry.get("name", ""), entry.get("title", ""), entry.get("description", "")])
+        own = 2 * len(asked & _topic_tokens(about)) + (1 if len(asked_pairs & _bigrams(about)) >= 2 else 0)
+        pages.sort(key=lambda item: -item[0])
+        files.sort(key=lambda item: -item[0])
+        total = own + (pages[0][0] if pages else 0) + (files[0][0] if files else 0)
+        if total >= SUGGEST_MIN_SCORE and (pages or files or own >= SUGGEST_MIN_SCORE):
+            found.append({"entry": entry, "score": total, "pages": [title for _, title in pages[:3]], "files": [path for _, path in files[:2]]})
+    found.sort(key=lambda item: -item["score"])
+    return found[:limit]

@@ -28,7 +28,7 @@
   const scroll = el('scroll');
   const state = { sessionId: null, lastSeq: 0, running: false, loading: false, queue: [], imageBase: '', imageToken: '',
     draft: null, draftText: '', draftTimer: null, steps: new Map(), subs: new Map(),
-    pending: null, pendingLabel: '', pendingSince: 0, think: null, reads: [] };
+    pending: null, pendingLabel: '', pendingSince: 0, think: null, reads: [], question: '', hinted: new Set() };
   const SLOW_SECONDS = 45;
   const THINK_OPEN = /<think>/i;
   const THINK_BLOCK = /<think>([\s\S]*?)(<\/think>|$)/gi;
@@ -156,6 +156,7 @@
 
   function showUser(event) {
     state.reads = [];
+    state.question = String(event.text || '').replace(ATTACHMENT_BLOCK, '').trim();
     const names = [];
     const text = event.text
       .replace(ATTACHMENT_BLOCK, (match, name) => { names.push(name); return ''; })
@@ -347,6 +348,8 @@
       block.appendChild(actions);
       // 最後的回答（沒有再呼叫工具）：列出這一輪讀過的頁面與它們的入庫日期。
       if ((event.toolCalls || []).length === 0 && state.reads.length > 0) showReadPages(block, state.reads.splice(0));
+      // 剛回答完（不是重看舊對話）：看團隊有沒有還沒加入、但可能有相關內容的知識庫。
+      if ((event.toolCalls || []).length === 0 && !state.loading && state.question) showTeamHints(state.question);
     }
     noteReads(event.toolCalls);
     for (const call of event.toolCalls || []) {
@@ -388,6 +391,41 @@
     for (const note of facts.notes) box.appendChild(node('span', 'msg-sources-note', note));
     block.insertBefore(box, block.querySelector('.msg-actions'));
     if (stick) scroll.scrollTop = scroll.scrollHeight;
+  }
+
+  // ---- 團隊還有相關的知識庫沒加入：提醒一次，可以直接加入再問 ----
+  async function showTeamHints(question) {
+    const sessionId = state.sessionId;
+    const result = await Deska.call('team_hints', question).catch(() => null);
+    if (!result || !result.ok || state.sessionId !== sessionId) return;
+    for (const hint of result.hints) {
+      if (state.hinted.has(hint.path)) continue;   // 同一場對話裡每個知識庫只提醒一次
+      state.hinted.add(hint.path);
+      const why = hint.pages.length > 0 ? `有這些頁面：${hint.pages.join('、')}` : hint.files.length > 0 ? `收過 ${hint.files.join('、')}` : '名稱與說明相近';
+      const box = node('div', 'alert info team-hint');
+      const text = node('div', 'team-hint-text', `團隊的「${hint.title || hint.name}」可能也有相關內容（${why}），你還沒加入。${hint.owner ? `擁有者：${hint.owner}。` : ''}`);
+      const button = node('button', 'btn btn-secondary btn-sm', '加入');
+      button.type = 'button';
+      button.addEventListener('click', async () => {
+        if (button.dataset.added) {
+          button.disabled = true;
+          const sent = await Deska.call('submit', { text: question, sessionId: state.sessionId, fromChat: true }).catch((err) => ({ ok: false, error: String(err) }));
+          if (!sent.ok) { button.disabled = false; showAlert('bad', `沒有送出：${sent.error}`); }
+          return;
+        }
+        button.disabled = true;
+        const outcome = await Deska.call('kb_add', hint.path, false).catch((err) => ({ ok: false, message: String(err) }));
+        button.disabled = false;
+        if (!outcome.ok) { text.textContent = `沒有加入「${hint.title || hint.name}」：${outcome.message}`; return; }
+        text.textContent = `已加入「${hint.title || hint.name}」，之後的問題都會查它。`;
+        button.textContent = '用它再問一次';
+        button.dataset.added = '1';
+      });
+      box.append(icon('i-info'), text, button);
+      const stick = nearBottom();
+      append(box);
+      if (stick) scroll.scrollTop = scroll.scrollHeight;
+    }
   }
 
   // ---- 分頭查詢（subagent）：每一個顯示它目前在做什麼 ----

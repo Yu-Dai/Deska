@@ -630,10 +630,13 @@
       const ranked = [];
       team.entries.forEach((entry) => {
         const own = fuzzyScore(words, [entry.title, entry.name, entry.description, entry.owner, entry.category, entry.path].join(' '));
-        const files = (entry.files || []).map((file) => ({ file, score: fuzzyScore(words, file) })).filter((item) => item.score > 0).sort((a, b) => b.score - a.score);
-        if (own === 0 && files.length === 0) return;
-        hits.set(entry, files.map((item) => item.file));
-        ranked.push({ entry, score: Math.max(own, files.length > 0 ? files[0].score : 0) });
+        const best = (list) => list.filter((item) => item.score > 0).sort((a, b) => b.score - a.score);
+        const files = best((entry.files || []).map((file) => ({ text: file, score: fuzzyScore(words, file) })));
+        // 頁面：比標題、代號，和整理時寫的關鍵字與別名。
+        const topics = best((entry.topics || []).map((topic) => ({ text: topic.title || topic.id, score: fuzzyScore(words, [topic.title, topic.id, ...topic.words].join(' ')) })));
+        if (own === 0 && files.length === 0 && topics.length === 0) return;
+        hits.set(entry, { files: files.map((item) => item.text), topics: topics.map((item) => item.text) });
+        ranked.push({ entry, score: Math.max(own, files.length > 0 ? files[0].score : 0, topics.length > 0 ? topics[0].score : 0) });
       });
       shown = ranked.sort((a, b) => b.score - a.score).map((item) => item.entry);
     }
@@ -664,6 +667,11 @@
       if (entry.mounted) head.appendChild(node('span', 'status ok', '已加入'));
       main.appendChild(head);
       if (entry.description) main.appendChild(node('span', '', entry.description));
+      // 人寫的說明通常只有一句；這一行從頁面的分類算出來，看得出實際收了什麼。
+      if ((entry.covers || []).length > 0) {
+        const covers = entry.covers.slice(0, 6).map(([category, count]) => `${category}（${count} 頁）`).join('、');
+        main.appendChild(node('span', 'hint', `涵蓋：${covers}${entry.covers.length > 6 ? ` 等 ${entry.covers.length} 類` : ''}`));
+      }
       const line = node('div', 'kb-sources');
       const facts = [entry.owner ? `擁有者 ${entry.owner}` : '', DeskaSources.summaryText({ count: entry.count, pages: entry.pages, last: entry.last })].filter(Boolean);
       line.appendChild(node('span', 'num', facts.join('　')));
@@ -673,14 +681,23 @@
         view.addEventListener('click', () => DeskaSources.open(entry.path, entry.title || entry.name, 'team_sources'));
         line.appendChild(view);
       }
-      const found = hits.get(entry) || [];
-      if (found.length > 0) {
+      const found = hits.get(entry) || { files: [], topics: [] };
+      if (found.topics.length > 0) {
         const box = node('div', 'stack');
-        box.appendChild(node('span', 'hint', `收過 ${found.length} 份檔名相近的文件：`));
-        const names = node('ul', 'team-hits mono');
-        found.slice(0, 5).forEach((file) => names.appendChild(node('li', '', file)));
+        box.appendChild(node('span', 'hint', `有 ${found.topics.length} 頁相關：`));
+        const names = node('ul', 'team-hits');
+        found.topics.slice(0, 5).forEach((title) => names.appendChild(node('li', '', title)));
         box.appendChild(names);
-        if (found.length > 5) box.appendChild(node('span', 'hint', `還有 ${found.length - 5} 份，按「查看來源」看全部。`));
+        if (found.topics.length > 5) box.appendChild(node('span', 'hint', `還有 ${found.topics.length - 5} 頁。`));
+        main.appendChild(box);
+      }
+      if (found.files.length > 0) {
+        const box = node('div', 'stack');
+        box.appendChild(node('span', 'hint', `收過 ${found.files.length} 份檔名相近的文件：`));
+        const names = node('ul', 'team-hits mono');
+        found.files.slice(0, 5).forEach((file) => names.appendChild(node('li', '', file)));
+        box.appendChild(names);
+        if (found.files.length > 5) box.appendChild(node('span', 'hint', `還有 ${found.files.length - 5} 份，按「查看來源」看全部。`));
         main.appendChild(box);
       }
       main.append(line, node('span', 'kb-path mono', entry.path));

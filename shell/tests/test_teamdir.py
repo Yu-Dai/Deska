@@ -13,17 +13,19 @@ from deska.settings import Settings, apply_update, load, save
 SPEC = "\n\n".join(f"第 {n} 節：UART 的鮑率設定要先寫入除頻暫存器 DLL{n} 與 DLM{n}，再把 LCR 的 DLAB 位元清掉。" for n in range(1, 21))
 
 
-def make_kb(root: Path, name: str, title: str, description: str, sources: dict[str, str], category: str = "driver") -> Path:
+def make_kb(root: Path, name: str, title: str, description: str, sources: dict[str, str], category: str = "driver", pages: list[dict] | None = None) -> Path:
     work = root / f"_work_{name}"
     (work / "raw").mkdir(parents=True)
     (work / ".kb").mkdir()
     (work / "kb.json").write_text(json.dumps({"name": name, "title": title, "description": description, "owner": "amy",
-                                              "category": category, "confidentiality": "internal"}, ensure_ascii=False), encoding="utf-8")
+                                              "category": category, "schema_version": 1, "confidentiality": "internal"}, ensure_ascii=False), encoding="utf-8")
     provenance = {}
     for path, text in sources.items():
         (work / "raw" / path).write_text(text, encoding="utf-8")
         provenance[f"raw/{path}"] = {"hash": "x", "pages": [f"{name}/{Path(path).stem}"], "ingests": [{"id": "1", "date": "2026-12-01"}]}
     (work / ".kb" / "provenance.json").write_text(json.dumps({"sources": provenance}), encoding="utf-8")
+    if pages is not None:
+        (work / ".kb" / "search-index.json").write_text(json.dumps({"pages": pages}, ensure_ascii=False), encoding="utf-8")
     run = lambda *args, cwd=work: subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)  # noqa: E731
     run("init", "-q")
     run("add", "-A")
@@ -151,3 +153,39 @@ def test_add_window_warns_when_a_file_is_already_in_a_team_knowledge_base(shared
     assert [item["name"] for item in result["items"]] == ["手上的檔案/從信件存下來的規格.md"]
     match = result["items"][0]["matches"][0]
     assert (match["kb"], match["source"], match["level"], match["target"], match["sameName"]) == ("uart-driver", "uart_spec_V2_20261006.md", "same", "", False)
+
+
+def test_question_points_to_a_knowledge_base_that_is_not_added_yet(tmp_path, monkeypatch):
+    """人寫的說明只有一句、檔名也看不出內容時，靠頁面索引（標題、關鍵字、別名）找到可能有答案的知識庫。"""
+    from test_shellcore import FakeUi
+
+    from deska import kbmanager
+    from deska.bridge import Api
+    from deska.shellcore import ShellCore
+
+    root = tmp_path / "share"
+    root.mkdir()
+    make_kb(root, "fw-notes", "韌體筆記", "雜項", {"spec_v2.md": "內容一"}, pages=[
+        {"id": "serial/baud", "title": "鮑率計算", "summary": "除數與誤差", "keywords": ["鮑率", "baud rate", "BRR"], "aliases": ["波特率"]},
+        {"id": "serial/fifo", "title": "FIFO 與中斷", "summary": "", "keywords": ["FIFO", "overrun"], "aliases": []},
+        {"id": "power/pmic", "title": "PMIC 上電順序", "summary": "", "keywords": ["PMIC", "power sequence"], "aliases": []}])
+    make_kb(root, "touch-fw", "Touch 韌體", "觸控韌體的更新流程", {"touch_flash_guide.md": "內容二"}, category="firmware", pages=[])
+    directory = teamdir.Directory()
+    directory.refresh([str(root)], wait=True)
+    entries = directory.entries()
+
+    hit = teamdir.suggest(entries, "鮑率誤差最多可以容許多少？")
+    assert [(item["entry"]["name"], item["pages"]) for item in hit] == [("fw-notes", ["鮑率計算"])]
+    assert teamdir.suggest(entries, "PMIC 的上電順序是什麼")[0]["pages"] == ["PMIC 上電順序"]
+    assert teamdir.suggest(entries, "touch 要怎麼 flash？")[0]["files"] == ["touch_flash_guide.md"]   # 沒有頁面索引時靠檔名
+    assert teamdir.suggest(entries, "今天午餐吃什麼") == [] and teamdir.suggest(entries, "這份 pdf 的 spec 是 v2 嗎") == []
+
+    core = ShellCore(FakeUi())
+    api = Api(core)
+    api.team_set_roots([str(root)])
+    core.team.refresh([str(root)], wait=True)
+    listed = {entry["name"]: entry for entry in api.team_state()["entries"]}
+    assert listed["fw-notes"]["covers"] == [("serial", 2), ("power", 1)] and listed["fw-notes"]["pages"] == 3
+    assert [hint["name"] for hint in api.team_hints("baud rate 怎麼算")["hints"]] == ["fw-notes"]
+    assert kbmanager.add(listed["fw-notes"]["path"]).ok
+    assert api.team_hints("baud rate 怎麼算")["hints"] == []   # 已經加入的不用再提醒

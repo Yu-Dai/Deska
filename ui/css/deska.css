@@ -121,6 +121,9 @@ body.floating{background:transparent;overflow:hidden}
 .msg-actions{display:flex;gap:4px;margin-top:-2px}
 .msg-sources{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-top:10px;padding-top:8px;border-top:1px solid var(--line);font-size:12px;color:var(--ink-3)}
 .msg-sources-label{font-weight:600}
+.team-hint{align-items:center}
+.team-hint-text{flex:1;min-width:0;overflow-wrap:anywhere}
+.team-hint .btn{flex:none}
 .msg-source{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;overflow-wrap:anywhere}
 .msg-sources-note{flex-basis:100%;color:var(--ink-2)}
 .code-block{position:relative}

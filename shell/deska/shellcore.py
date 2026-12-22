@@ -888,6 +888,12 @@ class ShellCore:
             # 檔名交給畫面，搜尋「哪個知識庫收過某份文件」時不用再回來問。
             entry["files"] = [source["path"] for source in entry.pop("sources", [])]
             entry["count"] = len(entry["files"])
+            topics = entry.pop("topics", [])
+            covers: dict[str, int] = {}
+            for topic in topics:
+                covers[topic["id"].split("/")[0]] = covers.get(topic["id"].split("/")[0], 0) + 1
+            entry["covers"] = sorted(covers.items(), key=lambda item: -item[1])
+            entry["topics"] = [{"id": topic["id"], "title": topic["title"], "words": topic["words"]} for topic in topics]
         return state
 
     def team_set_roots(self, roots: list[str]) -> dict[str, Any]:
@@ -924,6 +930,14 @@ class ShellCore:
         text = lambda key: str((form or {}).get(key) or "")  # noqa: E731
         found = teamdir.similar(self.team.entries(), text("name"), text("title"), text("description"), text("category"))
         return {"ok": True, "similar": [{key: entry[key] for key in ("path", "name", "title", "description", "owner", "category")} for entry in found]}
+
+    def team_hints(self, question: str) -> dict[str, Any]:
+        """這個問題的答案可能在哪些「還沒加入」的團隊知識庫裡。只比字，立刻回來；沒有設定共享位置就沒有結果。"""
+        mounted = {entry["path"] for entry in self.team_state()["entries"] if entry.get("mounted")}
+        entries = [entry for entry in self.team.entries() if entry.get("ok") and entry["path"] not in mounted]
+        hints = teamdir.suggest(entries, str(question or ""))
+        return {"ok": True, "hints": [{"path": hint["entry"]["path"], "name": hint["entry"]["name"], "title": hint["entry"]["title"],
+                                       "owner": hint["entry"]["owner"], "pages": hint["pages"], "files": hint["files"]} for hint in hints]}
 
     def _forget_duplicates(self) -> None:
         with self._dup_lock:
