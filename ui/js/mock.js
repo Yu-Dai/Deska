@@ -190,6 +190,7 @@
     }),
     chat_ready: async () => ({ sessionId: new URLSearchParams(location.search).get('session') }),
     interrupt: async () => true,
+    page_facts: async (reads) => ({ ok: true, pages: reads.length ? [{ kb: 'sample-uart', title: 'DB1 UART 範例知識庫', page: 'uart/baud-rate', date: '2025-08-14', old: true }, { kb: 'sample-uart', title: 'DB1 UART 範例知識庫', page: 'uart/controller', date: '2026-12-17', old: false }] : [], notes: ['「DB1 UART 範例知識庫」的共享位置有 2 筆更新還沒取回，這裡讀到的可能不是最新的。到設定頁的知識庫分頁按「更新」。'] }),
     known_links: async (hrefs) => hrefs.filter((href) => href.startsWith('sample-uart/') || href.startsWith('raw/')),
     open_chat: async () => {}, open_link: async (request) => ({ ok: false, message: `示範模式不能開啟檔案：${request.href}` }), open_settings: async () => {}, hide_window: async () => {}, resize_input: async () => {},
     orb_click: async () => {}, open_viewer: async () => {},

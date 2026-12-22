@@ -542,3 +542,38 @@ def test_organizing_can_use_its_own_model(tmp_path):
     # 打開了卻沒填，要說清楚
     empty = apply_update(base, {"organize": {"enabled": True}})
     assert any("整理用的模型" in problem for problem in validate(empty))
+
+
+def test_read_pages_are_listed_with_ingest_date_and_old_ones_are_marked(tmp_path):
+    import datetime
+    import json
+    import shutil
+
+    from conftest import llm_wiki_dir
+
+    from deska import citations, kbmanager
+
+    wiki = llm_wiki_dir()
+    if wiki is None:
+        import pytest
+        pytest.skip("需要 DESKA_LLM_WIKI")
+    root = tmp_path / "sample-kb"
+    shutil.copytree(wiki / "examples" / "sample-kb", root)
+    (root / ".kb" / "provenance.json").write_text(json.dumps({"sources": {
+        "raw/uart-spec.md": {"ingests": [{"date": "2025-01-02"}, {"date": "2025-03-04"}], "pages": ["uart/baud-rate", "uart/frame-format"]},
+        "raw/uart_drv.c": {"ingests": [{"date": "2026-11-20"}], "pages": ["uart/frame-format"]},
+    }}), encoding="utf-8")
+    assert kbmanager.add(str(root)).ok
+    citations._dates.clear()
+
+    assert citations.normalize("", "[[sample-uart:uart/baud-rate|鮑率]]") == ("sample-uart", "uart/baud-rate")
+    assert citations.normalize("sample-uart", "wiki/guide/init-uart.md") == ("sample-uart", "guide/init-uart")
+    reads = [{"kb": "sample-uart", "pages": ["uart/baud-rate", "[[uart/frame-format]]"]}, {"pages": "sample-uart:uart/baud-rate"},
+             {"kb": "sample-uart", "pages": ["uart/no-such-page", "gpio/pin-mux"]}]
+    found = citations.facts(reads, today=datetime.date(2026, 12, 22))
+    assert [(item["page"], item["date"], item["old"]) for item in found["pages"]] == [
+        ("uart/baud-rate", "2025-03-04", True),     # 最近一次入庫也超過一年
+        ("uart/frame-format", "2026-11-20", False),  # 有比較新的來源
+        ("gpio/pin-mux", "", False),                 # 沒有入庫紀錄的頁面照列，不標日期
+    ]
+    assert found["pages"][0]["title"] == "DB1 UART 範例知識庫" and found["notes"] == []

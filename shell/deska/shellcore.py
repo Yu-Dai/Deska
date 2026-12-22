@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import __version__, autostart, catalog, contextmenu, converter, ingest, kbmanager, links, nothink, packmap, paths, removal, sourcelist, teamdir, versions
+from . import __version__, autostart, catalog, citations, contextmenu, converter, ingest, kbmanager, links, nothink, packmap, paths, removal, sourcelist, teamdir, versions
 from . import settings as settings_module
 from .client import ApiError
 from .modeltest import test_model
@@ -276,6 +276,10 @@ class ShellCore:
             if matches:
                 found.append(href)
         return found
+
+    def page_facts(self, reads: list[dict[str, Any]]) -> dict[str, Any]:
+        """這一輪回答讀過的頁面各是什麼時候入庫的，畫面列在回答下面。"""
+        return citations.facts(reads)
 
     def reveal_view(self) -> dict[str, Any]:
         """在檔案總管中顯示檢視視窗目前開著的檔案。路徑是開啟時記下來的，不收畫面送來的路徑。"""

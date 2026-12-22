@@ -359,6 +359,16 @@ test('ReadWiki：內容、連到的頁面、來源清單、圖片改寫成 kb://
   assert.match(out, /--- 本頁的來源.*\n- raw\/uart-spec\.md#訊框格式/);
 });
 
+test('ReadWiki：別的知識庫有同主題的頁面時主動提醒', () => {
+  const copy = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'kb-twin-')), 'twin');
+  fs.cpSync(SAMPLE_KB, copy, { recursive: true });
+  fs.writeFileSync(path.join(copy, 'kb.json'), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(copy, 'kb.json'), 'utf8')), name: 'twin-uart' }));
+  const m = new Mounts([SAMPLE_KB, copy]);
+  const out = readWiki(m, { kb: 'sample-uart', pages: ['uart/baud-rate'] });
+  assert.match(out, /--- 其他知識庫也有同主題的頁面.*\n- ReadWiki\(kb="twin-uart", pages=\["uart\/baud-rate"\]\)｜鮑率計算｜/);
+  assert.doesNotMatch(readWiki(sample(), { kb: 'sample-uart', pages: ['uart/baud-rate'] }), /其他知識庫也有同主題/);
+});
+
 test('ReadWiki：多頁、省略 kb、各種代號寫法', () => {
   const m = sample();
   const out = readWiki(m, { pages: ['[[uart/baud-rate]]', 'wiki/guide/init-uart.md', 'sample-uart:gpio/pin-mux'] });

@@ -28,7 +28,7 @@
   const scroll = el('scroll');
   const state = { sessionId: null, lastSeq: 0, running: false, loading: false, queue: [], imageBase: '', imageToken: '',
     draft: null, draftText: '', draftTimer: null, steps: new Map(), subs: new Map(),
-    pending: null, pendingLabel: '', pendingSince: 0, think: null };
+    pending: null, pendingLabel: '', pendingSince: 0, think: null, reads: [] };
   const SLOW_SECONDS = 45;
   const THINK_OPEN = /<think>/i;
   const THINK_BLOCK = /<think>([\s\S]*?)(<\/think>|$)/gi;
@@ -98,7 +98,7 @@
     const link = target.closest('a[href]');
     if (link) {
       event.preventDefault();
-      openLink({ href: link.getAttribute('href') });
+      openLink({ href: link.getAttribute('href'), ...(link.dataset.kb ? { kb: link.dataset.kb } : {}) });
     }
   });
 
@@ -155,6 +155,7 @@
   }
 
   function showUser(event) {
+    state.reads = [];
     const names = [];
     const text = event.text
       .replace(ATTACHMENT_BLOCK, (match, name) => { names.push(name); return ''; })
@@ -344,13 +345,49 @@
       const actions = node('div', 'msg-actions');
       actions.appendChild(DeskaRender.copyButton(() => parts.rest, '複製這則回答（Markdown 原文）'));
       block.appendChild(actions);
+      // 最後的回答（沒有再呼叫工具）：列出這一輪讀過的頁面與它們的入庫日期。
+      if ((event.toolCalls || []).length === 0 && state.reads.length > 0) showReadPages(block, state.reads.splice(0));
     }
+    noteReads(event.toolCalls);
     for (const call of event.toolCalls || []) {
       const row = node('div', 'step');
       row.append(icon('i-search'), node('span', 'step-text', describeCall(call)));
       state.steps.set(call.id, append(row));
     }
     setPending((event.toolCalls || []).length > 0 ? '正在查詢知識庫' : null);
+  }
+
+  // ---- 這一輪讀過的頁面：列在回答下面，附入庫日期，太久以前的標示出來 ----
+  function noteReads(calls) {
+    for (const call of calls || []) {
+      if (call.name === 'wiki__ReadWiki' && call.input && typeof call.input === 'object') state.reads.push({ kb: call.input.kb || '', pages: call.input.pages });
+    }
+  }
+
+  async function showReadPages(block, reads) {
+    const facts = await Deska.call('page_facts', reads).catch(() => null);
+    if (!facts || !facts.ok || facts.pages.length === 0 || !block.isConnected) return;
+    const stick = nearBottom();
+    const box = node('div', 'msg-sources');
+    box.appendChild(node('span', 'msg-sources-label', '讀過的頁面'));
+    for (const page of facts.pages) {
+      const item = node('span', 'msg-source');
+      const link = node('a', '', `${page.title}／${page.page}`);
+      link.setAttribute('href', `wiki/${page.page}.md`);
+      link.dataset.kb = page.kb;
+      link.title = '在檢視視窗打開';
+      item.appendChild(link);
+      if (page.date) item.appendChild(node('span', 'num', `${page.date} 入庫`));
+      if (page.old) {
+        const old = node('span', 'status warn', '較舊');
+        old.setAttribute('data-tip', '這一頁的來源超過一年沒有更新，內容可能已經過時');
+        item.appendChild(old);
+      }
+      box.appendChild(item);
+    }
+    for (const note of facts.notes) box.appendChild(node('span', 'msg-sources-note', note));
+    block.insertBefore(box, block.querySelector('.msg-actions'));
+    if (stick) scroll.scrollTop = scroll.scrollHeight;
   }
 
   // ---- 分頭查詢（subagent）：每一個顯示它目前在做什麼 ----
@@ -383,6 +420,7 @@
     if (!sub || sub.done) return;
     const inner = event.event || {};
     if (inner.type === 'assistant.message') {
+      noteReads(inner.toolCalls);
       sub.steps += 1;
       const calls = inner.toolCalls || [];
       sub.action = calls.length > 0 ? describeCall(calls[0]) + (calls.length > 1 ? ` 等 ${calls.length} 項` : '') : '整理摘要';

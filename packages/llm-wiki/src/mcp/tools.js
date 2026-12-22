@@ -265,6 +265,14 @@ function renderPage(mounts, kb, page) {
   }
   if (linkLines.length) out.push('--- 本頁連到的頁面（可用 ReadWiki 讀取）---', ...linkLines, '');
   if (page.sources.length) out.push('--- 本頁的來源（可用 FetchRaw 讀取，path 直接填下面的寫法）---', ...page.sources.map((s) => `- ${s.ref}`), '');
+  // 別的知識庫有同代號或同標題的頁面時主動說：模型通常讀到第一個就回答，兩邊寫的不一樣也不會發現。
+  const sameTitle = (other) => other.title.trim().toLowerCase() === page.title.trim().toLowerCase();
+  const twins = [];
+  for (const other of mounts.all()) {
+    if (other === kb) continue;
+    for (const p of other.pageList) if (p.id === page.id || sameTitle(p)) twins.push(`- ReadWiki(kb=${q(other.name)}, pages=[${q(p.id)}])｜${p.title}｜${p.summary}`);
+  }
+  if (twins.length) out.push('--- 其他知識庫也有同主題的頁面（不同人整理的，內容可能有出入：回答前也要讀；說法不同時每一種都列出來並標明出處）---', ...twins, '');
   const images = [...new Map(page.images.map((i) => [i.path, i])).values()];
   if (images.length) out.push('--- 本頁的圖片（需要看圖時用 FetchImage 讀取，path 直接填下面的寫法）---', ...images.map((i) => `- ${imageUrl(kb, i.path)}｜${i.alt}`), '');
   return out.join('\n');

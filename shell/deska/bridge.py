@@ -94,6 +94,9 @@ class Api:
             log.exception("reveal_view 失敗")
             return {"ok": False, "message": f"開啟檔案總管時發生未預期的錯誤：{err}"}
 
+    def page_facts(self, reads: list[dict[str, Any]]) -> list[dict[str, Any]] | dict[str, Any]:
+        return self._core.page_facts(reads)
+
     def open_link(self, request: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(request, dict):
             return {"ok": False, "message": "連結格式不正確"}

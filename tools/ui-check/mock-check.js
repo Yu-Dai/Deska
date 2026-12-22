@@ -49,6 +49,12 @@ const server = http.createServer((req, res) => {
   page.on('pageerror', (e) => problems.push(`interact: ${e.message}`));
   await page.goto(base + '/chat.html?mock&session=s-demo');
   await page.waitForTimeout(1500);
+  // 回答下面列出這一輪讀過的頁面與入庫日期；超過一年的標「較舊」，本機複本落後時提醒
+  const readText = await page.locator('.msg-sources').innerText().catch(() => '');
+  if (!readText.includes('DB1 UART 範例知識庫／uart/baud-rate') || !readText.includes('2025-08-14 入庫') || !readText.includes('較舊') || !readText.includes('還沒取回')) problems.push('回答下面沒有列出讀過的頁面與入庫日期：' + readText);
+  if (await page.locator('.msg-sources .status').count() !== 1) problems.push('只有超過一年的那一頁要標「較舊」');
+  await page.locator('.msg-sources').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(out, 'chat-read-pages.png') });
   // 用量環：有回覆之後顯示百分比；超過八成要變色提醒
   const usage = await page.evaluate(() => { const box = document.getElementById('usage'); return { hidden: box.hidden, text: document.getElementById('usage-text').textContent, level: box.dataset.level, tip: box.getAttribute('data-tip') || '' }; });
   if (usage.hidden || usage.text !== '84%' || usage.level !== 'warn' || !usage.tip.includes('還剩 7,160')) problems.push('用量環不對：' + JSON.stringify(usage));
