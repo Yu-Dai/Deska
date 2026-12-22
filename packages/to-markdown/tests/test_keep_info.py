@@ -66,11 +66,13 @@ class XlsxTest(unittest.TestCase):
     def test_formulas_links_and_names(self):
         result, missing = self.convert()
         text = result.markdown
-        self.assertIn("C2:C4：`=A2*$B$2`（共 3 格", text)       # 共用公式展開後仍是同一條規則
-        self.assertIn("- C5：`=SUM(C2:C4)`", text)
+        self.assertIn("C2:C4（Total）：`=A2*$B$2`（共 3 格", text)   # 共用公式展開後仍是同一條規則
+        self.assertIn("用到的格子：A 欄＝Qty；B2：目前是 3，標題「Price」", text)  # 不用數欄位就知道是哪一格
+        self.assertIn("- C5（source）：`=SUM(C2:C4)`", text)
+        self.assertIn("用到的格子：C2:C4＝「Total」欄", text)
         self.assertIn("| [source](https://example.com/src) |", text)
         self.assertIn("=SUM(C2:C4) |", text)                     # 沒有計算結果的格子放公式
-        self.assertIn("- Rate：`S!$B$2`", text)
+        self.assertIn("- Rate：`S!$B$2`（「S」的 B2：目前是 3，標題「Price」）", text)
         self.assertEqual(missing, [])
 
     def test_shift_formula(self):

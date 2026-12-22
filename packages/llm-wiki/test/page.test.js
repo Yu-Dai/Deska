@@ -130,3 +130,11 @@ test('錯誤訊息固定格式：位置、正確寫法、下一步', () => {
   assert.match(out, /\n {2}正確寫法：type: concept/);
   assert.match(out, /\n {2}下一步：修正後執行：kb validate wiki\/topic\/alpha\.md$/);
 });
+
+test('外部連結：帶角括號、含空白或括號的網址，以及其他協定都不算錯', () => {
+  const one = (c) => codes(run(makePage({}, body(c))).issues);
+  assert.deepEqual(one('[工具](<https://example.com/tool list/(v1)>)'), []);
+  assert.deepEqual(one('[工具](<https://example.com/a>)'), []);
+  assert.deepEqual(one('[共用資料夾](file://server/share/doc.pdf) [站台](ftp://example.com/a)'), []);
+  assert.deepEqual(one('[別頁](other.md)'), ['link-syntax']);
+});

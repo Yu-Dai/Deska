@@ -54,8 +54,10 @@ export function extractLinks(lines, lineOffset = 1) {
     for (const m of line.matchAll(/\[\[([^\[\]\n]*)\]\]/g)) {
       wikiLinks.push({ inner: m[1], line: i + lineOffset });
     }
-    for (const m of line.matchAll(/(!?)\[([^\[\]\n]*)\]\(\s*([^()\s]*)(?:\s+"[^"]*")?\s*\)/g)) {
-      mdLinks.push({ image: m[1] === '!', text: m[2].trim(), target: m[3], line: i + lineOffset });
+    // 網址含空白或括號時會用角括號包住：[文字](<https://… (v1)>)
+    for (const m of line.matchAll(/(!?)\[([^\[\]\n]*)\]\(\s*(<[^<>\n]*>|[^()\s]*)(?:\s+"[^"]*")?\s*\)/g)) {
+      const target = m[3].startsWith('<') ? m[3].slice(1, -1).trim() : m[3];
+      mdLinks.push({ image: m[1] === '!', text: m[2].trim(), target, line: i + lineOffset });
     }
   }
   return { wikiLinks, mdLinks };

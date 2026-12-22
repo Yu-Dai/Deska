@@ -89,7 +89,7 @@ def _formula_key(formula, row_no, col_no):
 
 
 def _formula_groups(formulas):
-    """把相同規則、連續排列的公式合成一組。回傳 [(第一格, 最後一格, 格數, 第一格的公式)]。"""
+    """把相同規則、連續排列的公式合成一組。回傳 [(第一格, 最後一格, 格數, 第一格的公式, 複製方向)]。"""
     keys = {pos: _formula_key(text, pos[0], pos[1]) for pos, text in formulas.items()}
     left = set(formulas)
     groups = []
@@ -106,10 +106,124 @@ def _formula_groups(formulas):
                 else:
                     break
             if len(run) > 1 or (d_row, d_col) == (0, 1):
-                groups.append((run[0], run[-1], len(run), formulas[run[0]]))
+                groups.append((run[0], run[-1], len(run), formulas[run[0]],
+                               (d_row, d_col) if len(run) > 1 else None))
                 left.difference_update(run)
     groups.sort()
     return groups
+
+
+# ---------- 公式用到哪些格子 ----------
+
+_STRING_RE = re.compile(r'"(?:[^"]|"")*"')
+_USED_REF_RE = re.compile(
+    r"(?<![A-Za-z0-9_.$'!])(?:('(?:[^']|'')+'|[A-Za-z0-9_.]+)!)?"
+    r"(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})(?::(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7}))?(?![A-Za-z0-9_(.])")
+_PLAIN_VALUE_RE = re.compile(r"^[-+]?[\d,.\s]*%?$")
+_MAX_REF_NOTES = 8
+_NOTE_VALUE_MAX = 40
+
+
+def _block_of(sheet, row, col):
+    if sheet.block_bounds is None:
+        sheet.block_bounds = [_bounds(keys) for keys in _split_blocks(set(sheet.cells))]
+    for r1, c1, r2, c2 in sheet.block_bounds:
+        if r1 <= row <= r2 and c1 <= col <= c2:
+            return r1, c1, r2, c2
+    return None
+
+
+def _text_at(sheet, row, col):
+    """格子的文字；有超連結的格子取連結上的文字，不帶網址。"""
+    return sheet.plain.get((row, col), sheet.cells.get((row, col), ""))
+
+
+def _is_label(text):
+    return bool(text) and not text.startswith("=") and not _PLAIN_VALUE_RE.match(text)
+
+
+def _short(text):
+    text = " ".join(text.split())
+    return text if len(text) <= _NOTE_VALUE_MAX else text[:_NOTE_VALUE_MAX] + "…"
+
+
+def _column_header(sheet, row, col):
+    """這一格所在欄位的表頭文字；找不到回傳空字串。"""
+    block = _block_of(sheet, row, col)
+    if not block:
+        return ""
+    r1, c1, r2, c2 = block
+    for r in range(r1, row):
+        values = {sheet.cells.get((r, c), "") for c in range(c1, c2 + 1)} - {""}
+        if c2 > c1 and len(values) == 1:
+            continue    # 橫跨整張表的標題列
+        text = _text_at(sheet, r, col)
+        if _is_label(text):
+            return _short(text)
+        if text:
+            break       # 第一列就是數值：這張表沒有表頭
+    return ""
+
+
+def _row_label(sheet, row, col):
+    """這一格左邊最近的文字（例如「Tax」「合計」）；找不到回傳空字串。"""
+    block = _block_of(sheet, row, col)
+    if not block:
+        return ""
+    for c in range(col - 1, block[1] - 1, -1):
+        text = _text_at(sheet, row, c)
+        if _is_label(text):
+            return _short(text)
+    return ""
+
+
+def _ref_notes(formula, sheet, sheets, direction=None):
+    """說明公式裡每個參照指的是什麼：欄位的表頭，或那一格現在的值與旁邊的標題。
+
+    direction 是這組公式複製的方向：(1, 0) 往下、(0, 1) 往右、None 表示只有一格。
+    """
+    notes = []
+    for match in _USED_REF_RE.finditer(_STRING_RE.sub('""', formula)):
+        prefix, col_lock, letters, row_lock, digits = match.group(1, 2, 3, 4, 5)
+        target = sheet
+        shown = ""
+        if prefix:
+            name = prefix[1:-1].replace("''", "'") if prefix.startswith("'") else prefix
+            target = sheets.get(name)
+            shown = "「%s」的 " % name
+        if target is None:
+            continue
+        row, col = int(digits), col_index(letters)
+        letters = letters.upper()
+        if match.group(7):
+            end_row, end_col = int(match.group(9)), col_index(match.group(7))
+            span = "%s%d:%s%d" % (letters, row, match.group(7).upper(), end_row)
+            if end_col == col:
+                label = _column_header(target, row, col) or _column_header(target, end_row, col)
+                note = "%s%s＝「%s」欄" % (shown, span, label) if label else ""
+            elif end_row == row:
+                label = _row_label(target, row, col)
+                note = "%s%s＝「%s」那一列" % (shown, span, label) if label else ""
+            else:
+                note = ""
+        elif direction == (1, 0) and not row_lock:
+            label = _column_header(target, row, col)
+            note = "%s%s 欄＝%s" % (shown, letters, label) if label else ""
+        elif direction == (0, 1) and not col_lock:
+            label = _row_label(target, row, col)
+            note = "%s第 %d 列＝%s" % (shown, row, label) if label else ""
+        else:
+            value = _text_at(target, row, col)
+            label = _row_label(target, row, col) or _column_header(target, row, col)
+            parts = ["目前是 " + _short(value)] if value else ["目前是空的"]
+            if label:
+                parts.append("標題「%s」" % label)
+            note = "%s%s%d：%s" % (shown, letters, row, "，".join(parts))
+        if note and note not in notes:
+            notes.append(note)
+    if len(notes) > _MAX_REF_NOTES:
+        notes = notes[:_MAX_REF_NOTES] + ["其餘 %d 個參照略" % (len(notes) - _MAX_REF_NOTES)]
+    return notes
 
 
 # ---------- 活頁簿層級 ----------
@@ -162,6 +276,8 @@ class Sheet:
         self.shapes = []      # (列, 欄, 文字)：文字方塊與圖案裡的文字
         self.charts = 0
         self.links = {}       # (列, 欄) -> 網址
+        self.plain = {}       # 有連結的格子原本的文字
+        self.block_bounds = None  # 各區塊的範圍，查表頭時才算
 
 
 def _cell_text(cell, shared, styles, date1904, sheet):
@@ -274,6 +390,7 @@ def _apply_hyperlinks(archive, path, root, sheet):
                 text = sheet.cells.get((r, c), "")
                 if text or (r1, c1) == (r2, c2):
                     sheet.links[(r, c)] = url
+                    sheet.plain[(r, c)] = text or url
                     sheet.cells[(r, c)] = mdutil.link(text.replace("\n", " "), url)
 
 
@@ -384,7 +501,7 @@ def _render_block(sheet, keys, number, out, source_texts):
     return {"kind": "table", "range": span, "rows": len(rows), "cols": len(header)}
 
 
-def _render_sheet(sheet, out, source_texts, stats):
+def _render_sheet(sheet, out, source_texts, stats, sheets):
     out.append("## Sheet: %s" % sheet.name)
     if not (sheet.cells or sheet.images or sheet.shapes or sheet.charts):
         out.append("（空白工作表）")
@@ -424,16 +541,24 @@ def _render_sheet(sheet, out, source_texts, stats):
     if sheet.formulas:
         groups = _formula_groups(sheet.formulas)
         lines = []
-        for first, last, count, formula in groups[:_MAX_FORMULA_GROUPS]:
+        for first, last, count, formula, direction in groups[:_MAX_FORMULA_GROUPS]:
             code = "`=%s`" % formula.replace("\n", " ").replace("`", "'")
+            own = _column_header(sheet, *first) if direction != (0, 1) else _row_label(sheet, *first)
+            if direction is None:
+                own = _row_label(sheet, *first) or own
+            name = "（%s）" % own if own else ""
+            notes = _ref_notes(formula, sheet, sheets, direction)
             if count == 1:
-                lines.append("- %s：%s" % (_ref(*first), code))
+                line = "- %s%s：%s" % (_ref(*first), name, code)
             else:
-                lines.append("- %s:%s：%s（共 %d 格，以 %s 為例，其餘各格依相對位置類推）"
-                             % (_ref(*first), _ref(*last), code, count, _ref(*first)))
+                line = "- %s:%s%s：%s（共 %d 格，以 %s 為例，其餘各格依相對位置類推）" % (
+                    _ref(*first), _ref(*last), name, code, count, _ref(*first))
+            if notes:
+                line += "\n  - 用到的格子：" + "；".join(mdutil.escape_cell(note) for note in notes)
+            lines.append(line)
         if len(groups) > _MAX_FORMULA_GROUPS:
             lines.append("- （另有 %d 組公式沒有列出）" % (len(groups) - _MAX_FORMULA_GROUPS))
-        out.append("**公式**（表格裡是計算結果，這裡是算法）")
+        out.append("**公式**（表格裡是計算結果，這裡是算法；每條公式下面說明它用到的格子是什麼）")
         out.append("\n".join(lines))
 
     if sheet.comments:
@@ -496,8 +621,9 @@ def convert(path, out_dir, options):
         sheet.images = kept
 
     source_texts, stats = [], []
+    by_name = {sheet.name: sheet for sheet in sheets}
     for sheet in sheets:
-        _render_sheet(sheet, out, source_texts, stats)
+        _render_sheet(sheet, out, source_texts, stats, by_name)
         if sheet.uncached:
             warnings.append("工作表「%s」有 %d 個公式沒有儲存計算結果，該格改放公式本身"
                             % (sheet.name, sheet.uncached))
@@ -508,7 +634,12 @@ def convert(path, out_dir, options):
     if names:
         out.append("## 名稱定義")
         out.append("公式裡用到的名稱對應到這些範圍或算式：")
-        out.append("\n".join("- %s：`%s`" % (key, value.replace("`", "'")) for key, value in names))
+        lines = []
+        for key, value in names:
+            notes = _ref_notes(value, Sheet(""), by_name)
+            lines.append("- %s：`%s`" % (key, value.replace("`", "'"))
+                         + ("（%s）" % "；".join(mdutil.escape_cell(note) for note in notes) if notes else ""))
+        out.append("\n".join(lines))
 
     tables = [item for item in stats if item["kind"] == "table"]
     return mdutil.Result(

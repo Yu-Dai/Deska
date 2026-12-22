@@ -151,7 +151,8 @@ export function validatePage({ kbRoot, relPath, text, mode = 'stored', hasPage }
       err('path', m.line, `${what}的路徑是空的`, m.image ? '![說明文字](assets/xxx.png)' : '[文字](raw/spec.md)');
       continue;
     }
-    const external = /^(https?:|mailto:)/i.test(m.target);
+    // 外部位置：任何帶協定的網址（https、ftp、file、mailto…），以及 \\伺服器\資料夾 這種網路磁碟路徑
+    const external = /^(?:[a-z][a-z0-9+.-]*:\/\/|mailto:|tel:|file:)/i.test(m.target) || m.target.startsWith('\\\\');
     if (!m.image && (external || m.target.startsWith('#'))) continue;
     const target = m.target.split('#')[0];
     const badSeg = target.split('/').some((s) => s === '..' || s === '.' || s === '');

@@ -602,3 +602,19 @@ test('搬圖：不同來源的同名圖片各自一個資料夾；同資料夾�
   assert.equal(read(root, 'raw/b.md'), '![](assets/b/x.png)\n');
   assert.equal(fs.existsSync(path.join(root, 'raw', 'img')), false);
 });
+
+test('ingest start：來源有外部網址或公式清單時，交代不能省略', () => {
+  const root = newKb();
+  put(root, 'raw/release.md', '# release.pdf\n\n## Page 1\n\n請到 [FW3 工具清單](<https://example.com/sites/fw3/Tool list>) 下載。\n');
+  put(root, 'raw/cost.md', '# cost.xlsx\n\n## Sheet: Cost\n\n| Qty | Price | Total |\n|---|---|---|\n| 2 | 3 | 6 |\n\n**公式**（表格裡是計算結果，這裡是算法）\n\n- C2：`=A2*B2`\n');
+  const link = ingestStart(root, 'raw/release.md');
+  assert.equal(link.code, 0, link.text);
+  assert.match(link.text, /來源裡有外部網址[\s\S]*一個字都不能改/);
+  assert.doesNotMatch(link.text, /來源裡有「公式」清單/);
+  ingestAbort(root);
+  const formula = ingestStart(root, 'raw/cost.md');
+  assert.match(formula.text, /來源裡有「公式」清單[\s\S]*不要只寫結果/);
+  assert.doesNotMatch(formula.text, /來源裡有外部網址/);
+  ingestAbort(root);
+  assert.doesNotMatch(ingestStart(root, 'raw/spec.md').text, /來源裡有外部網址|來源裡有「公式」清單/);
+});

@@ -144,6 +144,14 @@ export function ingestStart(root, sourceArg) {
   const adopted = MARKDOWN_EXTENSIONS.includes(ext) ? adoptImages(root, source) : { moved: [], missing: [] };
   const src = loadSource(root, source);
   const hasImages = src.lines.some((l) => /!\[[^\]]*\]\(\s*assets\//.test(l));
+  // 網址與公式不在「文字重點」裡，整理時最容易被當成細節省略，所以來源有才特別交代
+  const keepRules = [];
+  if (src.lines.some((l) => /\]\(<?(?:https?|ftp|file|mailto):|<https?:\/\/[^>\s]+>|\\\\[\w.-]+\\/i.test(l))) {
+    keepRules.push('來源裡有外部網址或檔案位置（[文字](網址)、<網址>）。頁面寫到帶連結的東西時（下載位置、工具、文件、系統入口），要把網址原樣寫成 [文字](網址) 帶進頁面：一個字都不能改，不可以只留文字、縮短或自己拼湊網址。');
+  }
+  if (src.lines.some((l) => /^\*\*公式\*\*/.test(l))) {
+    keepRules.push('來源裡有「公式」清單（試算表的算法）。頁面寫到算出來的欄位或數值時，要寫出它怎麼算：用欄位名稱說明（依清單裡「用到的格子」），並附上原公式；不要只寫結果。');
+  }
   const prov = readProvenance(root);
   const known = prov.sources[source];
   const hash = hashFile(abs(root, source));
@@ -188,6 +196,7 @@ export function ingestStart(root, sourceArg) {
         '   - 看過之後確定不用改：執行 kb ingest keep <頁面代號>。',
         '3. 「新增的內容」是新版多出來、還沒有任何頁面引用的部分。值得記錄的就新增頁面，或補進既有頁面並在 sources 加上引用。',
         `   - sources 都要寫到位置。這份來源的寫法：${citeHow}`,
+        ...(keepRules.map((rule) => `   - ${rule}`)),
         '   - 檔名只能用小寫英數加連字號，中文寫在 title。不要寫 updated 欄位。',
         `4. 需要看新版的完整內容時：kb ingest part 1${src.parts > 1 ? ` … kb ingest part ${src.parts}` : ''}`,
         '5. 完成後執行：kb ingest commit',
@@ -213,6 +222,7 @@ export function ingestStart(root, sourceArg) {
     '   - 這份來源寫一頁 type: summary 的摘要頁；其中重要的東西、觀念、步驟各自獨立成頁。',
     '   - 下面「可能相關的既有頁面」已經有的主題，打開該檔案修改，不要另開重複的頁面。',
     `   - 每一頁的 sources 都要寫到位置。這份來源的寫法：${citeHow}`,
+    ...(keepRules.map((rule) => `   - ${rule}`)),
     '   - 檔名只能用小寫英數加連字號，中文寫在 title。不要寫 updated 欄位。',
     ...(hasImages ? ['   - 來源裡有圖片。要把圖放進頁面時，路徑照來源裡的 assets/… 原樣複製，並寫 ![說明這張圖的內容](assets/…)。說明文字必填：你看不到圖，依圖片前後的文字與圖說來寫；前後文沒說明內容的圖就不要放。'] : []),
     '4. 寫完執行：kb ingest commit',
