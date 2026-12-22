@@ -162,6 +162,8 @@
     kb_list: async () => ({ ok: true, knowledgeBases, version: '0.1.0', kbFormat: 1 }),
     scope_choices: async () => {
       const choices = knowledgeBases.filter((kb) => kb.enabled && !kb.problem && kb.name).map((kb) => ({ name: kb.name, title: kb.title || kb.name, kind: kb.kind }));
+      // ?many：知識庫很多的情況，檢查清單不會把畫面擠壞
+      if (query.has('many')) for (let n = 1; n <= 14; n += 1) choices.push({ name: `kb-${n}`, title: `第 ${n} 個知識庫`, kind: n % 3 ? 'local' : 'shared' });
       return { ok: true, choices, last: lastScope.filter((name) => choices.some((choice) => choice.name === name)) };
     },
     support_about: async () => ({ ok: true, version: '0.1.0', kbFormat: 1, installDir: 'C:\\Program Files\\Deska', dataDir: 'C:\\Users\\sam\\AppData\\Roaming\\Deska', system: 'Windows-11',

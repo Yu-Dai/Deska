@@ -78,7 +78,20 @@
   let lastHeight = 0;
 
   // 輸入列長高時請殼層把視窗跟著加高（視窗貼著螢幕底部往上長）。
+  // 視窗最高到這裡（和殼層 winapp.py 的 INPUT_MAX_HEIGHT 一致）。範圍清單太長時讓清單自己捲動，
+  // 整條輸入列永遠留在視窗裡；不這樣做的話，輸入框會被擠出視窗上緣。
+  const WINDOW_MAX_PX = 520;
+  const LIST_MIN_PX = 72;
+  function fitList() {
+    const list = document.querySelector('#scope-panel .scope-list');
+    if (!list || document.getElementById('scope-panel').hidden) return;
+    list.style.maxHeight = 'none';
+    const rest = bar.getBoundingClientRect().height - list.getBoundingClientRect().height;
+    list.style.maxHeight = Math.max(LIST_MIN_PX, WINDOW_MAX_PX - WINDOW_MARGIN_PX - Math.ceil(rest)) + 'px';
+  }
+
   function reportHeight() {
+    fitList();
     const height = Math.ceil(bar.getBoundingClientRect().height) + WINDOW_MARGIN_PX;
     if (height === lastHeight) return;
     lastHeight = height;

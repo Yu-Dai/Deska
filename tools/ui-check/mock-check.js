@@ -486,6 +486,23 @@ const server = http.createServer((req, res) => {
   if (JSON.stringify(await i.evaluate(() => window.__lastSubmit.scope)) !== JSON.stringify(['sample-uart'])) problems.push('輸入框送出時沒有帶範圍');
   if (!(await i.locator('#scope-btn').innerText()).includes('全部知識庫')) problems.push('送出後輸入框要回到全部');
   await i.close();
+  // 知識庫很多：清單自己捲動，輸入列不能被擠出視窗（視窗最高 520）
+  for (const scheme of ['light', 'dark']) {
+    const m = await browser.newPage({ viewport: { width: 720, height: 520 }, colorScheme: scheme });
+    m.on('pageerror', (e) => problems.push(`input-many: ${e.message}`));
+    await m.goto(base + '/input.html?mock&many'); await m.waitForTimeout(500);
+    await m.keyboard.press('Control+k'); await m.waitForTimeout(450);
+    const fit = await m.evaluate(() => { const b = document.getElementById('bar').getBoundingClientRect(); const l = document.querySelector('.scope-list'); return { top: b.top, height: b.height, scrolls: l.scrollHeight > l.clientHeight, sent: window.__lastInputHeight }; });
+    if (fit.top < 0 || fit.height > 520 - 24) problems.push(`知識庫很多時輸入列被擠出視窗：top=${fit.top} height=${fit.height}`);
+    if (!fit.scrolls) problems.push('知識庫很多時清單應該可以捲動');
+    if (!(await m.locator('#question').isVisible()) || !(await m.locator('.scope-hint').isVisible())) problems.push('知識庫很多時輸入框與說明都要看得到');
+    for (let n = 0; n < 15; n += 1) await m.keyboard.press('ArrowDown');
+    await m.waitForTimeout(150);
+    if (!(await m.evaluate(() => { const r = document.activeElement.getBoundingClientRect(); const l = document.querySelector('.scope-list').getBoundingClientRect(); return r.top >= l.top - 1 && r.bottom <= l.bottom + 1; }))) problems.push('用方向鍵移到下面的知識庫時，清單要跟著捲');
+    await m.evaluate(() => { document.documentElement.style.background = '#8884'; });
+    await m.screenshot({ path: path.join(out, `input-scope-many-${scheme}.png`) });
+    await m.close();
+  }
   await s.click('#tabbtn-window'); await s.click('#w-after button[data-value="stay"]'); await s.waitForTimeout(100);
   if (!(await s.locator('#w-after-hint').innerText()).includes('不收起')) problems.push('送出後行為的說明沒有跟著切換');
   if (await s.locator('#tabbtn-notify').count() !== 0) problems.push('通知分頁應該已移除');
