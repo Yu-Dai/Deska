@@ -323,7 +323,7 @@ const server = http.createServer((req, res) => {
   await s.locator('#tabbtn-kb').scrollIntoViewIfNeeded();
   // 每一列只留常用的按鈕，其餘在「⋯」裡
   const openMore = async (text) => { await s.locator('.kb-item', { has: s.locator(`.menu >> text=${text}`) }).first().locator('.kb-more').click(); await s.waitForTimeout(120); };
-  if (await s.locator('.kb-actions > .btn >> text=移除').count() !== 0) problems.push('「移除」應該收進「⋯」選單');
+  if (await s.locator('#kb-list .kb-actions > .btn >> text=移除').count() !== 0) problems.push('「移除」應該收進「⋯」選單');
   await openMore('移除');
   if (!(await s.locator('.menu-wrap.is-open .menu >> text=移除').isVisible())) problems.push('按「⋯」沒有打開選單');
   await s.screenshot({ path: path.join(out, 'settings-kb-more.png') });
@@ -522,6 +522,73 @@ const server = http.createServer((req, res) => {
   if (JSON.stringify(await i.evaluate(() => window.__lastSubmit.scope)) !== JSON.stringify(['sample-uart'])) problems.push('輸入框送出時沒有帶範圍');
   if (!(await i.locator('#scope-btn').innerText()).includes('全部知識庫')) problems.push('送出後輸入框要回到全部');
   await i.close();
+  // 有外部工具時的提問範圍：多一組外部工具，預設可以用；可以個別關掉，或關掉知識庫只用外部工具
+  const x = await browser.newPage({ viewport: { width: 560, height: 820 } });
+  x.on('pageerror', (e) => problems.push(`scope-ext: ${e.message}`));
+  await x.goto(base + '/chat.html?mock&ext'); await x.waitForTimeout(600);
+  const scopeText = () => x.locator('#scope-btn').innerText();
+  const sent = () => x.evaluate(() => JSON.stringify(window.__lastSubmit && window.__lastSubmit.scope));
+  if (!(await scopeText()).includes('全部知識庫（2）＋Jira')) problems.push('有外部工具時按鈕要寫出來：' + await scopeText());
+  await x.click('#scope-btn'); await x.waitForTimeout(300);
+  if (await x.locator('#scope-panel .scope-row').count() !== 4) problems.push('範圍清單要有 2 個知識庫、1 個外部工具、1 列「不查知識庫」');
+  if (await x.locator('.scope-row[data-name="!tool:jira"]').getAttribute('aria-checked') !== 'true') problems.push('外部工具預設要勾著');
+  await x.screenshot({ path: path.join(out, 'chat-scope-ext.png') });
+  await x.click('.scope-row[data-name="!tool:jira"]'); await x.waitForTimeout(150);
+  if ((await scopeText()).includes('Jira') || !(await x.locator('#scope-btn.is-scoped').count())) problems.push('關掉外部工具後按鈕不該再寫它：' + await scopeText());
+  if (await x.locator('.scope-row[data-name="!kb"]').getAttribute('aria-disabled') !== 'true') problems.push('外部工具都關掉時不能再關知識庫');
+  await x.click('.scope-row[data-name="!kb"]', { force: true }); await x.waitForTimeout(150);
+  if ((await scopeText()).includes('只用')) problems.push('外部工具都關掉時「不查知識庫」不該生效');
+  await x.keyboard.press('Escape');
+  await x.fill('#message', '關掉 Jira 問'); await x.keyboard.press('Enter'); await x.waitForTimeout(300);
+  if (await sent() !== JSON.stringify(['!tool:jira'])) problems.push('關掉外部工具後送出的範圍不對：' + await sent());
+  await x.waitForTimeout(8000); // 等上一題的示範回答跑完
+  await x.click('#scope-btn'); await x.waitForTimeout(300);
+  await x.click('.scope-row[data-name="!tool:jira"]'); await x.click('.scope-row[data-name="!kb"]'); await x.waitForTimeout(150);
+  if (!(await scopeText()).includes('只用：Jira')) problems.push('只用外部工具時按鈕要寫「只用：Jira」：' + await scopeText());
+  await x.screenshot({ path: path.join(out, 'chat-scope-only-ext.png') });
+  // 這時把最後一個外部工具關掉：知識庫要自己開回來，不能變成沒有地方可以查
+  await x.click('.scope-row[data-name="!tool:jira"]'); await x.waitForTimeout(150);
+  if ((await scopeText()).includes('只用') || !(await scopeText()).includes('全部知識庫')) problems.push('最後一個外部工具關掉時知識庫要開回來：' + await scopeText());
+  await x.click('.scope-row[data-name="!tool:jira"]'); await x.click('.scope-row[data-name="!kb"]'); await x.keyboard.press('Escape');
+  await x.fill('#message', '只問 Jira'); await x.keyboard.press('Enter');
+  await x.waitForTimeout(300);
+  if (await sent() !== JSON.stringify(['!kb'])) problems.push('只用外部工具時送出的範圍不對：' + await sent());
+  // 回答：外部工具的步驟寫名稱，回答下面列出用了哪個外部工具
+  await x.waitForTimeout(1500);
+  const stepTexts = await x.locator('.step .step-text').allInnerTexts();
+  if (!stepTexts.some((text) => text.startsWith('查詢 Jira（search_issues）：'))) problems.push('外部工具的步驟要寫工具的名稱與查什麼：' + JSON.stringify(stepTexts.slice(-3)));
+  const used = await x.locator('.msg-sources').allInnerTexts();
+  if (!used.some((text) => text.includes('用了外部工具') && text.includes('Jira：search_issues'))) problems.push('回答下面要列出用了哪個外部工具：' + JSON.stringify(used));
+  await x.screenshot({ path: path.join(out, 'chat-ext-answer.png') });
+  await x.close();
+
+  // 設定頁的「外部工具」分頁：貼上設定帶入欄位、測試連線列出工具、儲存、移除要按兩次
+  const e = await browser.newPage({ viewport: { width: 980, height: 900 } });
+  e.on('pageerror', (err) => problems.push(`exttools: ${err.message}`));
+  await e.goto(base + '/settings.html?mock&tab=tools'); await e.waitForTimeout(700);
+  if (!(await e.locator('#tab-tools').isVisible()) || await e.locator('#ext-list .kb-item').count() !== 1) problems.push('外部工具分頁沒有列出已加入的工具');
+  await e.click('#ext-add-open');
+  await e.fill('#ext-paste', '{ "mcpServers": { "jira-ai-hub": { "type": "streamableHttp", "url": "https://jira.example.com/mcp", "headers": { "Authorization": "Bearer <YOUR_JIRA_PAT>" } } } }');
+  await e.click('#ext-parse'); await e.waitForTimeout(200);
+  if (await e.inputValue('#ext-title') !== 'jira-ai-hub' || await e.inputValue('#ext-url') !== 'https://jira.example.com/mcp') problems.push('貼上設定沒有帶入名稱與網址');
+  if (await e.inputValue('#ext-token') !== '' || !(await e.locator('#ext-notes').innerText()).includes('佔位文字')) problems.push('佔位的金鑰要提示去填，不能帶進欄位');
+  await e.click('#ext-test'); await e.waitForTimeout(1000);
+  if (!(await e.locator('#ext-test-status').innerText()).includes('拒絕了這把金鑰')) problems.push('測試連線失敗要顯示原因');
+  await e.fill('#ext-token', 'my-token'); await e.fill('#ext-purpose', '公司的問題單');
+  await e.click('#ext-test'); await e.waitForTimeout(1000);
+  if (await e.locator('#ext-test-tools li').count() !== 2) problems.push('測試連線成功要列出工具');
+  await e.screenshot({ path: path.join(out, 'settings-exttools.png'), fullPage: true });
+  await e.click('#ext-save'); await e.waitForTimeout(300);
+  if (await e.locator('#ext-list .kb-item').count() !== 2 || await e.locator('#ext-form').isVisible()) problems.push('儲存後要出現在清單並收起表格');
+  const removeButton = e.locator('#ext-list .kb-item').last().locator('button', { hasText: '移除' });
+  await removeButton.click(); await e.waitForTimeout(100);
+  if (await e.locator('#ext-list .kb-item').count() !== 2 || !(await e.locator('#ext-list .kb-item').last().innerText()).includes('確定移除？')) problems.push('移除要先問一次，不能按一下就刪');
+  await e.locator('#ext-list .kb-item').last().locator('button', { hasText: '確定移除？' }).click(); await e.waitForTimeout(300);
+  if (await e.locator('#ext-list .kb-item').count() !== 1) problems.push('確認後沒有移除');
+  await e.emulateMedia({ colorScheme: 'dark' });
+  await e.screenshot({ path: path.join(out, 'settings-exttools-dark.png') });
+  await e.close();
+
   // 知識庫很多：清單自己捲動，輸入列不能被擠出視窗（視窗最高 520）
   for (const scheme of ['light', 'dark']) {
     const m = await browser.newPage({ viewport: { width: 720, height: 520 }, colorScheme: scheme });

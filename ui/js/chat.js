@@ -28,7 +28,7 @@
   const scroll = el('scroll');
   const state = { sessionId: null, lastSeq: 0, running: false, loading: false, queue: [], imageBase: '', imageToken: '',
     draft: null, draftText: '', draftTimer: null, steps: new Map(), subs: new Map(),
-    pending: null, pendingLabel: '', pendingSince: 0, think: null, reads: [], question: '', hinted: new Set() };
+    pending: null, pendingLabel: '', pendingSince: 0, think: null, reads: [], external: new Map(), question: '', hinted: new Set() };
   const SLOW_SECONDS = 45;
   const THINK_OPEN = /<think>/i;
   const THINK_BLOCK = /<think>([\s\S]*?)(<\/think>|$)/gi;
@@ -156,6 +156,7 @@
 
   function showUser(event) {
     state.reads = [];
+    state.external = new Map();
     state.question = String(event.text || '').replace(ATTACHMENT_BLOCK, '').trim();
     const names = [];
     const text = event.text
@@ -347,6 +348,7 @@
       actions.appendChild(DeskaRender.copyButton(() => parts.rest, '複製這則回答（Markdown 原文）'));
       block.appendChild(actions);
       // 最後的回答（沒有再呼叫工具）：列出這一輪讀過的頁面與它們的入庫日期。
+      if ((event.toolCalls || []).length === 0 && state.external.size > 0) { showExternalUsed(block, state.external); state.external = new Map(); }
       if ((event.toolCalls || []).length === 0 && state.reads.length > 0) showReadPages(block, state.reads.splice(0), state.question);
       // 剛回答完（不是重看舊對話）：看團隊有沒有還沒加入、但可能有相關內容的知識庫。
       if ((event.toolCalls || []).length === 0 && !state.loading && state.question) showTeamHints(state.question);
@@ -357,14 +359,28 @@
       row.append(icon('i-search'), node('span', 'step-text', describeCall(call)));
       state.steps.set(call.id, append(row));
     }
-    setPending((event.toolCalls || []).length > 0 ? '正在查詢知識庫' : null);
+    const calls = event.toolCalls || [];
+    setPending(calls.length === 0 ? null : calls.every((call) => externalOf(call.name)) ? '正在查詢外部工具' : '正在查詢知識庫');
   }
 
   // ---- 這一輪讀過的頁面：列在回答下面，附入庫日期，太久以前的標示出來 ----
   function noteReads(calls) {
     for (const call of calls || []) {
       if (call.name === 'wiki__ReadWiki' && call.input && typeof call.input === 'object') state.reads.push({ kb: call.input.kb || '', pages: call.input.pages });
+      const external = externalOf(call.name);
+      if (external) {
+        if (!state.external.has(external.title)) state.external.set(external.title, new Set());
+        state.external.get(external.title).add(external.tool);
+      }
     }
+  }
+
+  // 這一輪用過的外部工具：列在回答下面，讓人知道這段答案不只來自知識庫。
+  function showExternalUsed(block, used) {
+    const box = node('div', 'msg-sources');
+    box.appendChild(node('span', 'msg-sources-label', '用了外部工具'));
+    for (const [title, tools] of used) box.appendChild(node('span', 'msg-source', `${title}：${[...tools].join('、')}`));
+    block.insertBefore(box, block.querySelector('.msg-actions'));
   }
 
   async function showReadPages(block, reads, question) {
@@ -489,10 +505,24 @@
 
   const SUB_END_TEXT = { max_steps: '步數用完，沒有做完', timeout: '超過時間上限', token_budget: '用量達到上限', error: '模型端發生錯誤', interrupted: '已停止' };
 
+  // 外部工具（使用者加入的 MCP 伺服器）的工具名稱是「代號__工具」。wiki 是內附的知識庫，不算。
+  function externalOf(name) {
+    const at = String(name || '').indexOf('__');
+    if (at <= 0 || name.slice(0, at) === 'wiki') return null;
+    const id = name.slice(0, at);
+    const known = scope.tools().find((tool) => tool.id === id);
+    return { id, title: known ? known.title : id, tool: name.slice(at + 2) };
+  }
+
   function describeCall(call) {
     const describe = TOOL_LABELS[call.name];
     const input = call.input && typeof call.input === 'object' ? call.input : {};
-    return describe ? describe(input) : `使用工具：${call.name}`;
+    if (describe) return describe(input);
+    const external = externalOf(call.name);
+    if (!external) return `使用工具：${call.name}`;
+    // 帶出第一個文字參數（通常是查詢的字），讓人看得出它在查什麼。
+    const hint = Object.values(input).find((value) => typeof value === 'string' && value.trim());
+    return `查詢 ${external.title}（${external.tool}）${hint ? `：${hint.trim().slice(0, 60)}` : ''}`;
   }
 
   function span(ms) {

@@ -127,6 +127,9 @@
   }
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+  // 示範用的外部工具（設定頁的「外部工具」分頁）
+  const extTools = [{ id: 'jira', title: 'Jira', url: 'https://jira.example.com/jira-ai-hub-mcp/mcp', type: 'http', purpose: '公司的問題單、客訴、已知 bug', enabled: true, tokenSet: true, otherHeaders: [] }];
+
   async function play(sessionId, question) {
     const send = (event) => window.Deska.emit('session-event', { sessionId, event });
     let seq = 100;
@@ -139,6 +142,13 @@
     await wait(600);
     send({ seq: ++seq, type: 'tool.result', callId: 'x' + (seq - 1), name: 'wiki__SearchWiki', ok: true, output: '' });
     await wait(500);
+    if (query.has('ext')) {
+      // 有外部工具時，示範再查一次 Jira
+      send({ seq: ++seq, type: 'assistant.message', text: '', toolCalls: [{ id: 'x' + seq, name: 'jira__search_issues', input: { query: question.slice(0, 12) } }] });
+      await wait(600);
+      send({ seq: ++seq, type: 'tool.result', callId: 'x' + (seq - 1), name: 'jira__search_issues', ok: true, output: '' });
+      await wait(400);
+    }
     const reply = '<think>查到了，**整理成一句話**回答。\n\n- 先講結論\n- 再標來源</think>這是示範回覆：實際使用時，這裡會是根據知識庫內容寫出的答案，並標出來源頁面。';
     for (let i = 0; i < reply.length; i += 4) { send({ type: 'text.delta', text: reply.slice(i, i + 4) }); await wait(40); }
     send({ seq: ++seq, type: 'assistant.message', text: reply, toolCalls: [] });
@@ -168,8 +178,37 @@
       const choices = knowledgeBases.filter((kb) => kb.enabled && !kb.problem && kb.name).map((kb) => ({ name: kb.name, title: kb.title || kb.name, kind: kb.kind }));
       // ?many：知識庫很多的情況，檢查清單不會把畫面擠壞
       if (query.has('many')) for (let n = 1; n <= 14; n += 1) choices.push({ name: `kb-${n}`, title: `第 ${n} 個知識庫`, kind: n % 3 ? 'local' : 'shared' });
-      return { ok: true, choices, last: lastScope.filter((name) => choices.some((choice) => choice.name === name)) };
+      // ?ext：有加入外部工具的情況
+      const tools = query.has('ext') ? extTools.filter((tool) => tool.enabled).map((tool) => ({ id: tool.id, title: tool.title, purpose: tool.purpose })) : [];
+      return { ok: true, choices, tools, last: lastScope.filter((name) => name.startsWith('!') || choices.some((choice) => choice.name === name)) };
     },
+    ext_list: async () => ({ ok: true, tools: extTools }),
+    ext_parse: async (text) => {
+      try {
+        const data = JSON.parse(text);
+        const servers = data.mcpServers || data.servers || {};
+        const name = Object.keys(servers)[0];
+        if (!name) return { ok: false, message: '這段設定裡找不到 MCP 伺服器。要有 url 欄位，外層通常叫 mcpServers 或 servers' };
+        const auth = ((servers[name].headers || {}).Authorization || '').replace(/^Bearer /, '');
+        const placeholder = /<[^<>]+>/.test(auth);
+        return { ok: true, drafts: [{ suggestedId: name, title: name, url: servers[name].url, type: 'http', token: placeholder ? '' : auth, headers: {}, notes: placeholder ? ['金鑰還是範例裡的佔位文字，請填上你自己的 Token'] : [] }] };
+      } catch (err) { return { ok: false, message: '看不懂這段設定。請貼上完整的 JSON（從第一個 { 到最後一個 }）' }; }
+    },
+    ext_test: async (entry) => {
+      await wait(600);
+      if (!entry.token && !entry.id) return { ok: false, message: '伺服器拒絕了這把金鑰。請確認 Token 有沒有貼完整、有沒有過期。（HTTP 401）', tools: [] };
+      return { ok: true, message: '連線成功，提供 2 個工具', tools: [{ name: 'search_issues', description: '用關鍵字搜尋 Jira 議題' }, { name: 'get_issue', description: '讀取一筆議題的內容與留言' }] };
+    },
+    ext_save: async (entry) => {
+      if (!String(entry.title || '').trim()) return { ok: false, message: '請填名稱' };
+      const existing = extTools.find((tool) => tool.id === entry.id);
+      const saved = existing || { id: String(entry.suggestedId || 'tool-1'), enabled: true, otherHeaders: [], type: 'http' };
+      Object.assign(saved, { title: entry.title, url: entry.url, purpose: entry.purpose || '', tokenSet: Boolean(entry.token) || Boolean(saved.tokenSet) });
+      if (!existing) extTools.push(saved);
+      return { ok: true, tool: saved, tools: extTools };
+    },
+    ext_toggle: async (id, enabled) => { extTools.find((tool) => tool.id === id).enabled = enabled; return { ok: true, tools: extTools }; },
+    ext_remove: async (id) => { extTools.splice(extTools.findIndex((tool) => tool.id === id), 1); return { ok: true, tools: extTools }; },
     support_about: async () => ({ ok: true, version: '0.1.0', kbFormat: 1, installDir: 'C:\\Program Files\\Deska', dataDir: 'C:\\Users\\sam\\AppData\\Roaming\\Deska', system: 'Windows-11',
       versionText: 'Deska 0.1.0\n知識庫格式：第 1 版\n系統：Windows-11\n安裝位置：C:\\Program Files\\Deska' }),
     support_status: async () => { await wait(500); return { ok: true, rows: [

@@ -184,7 +184,10 @@ body.floating{background:transparent;overflow:hidden}
 .scope-row[aria-checked="true"] .scope-box{border-color:var(--blue-solid);background:var(--blue-solid);color:var(--on-navy)}
 .scope-name{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px}
 .scope-name>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.scope-kind{flex:none;color:var(--ink-3);font-size:12px}
+.scope-kind{flex:0 1 auto;max-width:58%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-3);font-size:12px}
+.scope-group{margin-top:6px;padding:8px 8px 2px;border-top:1px solid var(--line);color:var(--ink-3);font-size:12px;font-weight:600}
+.scope-row.is-muted .scope-name{color:var(--ink-3)}
+.scope-row[aria-disabled="true"]{opacity:.5;cursor:not-allowed}
 .scope-key{flex:none;min-width:18px;padding:0 4px;border:1px solid var(--line);border-radius:4px;color:var(--ink-3);font-family:var(--font-mono);font-size:11px;text-align:center}
 .scope-hint,.scope-empty{margin:0;padding:0 4px;color:var(--ink-3);font-size:12px}
 

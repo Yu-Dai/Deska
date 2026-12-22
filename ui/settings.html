@@ -30,6 +30,11 @@ body{overflow-y:auto}
 .team-similar{display:flex;flex-direction:column;gap:4px;margin:6px 0 0;padding:0;list-style:none}
 .kb-path{font-size:12px;color:var(--ink-3);overflow-wrap:anywhere}
 .kb-item .switch{flex:none;margin-top:2px}
+.ext-tools{margin:0;padding:10px 14px;list-style:none;display:flex;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:var(--r-box);background:var(--sunken);font-size:13px}
+.ext-tools li{display:flex;gap:10px;align-items:baseline}
+.ext-tools .mono{flex:none;font-size:12.5px}
+.ext-tools .muted{min-width:0;overflow-wrap:anywhere}
+.kb-item .ext-tools{margin-top:6px}
 .add-row{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px}
 /* 按鈕對齊輸入框，而不是對齊下方的說明文字 */
 .add-row>.btn{margin-top:27px}
@@ -125,6 +130,7 @@ body{overflow-y:auto}
   <div>
     <div class="tabs" role="tablist" id="tabs">
       <button role="tab" aria-selected="true" data-panel="tab-kb" id="tabbtn-kb">知識庫</button>
+      <button role="tab" aria-selected="false" data-panel="tab-tools" id="tabbtn-tools">外部工具</button>
       <button role="tab" aria-selected="false" data-panel="tab-model" id="tabbtn-model">模型</button>
       <button role="tab" aria-selected="false" data-panel="tab-notes" id="tabbtn-notes">筆記</button>
       <button role="tab" aria-selected="false" data-panel="tab-window" id="tabbtn-window">對話視窗</button>
@@ -193,6 +199,36 @@ body{overflow-y:auto}
             <div class="field" id="team-search-field" hidden><input class="input" id="team-search" placeholder="搜尋知識庫、頁面主題或入庫過的檔名，例如 uart 鮑率" autocomplete="off" aria-label="搜尋團隊知識庫與入庫過的檔名"><span class="hint">頁面主題與檔名也找得到，不用打得完全一樣：大小寫、底線與連字號不分，差一兩個字母也算。</span></div>
           </div>
           <ul class="kb-list" id="team-list"></ul>
+        </div>
+      </div>
+    </div>
+
+    <div id="tab-tools" class="section" hidden>
+      <div class="stack"><p class="hint">外部工具是其他系統開放給 AI 查詢的入口（MCP 伺服器），例如公司的 Jira 查詢。加入之後，提問時除了知識庫，AI 也可以用它們查；要不要用由 AI 依問題判斷。每場對話可以在「提問範圍」裡個別關掉。</p></div>
+      <div class="panel">
+        <div class="panel-head"><h3>外部工具</h3><span class="faint" id="ext-count"></span><button type="button" class="btn btn-primary btn-sm" id="ext-add-open"><svg class="icon"><use href="#i-plus"/></svg>加入</button></div>
+        <ul class="kb-list" id="ext-list"></ul>
+        <div class="empty" id="ext-empty" hidden><svg class="icon"><use href="#i-link"/></svg><b>還沒有加入外部工具</b><span class="muted">按「加入」，把文件上的 MCP 設定貼進來，或自己填網址與金鑰。</span></div>
+      </div>
+      <p class="hint">開關決定要不要掛上這個工具。加入、修改或切換之後，問答服務會在背景重新啟動，幾秒後生效；進行中的回答會接續，不會中斷。</p>
+
+      <div class="panel" id="ext-form" hidden>
+        <div class="panel-head"><h3 id="ext-form-title">加入外部工具</h3><button type="button" class="btn btn-ghost btn-icon btn-sm" id="ext-form-close" aria-label="收起"><svg class="icon"><use href="#i-x"/></svg></button></div>
+        <div class="panel-body stack">
+          <div class="field" id="ext-paste-field">
+            <label class="label" for="ext-paste">貼上設定（有的話）</label>
+            <textarea class="textarea mono" id="ext-paste" rows="5" spellcheck="false" placeholder='把文件上的那段設定整段貼上，例如&#10;{ "mcpServers": { "名稱": { "url": "https://…", "headers": { "Authorization": "Bearer …" } } } }'></textarea>
+            <div class="row"><button type="button" class="btn btn-secondary btn-sm" id="ext-parse">帶入下面的欄位</button><span class="hint">各家工具的寫法不太一樣（mcpServers、servers、streamableHttp、remote…），Deska 會自己認。沒有設定可以貼就直接填下面。</span></div>
+          </div>
+          <div class="alert warn" id="ext-notes" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="ext-notes-text"></div></div>
+          <div class="grid">
+            <div class="field"><label class="label" for="ext-title">名稱</label><input class="input" id="ext-title" autocomplete="off" placeholder="例如 Jira"><span class="hint">顯示在提問範圍和回答下面。</span></div>
+            <div class="field"><label class="label" for="ext-url">網址</label><input class="input mono" id="ext-url" autocomplete="off" spellcheck="false" placeholder="https://…/mcp"></div>
+          </div>
+          <div class="field"><label class="label" for="ext-token">金鑰（Token）</label><input class="input mono" id="ext-token" type="password" autocomplete="off"><span class="hint" id="ext-token-hint">只填 Token 本身，不用寫 Bearer。金鑰會加密後存在這台電腦。這個伺服器不需要金鑰就留空。</span></div>
+          <div class="field"><label class="label" for="ext-purpose">用途（選填）</label><input class="input" id="ext-purpose" autocomplete="off" placeholder="例如：公司 Jira 的議題，查問題單、客訴、已知 bug"><span class="hint">一句話告訴 AI 這個工具用來查什麼。AI 用得不準（該用沒用、不該用卻用）時再補。</span></div>
+          <div class="row"><button type="button" class="btn btn-secondary" id="ext-test">測試連線</button><button type="button" class="btn btn-primary" id="ext-save">儲存</button><span class="muted" id="ext-test-status" role="status"></span></div>
+          <ul class="ext-tools" id="ext-test-tools" hidden></ul>
         </div>
       </div>
     </div>
@@ -499,5 +535,6 @@ body{overflow-y:auto}
 <script src="js/hotkey.js"></script>
 <script src="js/sources.js"></script>
 <script src="js/settings.js"></script>
+<script src="js/exttools.js"></script>
 </body>
 </html>
