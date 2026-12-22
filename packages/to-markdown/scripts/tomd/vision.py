@@ -59,11 +59,14 @@ _DESCRIBE = """你在協助把技術文件裡的圖轉成文字，放進給 AI �
   4. 「註記」：圖上其他文字。
 - 流程圖、狀態機：用 ```mermaid 的 flowchart TD 或 stateDiagram-v2。節點文字照抄；判斷框的分支條件寫在箭頭上。圖上每一條箭頭都要有對應的一行，方向依箭頭。
 - 方塊圖：用 ```mermaid 的 flowchart LR。方塊名稱照抄；連線上的介面名稱、訊號名、速率寫在箭頭上。逐條看箭頭的頭在哪一端：只有一端有箭頭就用 -->（由沒有箭頭的一端指向有箭頭的一端），兩端都有箭頭才用 <-->。
-- Mermaid 的寫法（流程圖、狀態機、方塊圖共用）：每個節點先給一個英文代號，文字放在括號的引號裡，之後用代號連線。例如：
+- Mermaid 的寫法（流程圖、狀態機、方塊圖共用）：每個節點先給一個英文代號，文字放在括號的引號裡，之後用代號連線。不可以把含空白或符號的文字直接當節點名稱。
+  整張圖要放在 ```mermaid 和 ``` 兩行之間，第一行寫圖的種類（flowchart TD、flowchart LR、stateDiagram-v2 或 sequenceDiagram），這三行都不能省，少了就畫不出來。完整的樣子：
+  ```mermaid
+  flowchart TD
   A["Power On"] --> B["Load FW"]
   B --> C{"CRC OK?"}
   C -->|"Yes"| D["Normal Mode"]
-  不可以把含空白或符號的文字直接當節點名稱。
+  ```
 - 電路圖：不要重建整張圖，依序寫三段：
   1. 「元件」：Markdown 表格。欄：編號｜類型｜值或型號。
   2. 「連接（未經驗證，請對照原圖）」：標題要照這樣寫。清單，每個元件一項，寫出它兩端各接到哪裡，例如「R1：3V3 — SDA（上拉）」，網路名稱與腳位名稱照抄。兩條線交叉時，有實心圓點才算相連；沒有圓點或畫成跨線弧就是沒有相連，不要寫成連接。看不出接到哪裡就寫 [?]。
@@ -89,7 +92,7 @@ _SLIDE = """這是一張簡報投影片的整頁截圖。簡報常把紅框、�
 
 摘要：<一到兩句話說明這張投影片想表達的重點>
 
-圖解：<投影片上有用圖案和連線畫成的流程圖或方塊圖時才寫。用 ```mermaid 的 flowchart 重畫：每個節點先給一個英文代號，文字放在括號的引號裡，例如 A["Power On"] --> B{"CRC OK?"}，分支條件寫在箭頭上，方向依箭頭。程式抽出的連接關係有錯誤或遺漏時，在圖後面明確指出>
+圖解：<投影片上有用圖案和連線畫成的流程圖或方塊圖時才寫。用 ```mermaid 的 flowchart 重畫：整張圖放在 ```mermaid 和 ``` 兩行之間，第一行寫 flowchart TD 或 flowchart LR；每個節點先給一個英文代號，文字放在括號的引號裡，例如 A["Power On"] --> B{"CRC OK?"}，分支條件寫在箭頭上，方向依箭頭。程式抽出的連接關係有錯誤或遺漏時，在圖後面明確指出>
 
 圖片內容：<投影片上有貼圖片時才寫。每張圖片一段，以「圖 N：」開頭，說明圖片本身是什麼、圖上可辨識的文字與數值>
 
@@ -223,6 +226,68 @@ class Client:
         return _THINK_RE.sub("", content or "").strip()
 
 
+# 模型常把 Mermaid 的內容寫出來，卻漏掉外面的 ```mermaid 或第一行的圖種類，這樣讀的人看到的是一堆箭頭，畫面也畫不出圖。
+_FENCE_RE = re.compile(r"^\s*(```|~~~)")
+_DIAGRAM_HEAD_RE = re.compile(r"^\s*(flowchart|graph)\s+(TD|TB|BT|LR|RL)\s*;?\s*$|^\s*(sequenceDiagram|stateDiagram(-v2)?)\s*$")
+_NODE = r"(?:\[\*\]|[A-Za-z_][\w.-]*(?:\[.*?\]|\{.*?\}|\(.*?\))?)"
+_EDGE_RE = re.compile(r"^\s*%s\s*(<-->|-->|---|-\.->|==>|--\s*[^-<>|]+\s*-->)" % _NODE)
+_MESSAGE_RE = re.compile(r"^\s*[^\s:>-][^:>-]*?\s*--?>>?[+-]?\s*[^\s:][^:]*:")
+_DIAGRAM_EXTRA_RE = re.compile(r"^\s*(participant|actor|subgraph|end|Note (over|left of|right of)|state|direction|classDef|class|style|linkStyle)\b|^\s*%%")
+
+
+def _fence_diagrams(text):
+    """把沒有包在 ```mermaid 裡的 Mermaid 內容包起來，並補上第一行的圖種類。已經寫對的不動。"""
+    lines = text.splitlines()
+    wide = "方塊圖" in (lines[0] if lines else "")
+    out, index, fenced = [], 0, False
+    while index < len(lines):
+        line = lines[index]
+        if _FENCE_RE.match(line):
+            body_at = index + 1
+            # 有包起來但漏了第一行的圖種類
+            if not fenced and re.match(r"^\s*(```|~~~)\s*mermaid\s*$", line, re.I) and body_at < len(lines) \
+                    and not _DIAGRAM_HEAD_RE.match(lines[body_at]) and (_EDGE_RE.match(lines[body_at]) or _MESSAGE_RE.match(lines[body_at])):
+                out += [line, _diagram_head(lines[body_at:], wide)]
+            else:
+                out.append(line)
+            fenced = not fenced
+            index += 1
+            continue
+        if fenced:
+            out.append(line)
+            index += 1
+            continue
+        head = bool(_DIAGRAM_HEAD_RE.match(line))
+        end = index + 1 if head else index
+        edges = 0
+        while end < len(lines) and not _FENCE_RE.match(lines[end]):
+            if _EDGE_RE.match(lines[end]) or _MESSAGE_RE.match(lines[end]):
+                edges += 1
+            elif not (edges or head) or not _DIAGRAM_EXTRA_RE.match(lines[end]):
+                break
+            end += 1
+        # 單獨一行像箭頭的文字不算，要有圖種類開頭或連續兩行以上
+        if edges >= 2 or (head and edges >= 1):
+            block = [item.strip() for item in lines[index:end]]
+            out += ["```mermaid"] + ([] if head else [_diagram_head(block, wide)]) + block + ["```"]
+            index = end
+            continue
+        out.append(line)
+        index += 1
+    return "\n".join(out)
+
+
+def _diagram_head(lines, wide):
+    for line in lines:
+        if _FENCE_RE.match(line):
+            break
+        if "[*]" in line:
+            return "stateDiagram-v2"
+        if _MESSAGE_RE.match(line) and not _EDGE_RE.match(line):
+            return "sequenceDiagram"
+    return "flowchart LR" if wide else "flowchart TD"
+
+
 def _quote(mark, text, inline):
     lines = text.splitlines()
     if inline and len(lines) == 1:
@@ -265,7 +330,7 @@ class Job:
                 continue
             mark = MARK_TRANSCRIBE if target["kind"] == "transcribe" else MARK_DESCRIBE
             out.append("")
-            out.append(_quote(mark, target["answer"], inline=False))
+            out.append(_quote(mark, _fence_diagrams(target["answer"]), inline=False))
         return "\n".join(out), self.stats
 
 

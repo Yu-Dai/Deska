@@ -502,6 +502,14 @@ def test_relative_links_are_found_in_mounted_knowledge_bases(shell, tmp_path, mo
     api.open_viewer({"kind": "svg", "title": "流程圖", "content": "<svg/>"})
     assert api.reveal_view()["ok"] is False, "不是知識庫裡的檔案（例如回答裡的流程圖）就沒有位置可以顯示"
 
+    # 頁面引用的圖片：知識庫裡的路徑是從根目錄寫起的（assets/…），頁面卻在 raw/ 或 wiki/ 底下，由程式對到實際的檔案
+    picture = sample / "assets" / "manual" / "img-001.png"
+    picture.parent.mkdir(parents=True, exist_ok=True)
+    picture.write_bytes(b"\x89PNG\r\n\x1a\n")
+    for where in ("raw/manual.md", f"wiki/uart/{page}.md"):
+        asked = ["assets/manual/img-001.png", "../../assets/manual/img-001.png", "assets/manual/gone.png", "https://example.com/a.png"]
+        assert api.page_images({"kb": view["kb"], "path": where, "srcs": asked}) == {asked[0]: picture.as_uri(), asked[1]: picture.as_uri()}, where
+
     missing = api.open_link({"href": "uart/no-such-page"})
     assert missing["ok"] is False and "找不到" in missing["message"] and "wiki/uart/no-such-page.md" in missing["message"]
     assert api.open_link({"href": "C:/Windows/system32/cmd.exe"})["ok"] is False

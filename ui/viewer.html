@@ -19,6 +19,9 @@ body{display:flex;flex-direction:column;overflow:hidden}
 .stage.is-page{cursor:auto}
 .stage.is-page .canvas{display:block;padding:28px 24px 48px}
 .bar.is-page .zoom{display:none}
+.stage.is-page .md img{cursor:auto}
+.stage.is-page .md .img-missing{display:inline-block;padding:2px 8px;border:1px dashed var(--line);color:var(--ink-3);font-size:12.5px}
+.stage.is-page .source{display:block;width:100%;max-width:980px;margin:0 auto;padding:0;border:0;background:transparent;font-family:var(--font-mono);font-size:13px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 .canvas{display:grid;place-items:center;min-width:100%;min-height:100%;padding:24px}
 .canvas>*{flex:none;max-width:none}
 .stage.is-page .page{display:block;width:100%;max-width:820px;margin:0 auto;overflow-wrap:anywhere}
@@ -49,6 +52,7 @@ body{display:flex;flex-direction:column;overflow:hidden}
 <div class="bar">
   <div class="logo-chip"><div class="logo-slot"><img src="assets/logo.png" alt=""></div></div>
   <b id="title">檢視</b>
+  <button type="button" class="btn btn-secondary btn-sm" id="mode" aria-pressed="false" data-tip="在排版後的樣子和檔案的原始文字之間切換" hidden>看原始文字</button>
   <button type="button" class="btn btn-secondary btn-sm" id="reveal" data-tip="打開這個檔案所在的資料夾並選取它" hidden>在檔案總管中顯示</button>
   <span class="mono num zoom" id="zoom-label">100%</span>
   <button type="button" class="btn btn-secondary btn-sm zoom" id="zoom-out" data-tip="也可以按住 Ctrl 滾動滑鼠滾輪">縮小</button>
@@ -83,6 +87,51 @@ body{display:flex;flex-direction:column;overflow:hidden}
   }
 
   let current = null;
+  // 文字檔可以看排版後的樣子，也可以看檔案的原始文字。切換後接著開的檔案沿用同一種看法。
+  let showSource = false;
+
+  // 知識庫裡的圖片路徑是從知識庫根目錄寫起的（assets/…），畫面自己找不到，要問殼層實際的位置。
+  // 先把找不到的位址拿掉（否則會去畫面自己的資料夾找，顯示成破圖），問到了再填回去。
+  async function loadImages(article, payload) {
+    const pending = new Map();
+    article.querySelectorAll('img').forEach((img) => {
+      const src = img.getAttribute('src') || '';
+      if (!src || /^(https?:|data:)/i.test(src)) return;
+      img.removeAttribute('src');
+      if (!pending.has(src)) pending.set(src, []);
+      pending.get(src).push(img);
+    });
+    if (pending.size === 0) return;
+    const found = await Deska.call('page_images', { kb: payload.kb, path: payload.path, srcs: [...pending.keys()] }).catch(() => ({}));
+    if (current !== payload) return;
+    pending.forEach((images, src) => images.forEach((img) => {
+      if (found && found[src]) { img.src = found[src]; return; }
+      // 找不到的圖：把原本寫的路徑顯示出來，才知道是哪一張、路徑寫了什麼。
+      const note = document.createElement('span');
+      note.className = 'img-missing';
+      note.textContent = `找不到圖片：${src}${img.alt ? `（${img.alt}）` : ''}`;
+      img.replaceWith(note);
+    }));
+  }
+
+  function showPage(payload) {
+    canvas.textContent = '';
+    const mode = document.getElementById('mode');
+    mode.textContent = showSource ? '看排版結果' : '看原始文字';
+    mode.setAttribute('aria-pressed', String(showSource));
+    if (showSource) {
+      const pre = document.createElement('pre');
+      pre.className = 'source';
+      pre.textContent = payload.content || '';
+      canvas.appendChild(pre);
+      return;
+    }
+    const article = document.createElement('article');
+    article.className = 'md page';
+    canvas.appendChild(article);
+    DeskaRender.markdown(article, stripFrontMatter(payload.content), { final: true });
+    loadImages(article, payload);
+  }
 
   // 頁面開頭的 --- 區塊是給程式看的欄位，改成一個程式碼區塊顯示，不要被排成一大段標題。
   function stripFrontMatter(text) {
@@ -122,12 +171,10 @@ body{display:flex;flex-direction:column;overflow:hidden}
     document.querySelector('.bar').classList.toggle('is-page', isPage);
     current = payload;
     document.getElementById('reveal').hidden = !payload.canReveal;
+    document.getElementById('mode').hidden = !isPage;
     if (isPage) {
       // 知識庫裡的文字檔：排版後顯示，可以選取文字，頁面裡的連結可以接著點。
-      const article = document.createElement('article');
-      article.className = 'md page';
-      canvas.appendChild(article);
-      DeskaRender.markdown(article, stripFrontMatter(payload.content), { final: true });
+      showPage(payload);
       stage.scrollTop = 0;
       return;
     }
@@ -162,6 +209,14 @@ body{display:flex;flex-direction:column;overflow:hidden}
   window.addEventListener('mousemove', (event) => { if (drag) { stage.scrollLeft = drag.left - (event.clientX - drag.x); stage.scrollTop = drag.top - (event.clientY - drag.y); } });
   window.addEventListener('mouseup', () => { drag = null; stage.classList.remove('is-dragging'); });
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape') Deska.call('hide_window', 'viewer'); });
+  document.getElementById('mode').addEventListener('click', () => {
+    if (!current || current.kind !== 'page') return;
+    // 切換前後停在差不多的位置：照捲動的比例對過去。
+    const ratio = stage.scrollHeight > stage.clientHeight ? stage.scrollTop / (stage.scrollHeight - stage.clientHeight) : 0;
+    showSource = !showSource;
+    showPage(current);
+    stage.scrollTop = ratio * Math.max(0, stage.scrollHeight - stage.clientHeight);
+  });
   document.getElementById('reveal').addEventListener('click', async () => {
     const result = await Deska.call('reveal_view').catch((err) => ({ ok: false, message: err.message }));
     if (result && !result.ok && result.message) SAM.toast(result.message, 6000);

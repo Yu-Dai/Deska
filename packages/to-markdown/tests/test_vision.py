@@ -191,5 +191,38 @@ class VisionTest(unittest.TestCase):
         self.assertEqual(stats["ai_decorative"], 2)
 
 
+class FenceDiagrams(unittest.TestCase):
+    """模型漏掉 ```mermaid 或第一行的圖種類時補上，寫對的不動。"""
+
+    def test_bare_arrows_get_a_fence_and_a_kind(self):
+        answer = '類型：方塊圖\n摘要：定義圖\n\nA["S L1"] --> B["S L2"]\nB --> C["M"]'
+        self.assertEqual(vision._fence_diagrams(answer),
+                         '類型：方塊圖\n摘要：定義圖\n\n```mermaid\nflowchart LR\nA["S L1"] --> B["S L2"]\nB --> C["M"]\n```')
+
+    def test_fence_without_a_kind_gets_one(self):
+        self.assertEqual(vision._fence_diagrams('類型：流程圖\n\n```mermaid\nA["a"] --> B["b"]\n```'),
+                         '類型：流程圖\n\n```mermaid\nflowchart TD\nA["a"] --> B["b"]\n```')
+
+    def test_sequence_and_state_diagrams(self):
+        self.assertIn("```mermaid\nsequenceDiagram\nparticipant Host\nHost->>Device: READ\nDevice-->>Host: ACK\n```",
+                      vision._fence_diagrams("類型：訊息往來\n\nsequenceDiagram\nparticipant Host\nHost->>Device: READ\nDevice-->>Host: ACK"))
+        self.assertIn("```mermaid\nstateDiagram-v2\n[*] --> Idle\nIdle --> Run: start\n```",
+                      vision._fence_diagrams("類型：狀態機\n\n[*] --> Idle\nIdle --> Run: start"))
+
+    def test_correct_answers_and_ordinary_text_are_untouched(self):
+        for answer in ('類型：流程圖\n\n```mermaid\nflowchart TD\nA["a"] --> B{"b?"}\nB -->|"Yes"| C["c"]\n```\n\n註記：A --> B 是主流程',
+                       "類型：表格\n\n| a | b |\n|---|---|\n| 1 --> 2 | x |\n\n- 步驟一 --> 步驟二\n說明：A --> B"):
+            self.assertEqual(vision._fence_diagrams(answer), answer)
+
+    def test_document_gets_the_repaired_answer(self):
+        with tempfile.TemporaryDirectory() as out:
+            os.makedirs(os.path.join(out, "d_assets"))
+            with open(os.path.join(out, "d_assets", "img-001.png"), "wb") as handle:
+                handle.write(png(64, 64, 1))
+            job = vision.plan("## Page 1\n\n![圖 1-1](d_assets/img-001.png)", out, "fake", [])
+            vision.run([job], FakeClient(answer='類型：方塊圖\n\nA["x"] --> B["y"]\nB --> C["z"]'))
+            self.assertIn('> ```mermaid\n> flowchart LR\n> A["x"] --> B["y"]\n> B --> C["z"]\n> ```', job.render()[0])
+
+
 if __name__ == "__main__":
     unittest.main()

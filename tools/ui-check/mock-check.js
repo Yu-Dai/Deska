@@ -192,11 +192,23 @@ const server = http.createServer((req, res) => {
   // 知識庫頁面在檢視視窗排版顯示
   const pageView = await browser.newPage({ viewport: { width: 900, height: 700 } });
   await pageView.goto(base + '/viewer.html?mock');
-  await pageView.evaluate(() => localStorage.setItem('deska-view', JSON.stringify({ kind: 'page', title: '範例／wiki/uart/baud-rate.md', kb: 'sample', path: 'wiki/uart/baud-rate.md', content: '---\ntitle: 鮑率\n---\n\n# 鮑率設定\n\n見 [奇偶校驗](parity.md)。' })));
+  await pageView.evaluate(() => localStorage.setItem('deska-view', JSON.stringify({ kind: 'page', title: '範例／wiki/uart/baud-rate.md', kb: 'sample', path: 'wiki/uart/baud-rate.md', content: '---\ntitle: 鮑率\n---\n\n# 鮑率設定\n\n見 [奇偶校驗](parity.md)。\n\n![拓撲圖](assets/manual/img-001.png)\n\n> [AI 描述，請對照原圖]\n>\n> 類型：方塊圖\n>\n> ```mermaid\n> flowchart LR\n> A["IC-S L1"] --> B["IC-M"]\n> ```\n\n![不見的圖](assets/manual/missing.png)' })));
   await pageView.reload(); await pageView.waitForTimeout(600);
   if (await pageView.locator('article.page h1').innerText().catch(() => '') !== '鮑率設定') problems.push('檢視視窗沒有排版顯示頁面');
   if (await pageView.locator('#zoom-in').isVisible()) problems.push('顯示頁面時不該出現縮放按鈕');
+  await pageView.waitForTimeout(1500);
+  const shown = await pageView.evaluate(() => [...document.querySelectorAll('article.page img')].map((img) => ({ src: img.getAttribute('src'), ok: img.naturalWidth > 0, alt: img.alt })));
+  if (shown.length !== 1 || !shown[0].ok) problems.push('檢視視窗沒有顯示頁面引用的知識庫圖片：' + JSON.stringify(shown));
+  if (!(await pageView.locator('article.page .img-missing').innerText().catch(() => '')).includes('assets/manual/missing.png')) problems.push('找不到的圖片沒有標出路徑');
+  if (await pageView.locator('article.page blockquote .diagram svg').count() !== 1) problems.push('檢視視窗沒有畫出引用區塊裡的流程圖');
   await pageView.screenshot({ path: path.join(out, 'viewer-page.png') });
+  await pageView.click('#mode'); await pageView.waitForTimeout(150);
+  const sourceText = await pageView.locator('#canvas pre.source').innerText().catch(() => '');
+  if (!sourceText.startsWith('---\ntitle: 鮑率') || !sourceText.includes('](assets/manual/img-001.png)')) problems.push('切到原始文字沒有顯示檔案原文');
+  if (await pageView.locator('#mode').innerText() !== '看排版結果') problems.push('原始文字模式的按鈕文字不對');
+  await pageView.screenshot({ path: path.join(out, 'viewer-source.png') });
+  await pageView.click('#mode'); await pageView.waitForTimeout(300);
+  if (await pageView.locator('article.page h1').count() !== 1) problems.push('切不回排版結果');
   await pageView.evaluate(() => localStorage.removeItem('deska-view'));
   await pageView.close();
   // 點流程圖：在放大檢視的分頁開啟，可以縮放

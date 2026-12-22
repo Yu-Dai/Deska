@@ -31,6 +31,7 @@ REMOTE_CHECK_SECONDS = 60.0  # 同一個知識庫多久才再連一次共享位�
 WINDOW_INPUT = "input"
 WINDOW_ORB = "orb"
 WINDOW_VIEWER = "viewer"
+MAX_PAGE_IMAGES = 200
 MAX_LINK_CHECKS = 40  # 一則回答最多確認幾個看起來像出處的文字
 WINDOW_CHAT = "chat"
 WINDOW_SETTINGS = "settings"
@@ -273,6 +274,23 @@ class ShellCore:
             return {"ok": False, "message": f"這個檔案要用其他程式開啟：{local}"}
         os.startfile(str(local))  # noqa: S606 - 路徑是在使用者自己掛載的知識庫底下找到的檔案
         return {"ok": True, "message": ""}
+
+    def page_images(self, request: dict[str, Any]) -> dict[str, str]:
+        """檢視視窗裡一頁引用的圖片各在哪裡。知識庫裡的圖片路徑是從知識庫根目錄寫起的（assets/…），
+        畫面自己找不到，由這裡對到實際的檔案。先在這一頁所在的知識庫找，路徑相對於這一頁或從根目錄寫起都認。找不到的不回傳。"""
+        kb_name = str(request.get("kb") or "")
+        base = "/".join(str(request.get("path") or "").split("/")[:-1])
+        found: dict[str, str] = {}
+        for src in list(dict.fromkeys(str(item) for item in request.get("srcs") or []))[:MAX_PAGE_IMAGES]:
+            if links.is_external(src) or src.startswith("data:"):
+                continue
+            matches, _, error = links.resolve(src, kb_name, base)
+            if error:
+                break
+            url = links.image_url(matches[0]) if matches else None
+            if url:
+                found[src] = url
+        return found
 
     def known_links(self, hrefs: list[str]) -> list[str]:
         """這些文字裡，哪些真的是已掛載知識庫裡的檔案。回答裡模型常把出處寫成一般文字而不是連結，畫面用這個決定哪些可以點。"""

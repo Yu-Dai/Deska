@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import base64
 import os
 import subprocess
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ EXTERNAL_SCHEMES = ("http", "https", "mailto")
 TEXT_SUFFIXES = (".md", ".markdown", ".txt")
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp")
 MAX_TEXT_BYTES = 2_000_000
+MAX_IMAGE_BYTES = 20_000_000
 GIT_TIMEOUT_SECONDS = 20
 _CREATE_NO_WINDOW = 0x08000000
 
@@ -124,3 +126,21 @@ def read_text(match: Match) -> str | None:
 
 def local_file(match: Match) -> Path | None:
     return Path(match.root) / match.path if match.kind == "local" else None
+
+
+_IMAGE_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+               ".webp": "image/webp", ".svg": "image/svg+xml", ".bmp": "image/bmp"}
+
+
+def image_url(match: Match) -> str | None:
+    """畫面可以直接顯示的圖片位址。本機知識庫給檔案位址；共享知識庫的檔案不在這台電腦上，從共享位置讀出來包成 data: 位址。"""
+    mime = _IMAGE_MIME.get(PurePosixPath(match.path).suffix.lower())
+    if mime is None:
+        return None
+    local = local_file(match)
+    if local is not None:
+        return local.as_uri()
+    code, output = _git(match.root, "show", f"HEAD:{match.path}")
+    if code != 0 or len(output) > MAX_IMAGE_BYTES:
+        return None
+    return f"data:{mime};base64,{base64.b64encode(output).decode('ascii')}"

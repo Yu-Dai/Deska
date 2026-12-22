@@ -109,6 +109,9 @@ class Api:
             log.exception("開啟連結失敗")
             return {"ok": False, "message": f"開啟連結時發生錯誤：{err}"}
 
+    def page_images(self, request: dict[str, Any]) -> dict[str, str]:
+        return self._core.page_images(request) if isinstance(request, dict) else {}
+
     def get_view(self) -> dict[str, Any] | None:
         return self._core.current_view()
 
