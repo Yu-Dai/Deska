@@ -94,6 +94,8 @@ export type AgentConfig = {
   systemPrompt?: string;
   sessionsDir?: string;
   skillsDirs?: string[];
+  // 列在這裡的 skill（用名稱）完全不提供給模型。
+  skillsDisabled?: string[];
   tools?: AgentTool[];
   // 內建工具（read_file、write_file、list_dir、run_command）。true 全部提供，false 全部不提供，陣列只提供列出的。
   builtinTools?: boolean | string[];
@@ -112,6 +114,7 @@ export type ResolvedConfig = {
   systemPrompt: string;
   sessionsDir: string;
   skillsDirs: string[];
+  skillsDisabled: string[];
   tools: AgentTool[];
   builtinTools: boolean | string[];
   mcpServers: Record<string, McpServerConfig>;
@@ -174,6 +177,7 @@ export function resolveConfig(config: AgentConfig, baseDir: string): ResolvedCon
     systemPrompt: config.systemPrompt ?? DEFAULT_SYSTEM_PROMPT,
     sessionsDir: fromBase(config.sessionsDir ?? DEFAULT_SESSIONS_DIR),
     skillsDirs: (config.skillsDirs ?? [DEFAULT_SKILLS_DIR]).map(fromBase),
+    skillsDisabled: config.skillsDisabled ?? [],
     tools: config.tools ?? [],
     builtinTools: config.builtinTools ?? true,
     mcpServers: config.mcpServers ?? {},

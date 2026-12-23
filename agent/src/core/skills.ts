@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from '#deps';
 import { defineTool } from './tools/registry.ts';
@@ -7,6 +7,9 @@ import type { AgentTool } from './tools/registry.ts';
 const SKILL_FILE = 'SKILL.md';
 export const LOAD_SKILL_TOOL_NAME = 'load_skill';
 const FRONTMATTER_FENCE = '---';
+// skill 資料夾裡的 assets/ 是成品會用到的檔案（樣式、程式）。讀取 skill 時複製到 workspace 的「skill 名稱/」底下，成品用相對路徑引用。
+const ASSETS_DIR = 'assets';
+const SLASH_PATTERN = /^\/([A-Za-z0-9_-]+)(?=\s|$)/;
 
 export type SkillEntry = { name: string; description: string; dir: string; file: string };
 
@@ -25,7 +28,7 @@ function parseFrontmatter(text: string): { fields: Record<string, string>; body:
   return { fields, body: lines.slice(end + 1).join('\n').trim() };
 }
 
-export function loadSkillIndex(skillsDirs: string[]): SkillEntry[] {
+export function loadSkillIndex(skillsDirs: string[], disabled: string[] = []): SkillEntry[] {
   const skills: SkillEntry[] = [];
   for (const root of skillsDirs) {
     if (!existsSync(root)) continue;
@@ -36,7 +39,7 @@ export function loadSkillIndex(skillsDirs: string[]): SkillEntry[] {
       if (!existsSync(file)) continue;
       const { fields } = parseFrontmatter(readFileSync(file, 'utf8'));
       const name = fields.name || entry.name;
-      if (skills.some((s) => s.name === name)) continue;
+      if (disabled.includes(name) || skills.some((s) => s.name === name)) continue;
       skills.push({ name, description: fields.description ?? '', dir, file });
     }
   }
@@ -59,14 +62,34 @@ export function createLoadSkillTool(skills: SkillEntry[]): AgentTool {
     description: '讀取某個 skill 的完整說明。name 必須是系統提示裡列出的 skill 名稱。',
     risk: 'read',
     inputSchema: z.object({ name: z.string().describe('skill 名稱') }),
-    async execute(input: { name: string }) {
+    async execute(input: { name: string }, ctx) {
       const skill = skills.find((s) => s.name === input.name);
       if (!skill) {
         const available = skills.map((s) => s.name).join('、') || '(沒有任何 skill)';
         throw new Error(`找不到 skill「${input.name}」。可用的有：${available}`);
       }
-      const { body } = parseFrontmatter(readFileSync(skill.file, 'utf8'));
-      return `SKILL_DIR = ${skill.dir}\n（說明中提到的檔案都在這個資料夾，可用 read_file 讀取）\n\n${body}`;
+      return skillText(skill, ctx.workspaceDir);
     },
   });
+}
+
+/** skill 的完整說明。有 assets/ 的 skill 會先把它複製進 workspace。 */
+export function skillText(skill: SkillEntry, workspaceDir: string): string {
+  const { body } = parseFrontmatter(readFileSync(skill.file, 'utf8'));
+  const assets = join(skill.dir, ASSETS_DIR);
+  let note = '';
+  if (existsSync(assets)) {
+    cpSync(assets, join(workspaceDir, skill.name), { recursive: true });
+    note = `\n這個 skill 附帶的檔案（${readdirSync(assets).join('、')}）已經放在 workspace 的 ${skill.name}/ 資料夾，成品可以用相對路徑引用。`;
+  }
+  return `SKILL_DIR = ${skill.dir}\n（說明中提到的其他檔案都在這個資料夾，可用 read_file 讀取）${note}\n\n${body}`;
+}
+
+/** 使用者的訊息以「/skill 名稱」開頭時，把那個 skill 的說明直接附在訊息後面：不靠模型自己決定要不要讀。名稱不是啟用中的 skill 就原樣送出。 */
+export function applySlashSkill(text: string, skills: SkillEntry[], workspaceDir: string): string {
+  const match = SLASH_PATTERN.exec(text);
+  const skill = match && skills.find((s) => s.name === match[1]);
+  if (!match || !skill) return text;
+  const rest = text.slice(match[0].length).trim();
+  return [rest, `<skill name="${skill.name}">\n使用者指定這次要用這個 skill，照它的說明做。\n${skillText(skill, workspaceDir)}\n</skill>`].filter(Boolean).join('\n\n');
 }

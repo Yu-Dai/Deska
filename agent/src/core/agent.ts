@@ -81,7 +81,7 @@ export class Agent {
   static async create(config: ResolvedConfig): Promise<Agent> {
     mkdirSync(config.sessionsDir, { recursive: true });
     const model = createModel(config.model);
-    const skills = loadSkillIndex(config.skillsDirs);
+    const skills = loadSkillIndex(config.skillsDirs, config.skillsDisabled);
     const registry = new ToolRegistry();
     const builtin = createBuiltinTools({
       readableRoots: config.skillsDirs,

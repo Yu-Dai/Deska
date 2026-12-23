@@ -5,6 +5,7 @@ import { defineConfig } from './src/core/config.ts';
 import { createDeskaModel } from './tools/modelclient.ts';
 import { createSessionPrompt, createToolFilter, externalServers, parseExternalTools } from './tools/exttools.ts';
 import { withScope } from './tools/scope.ts';
+import { createWriteFileTool } from './tools/artifact.ts';
 
 const env = process.env;
 
@@ -57,7 +58,7 @@ const BASE_PROMPT = [
   // 只在要說沒有之前多查一次，平常的問題不會多花步驟；只填一個詞，是因為把好幾個條件綁在一起找最容易落空。
   '讀過的頁面沒有答案時，在回答「知識庫裡沒有」之前先搜尋一次：用 wiki__SearchWiki，terms 只填問題裡最核心的那個名稱（一個詞，例如工具、產品、功能的名字），不要填 kb。搜尋結果列出其他知識庫也有命中時，那些知識庫的頁面也要讀。這樣查過還是沒有，才說沒有。',
   '查到的頁面對同一件事說法不一致時（例如兩個知識庫寫的數值不同），不要自己挑一個當答案：把每一種說法都列出來，各自標明出自哪個知識庫的哪一頁，並明白告訴使用者這裡有出入、需要向知識庫的擁有者確認。',
-  '用繁體中文回答，使用 Markdown。流程或時序適合用圖表達時，用 mermaid 程式碼區塊。',
+  '用繁體中文回答，使用 Markdown。回答裡順帶用一張小圖說明流程或時序時，用 mermaid 程式碼區塊；使用者明確要一張架構圖、流程圖，或要一份可以打開看的成品時，改用下面「可用的 Skill」裡適合的 skill（有列出的話）。',
 ].join('\n');
 
 // 工具輸出超過這個長度時，骨幹會把全文存成檔案、只給模型開頭，模型要再用 read_file 分段讀回來。
@@ -122,6 +123,17 @@ const wikiServer = env.DESKA_WIKI_MCP
   }
   : {};
 
+// skill：針對特定工作的操作說明（標準的 SKILL.md 資料夾）。殼層帶入要掃描的資料夾（Deska 隨附的、使用者自己放的）與停用的名稱。
+// 模型只看得到啟用中 skill 的一行描述，要用時再讀全文；使用者也可以在訊息開頭打「/名稱」指定。
+function stringList(raw: string | undefined, name: string): string[] {
+  if (!raw || !raw.trim()) return [];
+  const list = JSON.parse(raw) as unknown;
+  if (!Array.isArray(list) || list.some((item) => typeof item !== 'string')) throw new Error(`${name} 必須是字串陣列`);
+  return list as string[];
+}
+const skillsDirs = stringList(env.DESKA_SKILLS_DIRS, 'DESKA_SKILLS_DIRS');
+const skillsDisabled = stringList(env.DESKA_SKILLS_OFF, 'DESKA_SKILLS_OFF');
+
 // 使用者在設定頁加入的外部工具（MCP 伺服器）。見 tools/exttools.ts。
 const externalTools = parseExternalTools(env.DESKA_EXTERNAL_TOOLS);
 
@@ -138,11 +150,14 @@ export default defineConfig({
   ].filter(Boolean).join('\n\n'),
 
   sessionsDir: env.DESKA_SESSIONS_DIR ?? './sessions',
-  skillsDirs: [],
+  skillsDirs,
+  skillsDisabled,
 
-  // 問答只需要讀取：讀檔工具只在兩種情況用得到：使用者附了很長的文字檔，或某一筆查詢結果超過上面的門檻。
-  // 不提供寫檔與執行指令。
+  // 讀檔工具用在：使用者附了很長的文字檔、某一筆查詢結果超過上面的門檻、讀 skill 附帶的說明檔。
+  // 寫檔用 Deska 自己的版本（tools/artifact.ts）：只能寫在這場對話自己的資料夾，用來交出成品（一頁 HTML）。
+  // 不提供執行指令：指令不受資料夾限制，所以需要跑腳本的 skill 在 Deska 不能用。
   builtinTools: ['read_file', 'list_dir'],
+  tools: [createWriteFileTool()],
   mcpServers: { ...wikiServer, ...externalServers(externalTools) },
   // 提問範圍：關掉的外部工具（或關掉知識庫時的 wiki 工具）這場對話整組不提供。
   toolFilter: createToolFilter(externalTools),
@@ -158,7 +173,8 @@ export default defineConfig({
     : { enabled: false },
 
   // wiki MCP 是唯讀的，不需要每次詢問。外部工具是使用者自己加入的，一樣不逐次詢問。
-  approval: { mode: 'ask', allow: ['wiki__*', ...externalTools.map((tool) => `${tool.id}__*`)] },
+  // write_file 只能寫在這場對話自己的資料夾，也不逐次詢問。
+  approval: { mode: 'ask', allow: ['wiki__*', 'write_file', ...externalTools.map((tool) => `${tool.id}__*`)] },
 
   // 用量上限跟著步數走，避免步數還沒到就先被用量擋下。
   // modelRetries 設 0：模型沒回應時由殼層接續重試（看得到第幾次），兩層都重試會讓等待時間相乘。

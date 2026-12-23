@@ -11,6 +11,7 @@ import { mediaTypeForFile, parseImageInputs } from './core/images.ts';
 import type { ImageInput } from './core/images.ts';
 import { NothingToResumeError, SessionRunningError } from './core/runner.ts';
 import type { SessionRunner } from './core/runner.ts';
+import { applySlashSkill } from './core/skills.ts';
 import { parseScope, writeScope } from '../tools/scope.ts';
 
 // 這個 server 能讓呼叫者執行指令，所以只接受本機連線。要給其他機器用，請在前面加一層自己的驗證與代理。
@@ -102,7 +103,9 @@ function withAttachments(agent: Agent, runner: SessionRunner, input: UserInput):
       blocks.push(`<attachment name="${file.name}" truncated="只附上開頭 ${limit} 字元，全文共 ${file.text.length} 字元">\n${file.text.slice(0, limit)}\n</attachment>`);
     }
   }
-  return [input.text, ...blocks].filter(Boolean).join('\n\n');
+  // 以「/skill 名稱」開頭的訊息：把那個 skill 的說明附上（見 skills.ts）。
+  const text = applySlashSkill(input.text, agent.skills, runner.store.workspaceDir);
+  return [text, ...blocks].filter(Boolean).join('\n\n');
 }
 
 // 請求有帶 scope（知識庫代號的陣列）時，記下這場對話之後只查哪幾個知識庫；空陣列代表查全部。沒帶就維持原樣。
