@@ -169,11 +169,12 @@ class ShellCore:
         if self.settings.model.is_configured:
             # 先把服務開起來，第一次提問就不用等。失敗不擋啟動，問題會顯示在設定頁。
             threading.Thread(target=self._start_service_quietly, name="deska-service-start", daemon=True).start()
-        elif not self.settings.window.tour_seen:
-            # 第一次啟動：帶著走一遍（連上模型、團隊共享位置、挑知識庫、認識筆記）。看過或略過之後不再自動出現。
-            self.open_tour()
-        else:
+        elif self.settings.window.tour_seen:
             self.open_settings("model")
+        if not self.settings.window.tour_seen:
+            # 第一次啟動：帶著走一遍（連上模型、團隊共享位置、挑知識庫、認識筆記）。看過或略過之後不再自動出現。
+            # 模型已經設定好（例如團隊預設值帶進來的）也一樣要出現：否則第一次開只會縮到系統匣，看起來像閃退。
+            self.open_tour()
         threading.Thread(target=self._watch_catalog, name="deska-catalog-watch", daemon=True).start()
 
     def _watch_catalog(self) -> None:
@@ -1128,10 +1129,14 @@ class ShellCore:
 
     def tour_finish(self, action: str = "") -> dict[str, Any]:
         """導覽結束（走完或略過）：記下看過了，之後不再自動出現。action 是結束後要順便開的東西。"""
-        if not self.settings.window.tour_seen:
+        first_time = not self.settings.window.tour_seen
+        if first_time:
             self.settings = settings_module.apply_update(self.settings, {"window": {"tour_seen": True}})
             settings_module.save(paths.settings_file(), self.settings)
         self.ui.hide(WINDOW_TOUR)
+        if first_time and not action:
+            # 第一次的導覽結束（走完或略過）時沒有選接下來要做什麼：留在設定頁，不要所有視窗都消失只剩系統匣。
+            action = "settings"
         if action == "ask":
             self.show_input()
         elif action == "note":

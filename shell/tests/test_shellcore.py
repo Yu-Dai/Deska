@@ -106,10 +106,10 @@ def test_first_run_opens_the_tour_then_model_settings(shell):
     assert WINDOW_TOUR in ui.visible and WINDOW_SETTINGS not in ui.visible
     state = api.tour_state()
     assert state["ok"] and state["seen"] is False and state["model"]["hasKey"] is False
-    # 全部略過：直接關掉，記下看過了，不順便開別的視窗
+    # 第一次的導覽全部略過：記下看過了，留在設定頁，不會所有視窗都消失只剩系統匣（看起來像閃退）
     assert (state["model"]["apiFormat"], state["model"]["apiKeyHeader"]) == ("openai", "")
     assert api.tour_finish("") == {"ok": True}
-    assert WINDOW_TOUR not in ui.visible and ui.visible == set()
+    assert ui.visible == {WINDOW_SETTINGS}
     assert load(paths.settings_file()).window.tour_seen is True
     core.shutdown()
 
@@ -127,6 +127,29 @@ def test_first_run_opens_the_tour_then_model_settings(shell):
         # 完成頁的卡片：關掉導覽，順便開對應的地方
         api.tour_finish("support")
         assert WINDOW_TOUR not in ui.visible and api.get_state()["initialTab"] == "about"
+        # 不是第一次的導覽略過：只關掉導覽，不另外開視窗
+        ui.hide(WINDOW_SETTINGS)
+        api.open_tour()
+        api.tour_finish("")
+        assert ui.visible == set()
+    finally:
+        core.shutdown()
+
+
+def test_first_run_with_a_model_already_set_still_opens_the_tour(shell):
+    """模型已經設定好（例如設定是帶進來的）的第一次啟動：一樣開導覽，不會什麼視窗都沒有。"""
+    core, ui, api, configure = shell
+    configure(lambda body, index: {"text": "好"})
+    ui.visible.clear()
+    core.start()
+    assert WINDOW_TOUR in ui.visible and api.tour_state()["model"]["hasKey"] is True
+    api.tour_finish("ask")
+    core.shutdown()
+    ui = FakeUi()
+    core = ShellCore(ui)
+    try:
+        core.start()
+        assert ui.visible == set(), "看過導覽、模型也設定好了：之後啟動才是安靜地待在系統匣"
     finally:
         core.shutdown()
 
