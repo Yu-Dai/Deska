@@ -1,10 +1,10 @@
 /*
  * 提問範圍：這場對話要查哪些地方。對話視窗與熱鍵輸入框共用。
  *   const scope = DeskaScope.create({ button, panel, withLast, onChange, onToggle });
- *   scope.get()  → 一串文字；空陣列代表全部都查、外部工具全部可用。
- *                  內容是知識庫代號，加上兩種記號：'!kb' 這場對話不查知識庫、'!tool:代號' 這場對話不用這個外部工具。
+ *   scope.get()  → 一串文字；空陣列代表全部都查、MCP 全部可用。
+ *                  內容是知識庫代號，加上兩種記號：'!kb' 這場對話不查知識庫、'!tool:代號' 這場對話不用這個 MCP。
  * 知識庫的選項是設定頁開著、沒有問題的知識庫，全部勾選等於「全部」。
- * 有加入外部工具（設定頁的「外部工具」）時多一組：每個工具預設開著，可以個別關掉；也可以關掉知識庫只用外部工具。
+ * 有加入 MCP（設定頁的「MCP」）時多一組：每個工具預設開著，可以個別關掉；也可以關掉知識庫只用 MCP。
  * 鍵盤：方向鍵移動、空白鍵勾選、數字鍵 1–9 直接勾選那一列、Esc 收起。
  */
 (function () {
@@ -26,8 +26,8 @@
     let choices = [];
     let last = [];
     let picked = new Set();     // 空的代表全部
-    let tools = [];             // 外部工具：{ id, title, purpose }
-    let toolsOff = new Set();   // 這場對話關掉的外部工具
+    let tools = [];             // MCP：{ id, title, purpose }
+    let toolsOff = new Set();   // 這場對話關掉的 MCP
     let noKb = false;           // 這場對話不查知識庫
     let loaded = false;
     let pending = null;         // 清單讀回來之前被要求套用的範圍
@@ -59,7 +59,7 @@
       noKb = known.includes(NO_KB) && tools.length > 0;
       picked = new Set(noKb ? [] : known.filter((item) => !item.startsWith('!') && choices.some((choice) => choice.name === item)));
       toolsOff = new Set(known.filter((item) => item.startsWith(TOOL_OFF)).map((item) => item.slice(TOOL_OFF.length)).filter((id) => tools.some((tool) => tool.id === id)));
-      // 知識庫關掉了，外部工具也全關：沒有地方可以查，把知識庫開回來。
+      // 知識庫關掉了，MCP 也全關：沒有地方可以查，把知識庫開回來。
       if (noKb && toolsOn().length === 0) noKb = false;
     }
 
@@ -69,11 +69,11 @@
       button.classList.toggle('is-scoped', entries().length > 0);
       const kbText = noKb ? '' : chosen.length === 0 ? `全部知識庫（${choices.length}）`
         : chosen.length === 1 ? `只問：${titleOf(chosen[0])}` : `只問 ${chosen.length} 個知識庫`;
-      const toolText = on.length === 0 ? '' : on.length === 1 ? on[0].title : `${on.length} 個外部工具`;
+      const toolText = on.length === 0 ? '' : on.length === 1 ? on[0].title : `${on.length} 個 MCP`;
       const text = noKb ? `只用：${toolText}` : [kbText, toolText].filter(Boolean).join('＋');
       button.querySelector('[data-role="scope-text"]').textContent = loaded ? text : '全部知識庫';
       const kbTip = noKb ? '這場對話不查知識庫。' : chosen.length === 0 ? '這場對話會查全部開著的知識庫。點一下可以只挑幾個。' : `這場對話只查：${chosen.map(titleOf).join('、')}。`;
-      button.title = kbTip + (tools.length === 0 ? '' : on.length === 0 ? ' 外部工具都關掉了。' : ` 可以用的外部工具：${on.map((tool) => tool.title).join('、')}。`);
+      button.title = kbTip + (tools.length === 0 ? '' : on.length === 0 ? ' MCP 都關掉了。' : ` 可以用的 MCP：${on.map((tool) => tool.title).join('、')}。`);
     }
 
     function changed() {
@@ -86,13 +86,13 @@
 
     function toggle(name) {
       if (name === NO_KB) {
-        // 不查知識庫：至少要有一個外部工具開著，否則沒有地方可以查。
+        // 不查知識庫：至少要有一個 MCP 開著，否則沒有地方可以查。
         if (!noKb && toolsOn().length === 0) return;
         noKb = !noKb;
       } else if (name.startsWith(TOOL_OFF)) {
         const id = name.slice(TOOL_OFF.length);
         if (toolsOff.has(id)) toolsOff.delete(id); else toolsOff.add(id);
-        // 最後一個外部工具也關掉時，知識庫要開回來。
+        // 最後一個 MCP 也關掉時，知識庫要開回來。
         if (noKb && toolsOn().length === 0) noKb = false;
       } else {
         // 目前是「全部」時，點某一個代表「只要這個」。
@@ -150,17 +150,17 @@
         list.appendChild(row);
       });
       if (tools.length > 0) {
-        // 外部工具：勾著代表這場對話可以用。知識庫那一組是「勾了才只查勾的」，這一組是「預設全勾」，所以分開標示。
-        list.appendChild(node('div', 'scope-group', '外部工具（勾著的這場對話可以用）'));
-        tools.forEach((tool) => list.appendChild(checkRow(TOOL_OFF + tool.id, !toolsOff.has(tool.id), tool.title, tool.purpose || '外部工具', index++)));
-        const only = checkRow(NO_KB, noKb, '這場對話不查知識庫', '只用外部工具', index++);
+        // MCP：勾著代表這場對話可以用。知識庫那一組是「勾了才只查勾的」，這一組是「預設全勾」，所以分開標示。
+        list.appendChild(node('div', 'scope-group', 'MCP（勾著的這場對話可以用）'));
+        tools.forEach((tool) => list.appendChild(checkRow(TOOL_OFF + tool.id, !toolsOff.has(tool.id), tool.title, tool.purpose || 'MCP', index++)));
+        const only = checkRow(NO_KB, noKb, '這場對話不查知識庫', '只用 MCP', index++);
         if (!noKb && toolsOn().length === 0) only.setAttribute('aria-disabled', 'true');
         list.appendChild(only);
       }
       panel.appendChild(list);
       panel.appendChild(node('p', 'scope-hint', entries().length === 0
-        ? (tools.length > 0 ? '現在是全部都查，外部工具也都可以用。勾選知識庫之後，這場對話只會查勾選的知識庫。' : '現在是全部都查。勾選之後，這場對話只會查勾選的知識庫。')
-        : '只影響這場對話；開新對話會回到全部。要長期關掉某個知識庫或外部工具，到設定頁把它的開關關掉。'));
+        ? (tools.length > 0 ? '現在是全部都查，MCP 也都可以用。勾選知識庫之後，這場對話只會查勾選的知識庫。' : '現在是全部都查。勾選之後，這場對話只會查勾選的知識庫。')
+        : '只影響這場對話；開新對話會回到全部。要長期關掉某個知識庫或 MCP，到設定頁把它的開關關掉。'));
       if (focusedName) {
         const again = panel.querySelector(`.scope-row[data-name="${CSS.escape(focusedName)}"]`);
         if (again) again.focus();
@@ -174,7 +174,7 @@
       tools = result.tools || [];
       last = result.last || [];
       loaded = true;
-      // 範圍裡已經不存在（被關掉或移除）的知識庫與外部工具拿掉。
+      // 範圍裡已經不存在（被關掉或移除）的知識庫與 MCP 拿掉。
       apply(pending || current);
       pending = null;
       draw();
@@ -221,9 +221,9 @@
 
     return {
       get: entries,
-      // 設定頁開著的外部工具（{ id, title, purpose }），畫面要把工具代號換成名稱時用。
+      // 設定頁開著的 MCP（{ id, title, purpose }），畫面要把工具代號換成名稱時用。
       tools: () => tools,
-      // 清單還沒讀回來時先記著，讀回來再套用（那時才知道有哪些知識庫與外部工具）。
+      // 清單還沒讀回來時先記著，讀回來再套用（那時才知道有哪些知識庫與 MCP）。
       set(list) { if (loaded) { apply(list); draw(); } else pending = Array.isArray(list) ? list : []; label(); },
       reset() { pending = null; apply([]); if (loaded) draw(); label(); },
       open, isOpen: () => !panel.hidden, reload,

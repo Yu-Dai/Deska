@@ -1,6 +1,6 @@
-// 外部工具：使用者在設定頁加入的 MCP 伺服器（例如公司的 Jira 查詢）。
+// MCP：使用者在設定頁加入的伺服器（例如公司的 Jira 查詢）。
 // 清單由殼層在啟動服務時用環境變數 DESKA_EXTERNAL_TOOLS 帶入（JSON，含金鑰，所以不寫成檔案）。
-// 每場對話可以在提問範圍裡關掉其中幾個，或關掉知識庫只用外部工具：關掉的那一組工具這場對話完全不提供給模型。
+// 每場對話可以在提問範圍裡關掉其中幾個，或關掉知識庫只用 MCP：關掉的那一組工具這場對話完全不提供給模型。
 import type { McpServerConfig, SessionPrompt, ToolFilter } from '../src/core/config.ts';
 import { isSubagentDir, readSessionScope } from './scope.ts';
 
@@ -18,8 +18,8 @@ export function parseExternalTools(raw: string | undefined): ExternalTool[] {
   if (!Array.isArray(list)) throw new Error('DESKA_EXTERNAL_TOOLS 必須是陣列');
   return list.map((item, index) => {
     const entry = item as Partial<ExternalTool>;
-    if (typeof entry.id !== 'string' || !ID_PATTERN.test(entry.id) || entry.id === WIKI_SERVER) throw new Error(`第 ${index + 1} 個外部工具的代號不合法：${JSON.stringify(entry.id)}`);
-    if (typeof entry.url !== 'string' || !/^https?:\/\//i.test(entry.url)) throw new Error(`外部工具 ${entry.id} 的網址不合法`);
+    if (typeof entry.id !== 'string' || !ID_PATTERN.test(entry.id) || entry.id === WIKI_SERVER) throw new Error(`第 ${index + 1} 個 MCP 的代號不合法：${JSON.stringify(entry.id)}`);
+    if (typeof entry.url !== 'string' || !/^https?:\/\//i.test(entry.url)) throw new Error(`MCP ${entry.id} 的網址不合法`);
     return {
       id: entry.id, url: entry.url, type: entry.type === 'sse' ? 'sse' : 'http',
       title: typeof entry.title === 'string' && entry.title.trim() ? entry.title.trim() : entry.id,
@@ -42,13 +42,13 @@ export function createToolFilter(tools: ExternalTool[]): ToolFilter {
     const server = serverOf(toolName);
     if (server === WIKI_SERVER) return !readSessionScope(sessionDir).noKnowledgeBases;
     if (!ids.has(server)) return true;
-    // 外部工具只給主對話用：subagent 是用來讀知識庫的。
+    // MCP 只給主對話用：subagent 是用來讀知識庫的。
     if (isSubagentDir(sessionDir)) return false;
     return !readSessionScope(sessionDir).toolsOff.includes(server);
   };
 }
 
-/** 附在系統提示最後面：這場對話有哪些外部工具、知識庫有沒有被關掉。 */
+/** 附在系統提示最後面：這場對話有哪些 MCP、知識庫有沒有被關掉。 */
 export function createSessionPrompt(tools: ExternalTool[]): SessionPrompt {
   return ({ sessionDir, toolNames }) => {
     if (isSubagentDir(sessionDir)) return '';
@@ -57,16 +57,16 @@ export function createSessionPrompt(tools: ExternalTool[]): SessionPrompt {
     const parts: string[] = [];
     if (usable.length > 0) {
       parts.push([
-        '## 外部工具',
-        '除了知識庫，這場對話還可以用下面的外部工具（工具名稱以「代號__」開頭）。要不要用由你判斷：問題和它的用途有關就用，可以和知識庫一起查，不必先查完知識庫才用。',
+        '## MCP',
+        '除了知識庫，這場對話還可以用下面的 MCP（工具名稱以「代號__」開頭）。要不要用由你判斷：問題和它的用途有關就用，可以和知識庫一起查，不必先查完知識庫才用。',
         ...usable.map((tool) => `- ${tool.id}（${tool.title}）${tool.purpose ? `：${tool.purpose}` : ''}`),
-        '用外部工具查到的內容，在句尾註明是從哪個外部工具查到的（寫它的名稱），不要寫成知識庫的頁面。',
-        '外部工具回傳的網址（例如議題或文件的連結）要原樣寫成 [文字](網址) 帶進回答，一個字都不能改，也不能省略：使用者要靠它點過去看原文。',
-        '外部工具沒有查到時明說沒有查到，不要自己編。',
+        '用 MCP 查到的內容，在句尾註明是從哪個 MCP 查到的（寫它的名稱），不要寫成知識庫的頁面。',
+        'MCP 回傳的網址（例如議題或文件的連結）要原樣寫成 [文字](網址) 帶進回答，一個字都不能改，也不能省略：使用者要靠它點過去看原文。',
+        'MCP 沒有查到時明說沒有查到，不要自己編。',
       ].join('\n'));
     }
     if (!servers.has(WIKI_SERVER) && readSessionScope(sessionDir).noKnowledgeBases) {
-      parts.push('## 這場對話不查知識庫\n使用者關掉了這場對話的知識庫：wiki 工具不能用，前面「回答前先查知識庫」的要求和「知識庫目錄」都不適用，不要引用目錄裡的頁面。只用上面的外部工具回答。');
+      parts.push('## 這場對話不查知識庫\n使用者關掉了這場對話的知識庫：wiki 工具不能用，前面「回答前先查知識庫」的要求和「知識庫目錄」都不適用，不要引用目錄裡的頁面。只用上面的 MCP 回答。');
     }
     return parts.join('\n\n');
   };

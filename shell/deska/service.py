@@ -56,7 +56,7 @@ def build_env(settings: Settings, token: str, with_catalog: bool = True) -> dict
         env["DESKA_WIKI_CONFIG"] = str(paths.wiki_config_file())
     else:
         env.pop("DESKA_WIKI_MCP", None)
-    # 使用者加入的外部工具（MCP 伺服器）。含金鑰，和模型的金鑰一樣只放在子行程的環境裡。
+    # 使用者加入的 MCP 伺服器。含金鑰，和模型的金鑰一樣只放在子行程的環境裡。
     env["DESKA_EXTERNAL_TOOLS"] = exttools.env_value(exttools.load())
     # skill：要掃描的資料夾（使用者自己的、隨附的）與停用的名稱。
     env.update(skills.env_values())
@@ -83,7 +83,7 @@ def new_token() -> str:
 
 
 def build_notes_env(settings: Settings, token: str, notes_dir: str) -> dict[str, str]:
-    """筆記助理的環境變數：同一組模型設定，加上筆記資料夾。不帶知識庫、外部工具、skill 與使用者給問答的額外指示。"""
+    """筆記助理的環境變數：同一組模型設定，加上筆記資料夾。不帶知識庫、MCP、skill 與使用者給問答的額外指示。"""
     env = build_env(settings, token, with_catalog=False)
     for name in ("DESKA_WIKI_MCP", "DESKA_WIKI_CONFIG", "DESKA_CUSTOM_PROMPT", "DESKA_EXTERNAL_TOOLS", "DESKA_SKILLS_DIRS", "DESKA_SKILLS_OFF"):
         env.pop(name, None)
@@ -168,11 +168,11 @@ class AgentService:
 
     @staticmethod
     def _describe_failure(server: str, message: str) -> str:
-        """服務回報某個 MCP 伺服器連不上。wiki 是內附的知識庫服務，其餘是使用者加入的外部工具。"""
+        """服務回報某個 MCP 伺服器連不上。wiki 是內附的知識庫服務，其餘是使用者加入的 MCP。"""
         if server == "wiki":
             return f"知識庫服務（{server}）連線失敗：{message}"
         title = next((tool.title for tool in exttools.load() if tool.id == server), server)
-        return f"外部工具「{title}」連不上，這次啟動沒有掛上它。到設定頁的「外部工具」按測試連線看原因。（{message}）"
+        return f"MCP「{title}」連不上，這次啟動沒有掛上它。到設定頁的「MCP」按測試連線看原因。（{message}）"
 
     def stop(self) -> None:
         with self._lock:

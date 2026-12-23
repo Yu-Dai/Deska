@@ -69,7 +69,7 @@
 - `src/server.ts`：`POST /sessions` 與 `POST /sessions/:id/messages` 多接受 `scope`（知識庫代號的陣列）。沒帶就維持原本的範圍，空陣列代表查全部。
 - 新增 `test/scope.test.ts`；`test/fixtures/echo-mcp.mjs` 多一個回傳收到參數的工具。
 
-## 外部工具（使用者加入的 MCP 伺服器）
+## 使用者加入的 MCP 伺服器
 
 - `src/core/config.ts`、`src/core/agent.ts`、`src/core/runner.ts`、`src/core/subagents.ts`：設定多兩個欄位。
   `toolFilter(toolName, { sessionDir })` 決定這場對話要不要把某個工具交給模型（每一輪問一次，回 false 的工具連定義都不送）；
@@ -79,8 +79,8 @@
   多個 server 改成同時連線（註冊順序仍照設定）。原本一個一個連、沒有時限，一個連不上的網址會拖住整個服務的啟動。
   連線失敗的訊息帶上底層原因（例如憑證不被信任、找不到主機），原本只有「fetch failed」。
 - `tools/exttools.ts`：讀環境變數 `DESKA_EXTERNAL_TOOLS`（殼層給的 JSON：代號、名稱、網址、標頭、用途），轉成 `mcpServers`、`toolFilter`、`sessionPrompt`。
-  金鑰只在環境變數裡，不寫進任何檔案。外部工具只交給主對話，不交給 subagent。
-- `tools/scope.ts`：`scope.json` 多記 `noKnowledgeBases`（這場對話不查知識庫，wiki 工具整組不提供）與 `toolsOff`（這場對話關掉的外部工具）。
+  金鑰只在環境變數裡，不寫進任何檔案。MCP 只交給主對話，不交給 subagent。
+- `tools/scope.ts`：`scope.json` 多記 `noKnowledgeBases`（這場對話不查知識庫，wiki 工具整組不提供）與 `toolsOff`（這場對話關掉的 MCP）。
   送進來的範圍用記號表示：`!kb`、`!tool:代號`。
 - `tools/mcpprobe.ts`：設定頁「測試連線」用。從標準輸入讀一筆伺服器設定，連一次、列出工具，印一行 JSON。
 - 新增 `test/exttools.test.ts` 與 `test/fixtures/http-mcp.mjs`（網址型的測試伺服器）。

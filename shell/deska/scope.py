@@ -1,7 +1,7 @@
 """提問範圍：這場對話要查哪些地方。
 
-範圍是一串文字：知識庫代號，加上兩種記號——「!kb」這場對話不查知識庫（只用外部工具）、「!tool:代號」這場對話不用這個外部工具。
-空的清單代表全部都查、外部工具全部可用。實際的限制在 Agent 服務那一層做（範圍外的知識庫當作不存在，關掉的工具不提供給模型），
+範圍是一串文字：知識庫代號，加上兩種記號——「!kb」這場對話不查知識庫（只用 MCP）、「!tool:代號」這場對話不用這個 MCP。
+空的清單代表全部都查、MCP 全部可用。實際的限制在 Agent 服務那一層做（範圍外的知識庫當作不存在，關掉的工具不提供給模型），
 這裡只負責三件事：整理畫面送來的清單、記住上次用過的範圍、讀出一段對話目前的範圍給畫面顯示。
 """
 from __future__ import annotations
@@ -36,15 +36,15 @@ def tools_off(entries: list[str]) -> list[str]:
 
 
 def keep_known(entries: list[str], kb_names: set[str], tool_ids: set[str]) -> list[str]:
-    """拿掉已經不存在的知識庫與外部工具。"""
+    """拿掉已經不存在的知識庫與 MCP。"""
     kept = [item for item in entries if item in kb_names or item == NO_KB_MARK
             or (item.startswith(TOOL_OFF_PREFIX) and item[len(TOOL_OFF_PREFIX):] in tool_ids)]
-    # 沒有外部工具可以用時，「不查知識庫」沒有意義。
+    # 沒有 MCP 可以用時，「不查知識庫」沒有意義。
     return [item for item in kept if item != NO_KB_MARK] if not tool_ids else kept
 
 
 def nothing_left(entries: list[str], tool_ids: set[str]) -> bool:
-    """知識庫關掉了，外部工具也全部關掉（或根本沒有）：這場對話沒有任何地方可以查。"""
+    """知識庫關掉了，MCP 也全部關掉（或根本沒有）：這場對話沒有任何地方可以查。"""
     return NO_KB_MARK in entries and not (tool_ids - set(tools_off(entries)))
 
 

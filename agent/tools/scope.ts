@@ -1,12 +1,12 @@
 // 「這場對話要查哪些地方」。範圍記在 session 資料夾的 scope.json，由殼層在送出問題時帶進來（見 src/server.ts）。
 // 請求裡的範圍是一串文字：知識庫代號，加上兩種記號——
-//   !kb          這場對話不查知識庫（只用外部工具）
-//   !tool:<代號>  這場對話不用這個外部工具
-// 空的清單代表全部都查、外部工具全部可用。
+//   !kb          這場對話不查知識庫（只用 MCP）
+//   !tool:<代號>  這場對話不用這個 MCP
+// 空的清單代表全部都查、MCP 全部可用。
 //
 // 知識庫的範圍：每次呼叫 wiki 工具前補進參數的 _scope 欄位，wiki MCP 依它把範圍外的知識庫當作不存在。
 // 這個欄位不在工具的參數定義裡，模型看不到也改不了，所以範圍不是靠提示詞要求模型遵守。
-// 關掉的外部工具（以及不查知識庫時的 wiki 工具）則是整組不提供給模型，見 tools/exttools.ts。
+// 關掉的 MCP（以及不查知識庫時的 wiki 工具）則是整組不提供給模型，見 tools/exttools.ts。
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 

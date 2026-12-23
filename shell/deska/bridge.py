@@ -154,24 +154,24 @@ class Api:
     def kb_list(self) -> dict[str, Any]:
         return self._core.kb_list()
 
-    # 外部工具（使用者加入的 MCP 伺服器）
+    # 使用者加入的 MCP 伺服器
     def ext_list(self) -> dict[str, Any]:
-        return self._safe("ext_list", lambda: self._core.ext_list(), {"ok": False, "message": "讀取外部工具清單時發生錯誤", "tools": []})
+        return self._safe("ext_list", lambda: self._core.ext_list(), {"ok": False, "message": "讀取 MCP 清單時發生錯誤", "tools": []})
 
     def ext_parse(self, text: str) -> dict[str, Any]:
         return self._safe("ext_parse", lambda: self._core.ext_parse(text), {"ok": False, "message": "讀取這段設定時發生錯誤"})
 
     def ext_save(self, entry: dict[str, Any]) -> dict[str, Any]:
-        return self._safe("ext_save", lambda: self._core.ext_save(entry), {"ok": False, "message": "儲存外部工具時發生錯誤"})
+        return self._safe("ext_save", lambda: self._core.ext_save(entry), {"ok": False, "message": "儲存 MCP 時發生錯誤"})
 
     def ext_test(self, entry: dict[str, Any]) -> dict[str, Any]:
         return self._safe("ext_test", lambda: self._core.ext_test(entry), {"ok": False, "message": "測試連線時發生錯誤", "tools": []})
 
     def ext_toggle(self, tool_id: str, enabled: bool) -> dict[str, Any]:
-        return self._safe("ext_toggle", lambda: self._core.ext_toggle(tool_id, enabled), {"ok": False, "message": "切換外部工具時發生錯誤"})
+        return self._safe("ext_toggle", lambda: self._core.ext_toggle(tool_id, enabled), {"ok": False, "message": "切換 MCP 時發生錯誤"})
 
     def ext_remove(self, tool_id: str) -> dict[str, Any]:
-        return self._safe("ext_remove", lambda: self._core.ext_remove(tool_id), {"ok": False, "message": "移除外部工具時發生錯誤"})
+        return self._safe("ext_remove", lambda: self._core.ext_remove(tool_id), {"ok": False, "message": "移除 MCP 時發生錯誤"})
 
     # Skill 與成品
     def skill_list(self) -> dict[str, Any]:

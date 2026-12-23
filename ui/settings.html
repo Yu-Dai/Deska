@@ -131,7 +131,7 @@ body{overflow-y:auto}
   <div>
     <div class="tabs" role="tablist" id="tabs">
       <button role="tab" aria-selected="true" data-panel="tab-kb" id="tabbtn-kb">知識庫</button>
-      <button role="tab" aria-selected="false" data-panel="tab-tools" id="tabbtn-tools">外部工具</button>
+      <button role="tab" aria-selected="false" data-panel="tab-tools" id="tabbtn-tools">MCP</button>
       <button role="tab" aria-selected="false" data-panel="tab-skills" id="tabbtn-skills">Skill</button>
       <button role="tab" aria-selected="false" data-panel="tab-model" id="tabbtn-model">模型</button>
       <button role="tab" aria-selected="false" data-panel="tab-notes" id="tabbtn-notes">筆記</button>
@@ -206,16 +206,16 @@ body{overflow-y:auto}
     </div>
 
     <div id="tab-tools" class="section" hidden>
-      <div class="stack"><p class="hint">外部工具是其他系統開放給 AI 查詢的入口（MCP 伺服器），例如公司的 Jira 查詢。加入之後，提問時除了知識庫，AI 也可以用它們查；要不要用由 AI 依問題判斷。每場對話可以在「提問範圍」裡個別關掉。</p></div>
+      <div class="stack"><p class="hint">MCP 是其他系統開放給 AI 查詢的入口，例如公司的 Jira 查詢。加入之後，提問時除了知識庫，AI 也可以用它們查；要不要用由 AI 依問題判斷。每場對話可以在「提問範圍」裡個別關掉。</p></div>
       <div class="panel">
-        <div class="panel-head"><h3>外部工具</h3><span class="faint" id="ext-count"></span><button type="button" class="btn btn-primary btn-sm" id="ext-add-open"><svg class="icon"><use href="#i-plus"/></svg>加入</button></div>
+        <div class="panel-head"><h3>MCP</h3><span class="faint" id="ext-count"></span><button type="button" class="btn btn-primary btn-sm" id="ext-add-open"><svg class="icon"><use href="#i-plus"/></svg>加入</button></div>
         <ul class="kb-list" id="ext-list"></ul>
-        <div class="empty" id="ext-empty" hidden><svg class="icon"><use href="#i-link"/></svg><b>還沒有加入外部工具</b><span class="muted">按「加入」，把文件上的 MCP 設定貼進來，或自己填網址與金鑰。</span></div>
+        <div class="empty" id="ext-empty" hidden><svg class="icon"><use href="#i-link"/></svg><b>還沒有加入 MCP</b><span class="muted">按「加入」，把文件上的 MCP 設定貼進來，或自己填網址與金鑰。</span></div>
       </div>
       <p class="hint">開關決定要不要掛上這個工具。加入、修改或切換之後，問答服務會在背景重新啟動，幾秒後生效；進行中的回答會接續，不會中斷。</p>
 
       <div class="panel" id="ext-form" hidden>
-        <div class="panel-head"><h3 id="ext-form-title">加入外部工具</h3><button type="button" class="btn btn-ghost btn-icon btn-sm" id="ext-form-close" aria-label="收起"><svg class="icon"><use href="#i-x"/></svg></button></div>
+        <div class="panel-head"><h3 id="ext-form-title">加入 MCP</h3><button type="button" class="btn btn-ghost btn-icon btn-sm" id="ext-form-close" aria-label="收起"><svg class="icon"><use href="#i-x"/></svg></button></div>
         <div class="panel-body stack">
           <div class="field" id="ext-paste-field">
             <label class="label" for="ext-paste">貼上設定（有的話）</label>

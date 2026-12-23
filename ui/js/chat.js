@@ -373,7 +373,7 @@
     }
     const calls = event.toolCalls || [];
     const making = calls.length > 0 && calls.every((call) => call.name === 'write_file' || call.name === 'load_skill');
-    setPending(calls.length === 0 ? null : making ? '正在製作成品' : calls.every((call) => externalOf(call.name)) ? '正在查詢外部工具' : '正在查詢知識庫');
+    setPending(calls.length === 0 ? null : making ? '正在製作成品' : calls.every((call) => externalOf(call.name)) ? '正在查詢 MCP' : '正在查詢知識庫');
   }
 
   // ---- 這一輪讀過的頁面：列在回答下面，附入庫日期，太久以前的標示出來 ----
@@ -388,10 +388,10 @@
     }
   }
 
-  // 這一輪用過的外部工具：列在回答下面，讓人知道這段答案不只來自知識庫。
+  // 這一輪用過的 MCP：列在回答下面，讓人知道這段答案不只來自知識庫。
   function showExternalUsed(block, used) {
     const box = node('div', 'msg-sources');
-    box.appendChild(node('span', 'msg-sources-label', '用了外部工具'));
+    box.appendChild(node('span', 'msg-sources-label', '用了 MCP'));
     for (const [title, tools] of used) box.appendChild(node('span', 'msg-source', `${title}：${[...tools].join('、')}`));
     block.insertBefore(box, block.querySelector('.msg-actions'));
   }
@@ -518,7 +518,7 @@
 
   const SUB_END_TEXT = { max_steps: '步數用完，沒有做完', timeout: '超過時間上限', token_budget: '用量達到上限', error: '模型端發生錯誤', interrupted: '已停止' };
 
-  // 外部工具（使用者加入的 MCP 伺服器）的工具名稱是「代號__工具」。wiki 是內附的知識庫，不算。
+  // 使用者加入的 MCP 伺服器的工具名稱是「代號__工具」。wiki 是內附的知識庫，不算。
   function externalOf(name) {
     const at = String(name || '').indexOf('__');
     if (at <= 0 || name.slice(0, at) === 'wiki') return null;

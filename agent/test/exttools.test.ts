@@ -16,7 +16,7 @@ const ECHO_MCP = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'echo
 const TOKEN = 'ext-test-token';
 const JIRA = { id: 'jira', title: 'Jira', url: 'https://example.invalid/mcp', type: 'http' as const, headers: {}, purpose: '查問題單' };
 
-test('外部工具：清單格式不對要報錯，不能默默略過', () => {
+test('MCP：清單格式不對要報錯，不能默默略過', () => {
   assert.deepEqual(parseExternalTools(undefined), []);
   assert.deepEqual(parseExternalTools('  '), []);
   const [tool] = parseExternalTools(JSON.stringify([{ id: 'jira-ai-hub', url: 'https://example.invalid/mcp', type: 'streamableHttp', headers: { Authorization: 'Bearer x' } }]));
@@ -28,7 +28,7 @@ test('外部工具：清單格式不對要報錯，不能默默略過', () => {
   assert.throws(() => parseExternalTools(JSON.stringify([{ id: 'ok', url: 'ftp://x/y' }])), /網址不合法/);
 });
 
-test('範圍的記號：!kb 不查知識庫、!tool: 關掉外部工具；subagent 跟著主對話但不能用外部工具', () => {
+test('範圍的記號：!kb 不查知識庫、!tool: 關掉 MCP；subagent 跟著主對話但不能用 MCP', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ext-'));
   try {
     assert.deepEqual(splitScope(['kb-a', '!tool:jira', '!kb']), { knowledgeBases: [], noKnowledgeBases: true, toolsOff: ['jira'] });
@@ -38,11 +38,11 @@ test('範圍的記號：!kb 不查知識庫、!tool: 關掉外部工具；subage
     const visible = (where: string) => all.filter((name) => filter(name, { sessionDir: where }));
 
     assert.deepEqual(visible(dir), all, '沒有設定範圍時全部可用');
-    assert.match(prompt({ sessionDir: dir, toolNames: visible(dir) }), /## 外部工具[\s\S]*- jira（Jira）：查問題單[\s\S]*網址[\s\S]*一個字都不能改/);
+    assert.match(prompt({ sessionDir: dir, toolNames: visible(dir) }), /## MCP[\s\S]*- jira（Jira）：查問題單[\s\S]*網址[\s\S]*一個字都不能改/);
 
     writeScope(dir, ['kb-a', '!tool:jira']);
     assert.deepEqual(visible(dir), ['wiki__ReadWiki', 'read_file', 'delegate']);
-    assert.equal(prompt({ sessionDir: dir, toolNames: visible(dir) }), '', '關掉的外部工具不出現在提示裡');
+    assert.equal(prompt({ sessionDir: dir, toolNames: visible(dir) }), '', '關掉的 MCP 不出現在提示裡');
     assert.deepEqual(withScope('SearchWiki', {}, { sessionDir: dir }), { _scope: ['kb-a'] }, '記號不會被當成知識庫代號送出去');
 
     writeScope(dir, ['!kb']);
@@ -51,7 +51,7 @@ test('範圍的記號：!kb 不查知識庫、!tool: 關掉外部工具；subage
 
     const child = join(dir, 'subagents', 'sub-1');
     mkdirSync(child, { recursive: true });
-    assert.deepEqual(visible(child), ['read_file', 'delegate'], 'subagent：知識庫跟著主對話被關掉，外部工具一律不給');
+    assert.deepEqual(visible(child), ['read_file', 'delegate'], 'subagent：知識庫跟著主對話被關掉，MCP 一律不給');
     assert.equal(prompt({ sessionDir: child, toolNames: visible(child) }), '');
 
     writeScope(dir, []);
@@ -62,7 +62,7 @@ test('範圍的記號：!kb 不查知識庫、!tool: 關掉外部工具；subage
   }
 });
 
-test('外部工具：關掉的那一組不交給模型，模型硬要呼叫也當作不存在；打開後才看得到', async () => {
+test('MCP：關掉的那一組不交給模型，模型硬要呼叫也當作不存在；打開後才看得到', async () => {
   const tools = [{ ...JIRA }];
   const h = await createHarness([
     { toolCalls: [{ name: 'jira__echo', arguments: { text: 'hi' } }] }, { text: '一' },
@@ -82,18 +82,18 @@ test('外部工具：關掉的那一組不交給模型，模型硬要呼叫也�
     const { id } = await (await post('/sessions', { message: '問', scope: ['!tool:jira'] })).json() as { id: string };
     const runner = h.agent.getSession(id)!;
     await runner.whenSettled();
-    assert.equal(offered(0).some((name) => name.startsWith('jira__')), false, '關掉的外部工具不交給模型');
+    assert.equal(offered(0).some((name) => name.startsWith('jira__')), false, '關掉的 MCP 不交給模型');
     assert.equal(offered(0).includes('wiki__echo'), true);
-    assert.equal(system(0).includes('## 外部工具'), false);
+    assert.equal(system(0).includes('## MCP'), false);
     const refused = runner.store.events.find((e) => e.type === 'tool.result') as { ok?: boolean; output?: string; error?: string };
     assert.match(JSON.stringify(refused), /jira__echo/);
     assert.doesNotMatch(JSON.stringify(refused), /"output":"hi"/, '被關掉的工具不能真的執行');
 
-    await post(`/sessions/${id}/messages`, { text: '改成只用外部工具', scope: ['!kb'] });
+    await post(`/sessions/${id}/messages`, { text: '改成只用 MCP', scope: ['!kb'] });
     await runner.whenSettled();
     assert.equal(offered(2).includes('jira__echo'), true);
     assert.equal(offered(2).some((name) => name.startsWith('wiki__')), false, '不查知識庫時 wiki 工具整組不提供');
-    assert.match(system(2), /## 外部工具/);
+    assert.match(system(2), /## MCP/);
     assert.match(system(2), /## 這場對話不查知識庫/);
     const results = runner.store.events.filter((e) => e.type === 'tool.result');
     assert.match(JSON.stringify(results.at(-1)), /hi/);

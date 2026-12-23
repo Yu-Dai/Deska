@@ -43,7 +43,7 @@ def node_exe() -> str | None:
 
 def node_flags() -> list[str]:
     """啟動 node 時一律帶的選項。--use-system-ca：信任 Windows 憑證庫裡的憑證，
-    公司內部網站（自家簽的憑證）才連得上，例如使用者加入的外部工具。Node 22.15 起支援。"""
+    公司內部網站（自家簽的憑證）才連得上，例如使用者加入的 MCP。Node 22.15 起支援。"""
     return ["--use-system-ca"]
 
 

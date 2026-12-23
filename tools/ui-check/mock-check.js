@@ -522,51 +522,51 @@ const server = http.createServer((req, res) => {
   if (JSON.stringify(await i.evaluate(() => window.__lastSubmit.scope)) !== JSON.stringify(['sample-uart'])) problems.push('輸入框送出時沒有帶範圍');
   if (!(await i.locator('#scope-btn').innerText()).includes('全部知識庫')) problems.push('送出後輸入框要回到全部');
   await i.close();
-  // 有外部工具時的提問範圍：多一組外部工具，預設可以用；可以個別關掉，或關掉知識庫只用外部工具
+  // 有 MCP 時的提問範圍：多一組 MCP，預設可以用；可以個別關掉，或關掉知識庫只用 MCP
   const x = await browser.newPage({ viewport: { width: 560, height: 820 } });
   x.on('pageerror', (e) => problems.push(`scope-ext: ${e.message}`));
   await x.goto(base + '/chat.html?mock&ext'); await x.waitForTimeout(600);
   const scopeText = () => x.locator('#scope-btn').innerText();
   const sent = () => x.evaluate(() => JSON.stringify(window.__lastSubmit && window.__lastSubmit.scope));
-  if (!(await scopeText()).includes('全部知識庫（2）＋Jira')) problems.push('有外部工具時按鈕要寫出來：' + await scopeText());
+  if (!(await scopeText()).includes('全部知識庫（2）＋Jira')) problems.push('有 MCP 時按鈕要寫出來：' + await scopeText());
   await x.click('#scope-btn'); await x.waitForTimeout(300);
-  if (await x.locator('#scope-panel .scope-row').count() !== 4) problems.push('範圍清單要有 2 個知識庫、1 個外部工具、1 列「不查知識庫」');
-  if (await x.locator('.scope-row[data-name="!tool:jira"]').getAttribute('aria-checked') !== 'true') problems.push('外部工具預設要勾著');
+  if (await x.locator('#scope-panel .scope-row').count() !== 4) problems.push('範圍清單要有 2 個知識庫、1 個 MCP、1 列「不查知識庫」');
+  if (await x.locator('.scope-row[data-name="!tool:jira"]').getAttribute('aria-checked') !== 'true') problems.push('MCP 預設要勾著');
   await x.screenshot({ path: path.join(out, 'chat-scope-ext.png') });
   await x.click('.scope-row[data-name="!tool:jira"]'); await x.waitForTimeout(150);
-  if ((await scopeText()).includes('Jira') || !(await x.locator('#scope-btn.is-scoped').count())) problems.push('關掉外部工具後按鈕不該再寫它：' + await scopeText());
-  if (await x.locator('.scope-row[data-name="!kb"]').getAttribute('aria-disabled') !== 'true') problems.push('外部工具都關掉時不能再關知識庫');
+  if ((await scopeText()).includes('Jira') || !(await x.locator('#scope-btn.is-scoped').count())) problems.push('關掉 MCP 後按鈕不該再寫它：' + await scopeText());
+  if (await x.locator('.scope-row[data-name="!kb"]').getAttribute('aria-disabled') !== 'true') problems.push('MCP 都關掉時不能再關知識庫');
   await x.click('.scope-row[data-name="!kb"]', { force: true }); await x.waitForTimeout(150);
-  if ((await scopeText()).includes('只用')) problems.push('外部工具都關掉時「不查知識庫」不該生效');
+  if ((await scopeText()).includes('只用')) problems.push('MCP 都關掉時「不查知識庫」不該生效');
   await x.keyboard.press('Escape');
   await x.fill('#message', '關掉 Jira 問'); await x.keyboard.press('Enter'); await x.waitForTimeout(300);
-  if (await sent() !== JSON.stringify(['!tool:jira'])) problems.push('關掉外部工具後送出的範圍不對：' + await sent());
+  if (await sent() !== JSON.stringify(['!tool:jira'])) problems.push('關掉 MCP 後送出的範圍不對：' + await sent());
   await x.waitForTimeout(8000); // 等上一題的示範回答跑完
   await x.click('#scope-btn'); await x.waitForTimeout(300);
   await x.click('.scope-row[data-name="!tool:jira"]'); await x.click('.scope-row[data-name="!kb"]'); await x.waitForTimeout(150);
-  if (!(await scopeText()).includes('只用：Jira')) problems.push('只用外部工具時按鈕要寫「只用：Jira」：' + await scopeText());
+  if (!(await scopeText()).includes('只用：Jira')) problems.push('只用 MCP 時按鈕要寫「只用：Jira」：' + await scopeText());
   await x.screenshot({ path: path.join(out, 'chat-scope-only-ext.png') });
-  // 這時把最後一個外部工具關掉：知識庫要自己開回來，不能變成沒有地方可以查
+  // 這時把最後一個 MCP 關掉：知識庫要自己開回來，不能變成沒有地方可以查
   await x.click('.scope-row[data-name="!tool:jira"]'); await x.waitForTimeout(150);
-  if ((await scopeText()).includes('只用') || !(await scopeText()).includes('全部知識庫')) problems.push('最後一個外部工具關掉時知識庫要開回來：' + await scopeText());
+  if ((await scopeText()).includes('只用') || !(await scopeText()).includes('全部知識庫')) problems.push('最後一個 MCP 關掉時知識庫要開回來：' + await scopeText());
   await x.click('.scope-row[data-name="!tool:jira"]'); await x.click('.scope-row[data-name="!kb"]'); await x.keyboard.press('Escape');
   await x.fill('#message', '只問 Jira'); await x.keyboard.press('Enter');
   await x.waitForTimeout(300);
-  if (await sent() !== JSON.stringify(['!kb'])) problems.push('只用外部工具時送出的範圍不對：' + await sent());
-  // 回答：外部工具的步驟寫名稱，回答下面列出用了哪個外部工具
+  if (await sent() !== JSON.stringify(['!kb'])) problems.push('只用 MCP 時送出的範圍不對：' + await sent());
+  // 回答：MCP 的步驟寫名稱，回答下面列出用了哪個 MCP
   await x.waitForTimeout(1500);
   const stepTexts = await x.locator('.step .step-text').allInnerTexts();
-  if (!stepTexts.some((text) => text.startsWith('查詢 Jira（search_issues）：'))) problems.push('外部工具的步驟要寫工具的名稱與查什麼：' + JSON.stringify(stepTexts.slice(-3)));
+  if (!stepTexts.some((text) => text.startsWith('查詢 Jira（search_issues）：'))) problems.push('MCP 的步驟要寫工具的名稱與查什麼：' + JSON.stringify(stepTexts.slice(-3)));
   const used = await x.locator('.msg-sources').allInnerTexts();
-  if (!used.some((text) => text.includes('用了外部工具') && text.includes('Jira：search_issues'))) problems.push('回答下面要列出用了哪個外部工具：' + JSON.stringify(used));
+  if (!used.some((text) => text.includes('用了 MCP') && text.includes('Jira：search_issues'))) problems.push('回答下面要列出用了哪個 MCP：' + JSON.stringify(used));
   await x.screenshot({ path: path.join(out, 'chat-ext-answer.png') });
   await x.close();
 
-  // 設定頁的「外部工具」分頁：貼上設定帶入欄位、測試連線列出工具、儲存、移除要按兩次
+  // 設定頁的「MCP」分頁：貼上設定帶入欄位、測試連線列出工具、儲存、移除要按兩次
   const e = await browser.newPage({ viewport: { width: 980, height: 900 } });
   e.on('pageerror', (err) => problems.push(`exttools: ${err.message}`));
   await e.goto(base + '/settings.html?mock&tab=tools'); await e.waitForTimeout(700);
-  if (!(await e.locator('#tab-tools').isVisible()) || await e.locator('#ext-list .kb-item').count() !== 1) problems.push('外部工具分頁沒有列出已加入的工具');
+  if (!(await e.locator('#tab-tools').isVisible()) || await e.locator('#ext-list .kb-item').count() !== 1) problems.push('MCP 分頁沒有列出已加入的工具');
   await e.click('#ext-add-open');
   await e.fill('#ext-paste', '{ "mcpServers": { "jira-ai-hub": { "type": "streamableHttp", "url": "https://jira.example.com/mcp", "headers": { "Authorization": "Bearer <YOUR_JIRA_PAT>" } } } }');
   await e.click('#ext-parse'); await e.waitForTimeout(200);

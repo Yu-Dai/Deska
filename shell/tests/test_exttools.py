@@ -1,4 +1,4 @@
-"""外部工具：使用者加入的 MCP 伺服器。貼上設定的辨識、儲存、測試連線，以及從殼層一路到模型的整條路。"""
+"""MCP：使用者加入的 MCP 伺服器。貼上設定的辨識、儲存、測試連線，以及從殼層一路到模型的整條路。"""
 from __future__ import annotations
 
 import json
@@ -111,7 +111,7 @@ def test_saving_keeps_the_token_secret_and_out_of_the_ui():
 def test_scope_marks_round_trip_and_stale_entries_are_dropped():
     entries = ["kb-a", "!tool:jira", "!tool:gone", "old-kb"]
     assert scope.keep_known(entries, {"kb-a"}, {"jira"}) == ["kb-a", "!tool:jira"]
-    assert scope.keep_known(["!kb"], {"kb-a"}, set()) == [], "沒有外部工具時「不查知識庫」沒有意義"
+    assert scope.keep_known(["!kb"], {"kb-a"}, set()) == [], "沒有 MCP 時「不查知識庫」沒有意義"
     assert scope.nothing_left(["!kb", "!tool:jira"], {"jira"}) and not scope.nothing_left(["!kb"], {"jira"}) and not scope.nothing_left(["!tool:jira"], {"jira"})
     scope.remember(["!kb", "!tool:jira"])
     assert scope.last() == ["!kb", "!tool:jira"]
@@ -183,7 +183,7 @@ def test_model_can_use_the_external_tool_and_the_scope_turns_it_off(rig_factory,
     assert rig.service.warnings == []
     first, second = rig.fake.requests[0], rig.fake.requests[1]
     assert {"jira__search", "jira__whoami", "wiki__SearchWiki"} <= set(names_of(first))
-    assert "## 外部工具" in system_of(first) and "- jira（Jira）：查公司的問題單" in system_of(first)
+    assert "## MCP" in system_of(first) and "- jira（Jira）：查公司的問題單" in system_of(first)
     assert "在回答「知識庫裡沒有」之前先搜尋一次" in system_of(first), "說沒有之前要先查過全部知識庫"
     assert next(m for m in second["body"]["messages"] if m["role"] == "tool")["content"] == "Bearer secret", "金鑰要帶到伺服器"
 
@@ -191,10 +191,10 @@ def test_model_can_use_the_external_tool_and_the_scope_turns_it_off(rig_factory,
     rig.coordinator.submit("只查知識庫", session_id=session_id, scope=["!tool:jira"])
     rig.wait()
     off = rig.fake.requests[2]
-    assert not any(name.startswith("jira__") for name in names_of(off)) and "## 外部工具" not in system_of(off)
+    assert not any(name.startswith("jira__") for name in names_of(off)) and "## MCP" not in system_of(off)
     assert scope.of_session(session_id) == ["!tool:jira"]
 
-    # 只用外部工具：wiki 工具整組不提供
+    # 只用 MCP：wiki 工具整組不提供
     rig.coordinator.submit("只查 Jira", session_id=session_id, scope=["!kb"])
     rig.wait()
     only = rig.fake.requests[3]
@@ -204,11 +204,11 @@ def test_model_can_use_the_external_tool_and_the_scope_turns_it_off(rig_factory,
 
 
 def test_unreachable_external_tool_does_not_stop_the_service(rig_factory):  # noqa: F811
-    """外部工具連不上：問答服務照常啟動，警告說清楚是哪一個。"""
+    """MCP 連不上：問答服務照常啟動，警告說清楚是哪一個。"""
     tools, _ = exttools.apply([], {"title": "公司 Jira", "url": "http://127.0.0.1:1/mcp"})
     exttools.save(tools)
     rig = rig_factory(lambda body, index: {"text": "好"})
     rig.coordinator.submit("哈囉")
     rig.wait()
-    assert len(rig.service.warnings) == 1 and "外部工具「公司 Jira」連不上" in rig.service.warnings[0]
+    assert len(rig.service.warnings) == 1 and "MCP「公司 Jira」連不上" in rig.service.warnings[0]
     assert not any(tool["function"]["name"].startswith("jira__") for tool in rig.fake.requests[0]["body"]["tools"])

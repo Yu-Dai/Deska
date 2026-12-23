@@ -134,7 +134,7 @@ function stringList(raw: string | undefined, name: string): string[] {
 const skillsDirs = stringList(env.DESKA_SKILLS_DIRS, 'DESKA_SKILLS_DIRS');
 const skillsDisabled = stringList(env.DESKA_SKILLS_OFF, 'DESKA_SKILLS_OFF');
 
-// 使用者在設定頁加入的外部工具（MCP 伺服器）。見 tools/exttools.ts。
+// 使用者在設定頁加入的 MCP 伺服器。見 tools/exttools.ts。
 const externalTools = parseExternalTools(env.DESKA_EXTERNAL_TOOLS);
 
 export default defineConfig({
@@ -159,7 +159,7 @@ export default defineConfig({
   builtinTools: ['read_file', 'list_dir'],
   tools: [createWriteFileTool()],
   mcpServers: { ...wikiServer, ...externalServers(externalTools) },
-  // 提問範圍：關掉的外部工具（或關掉知識庫時的 wiki 工具）這場對話整組不提供。
+  // 提問範圍：關掉的 MCP（或關掉知識庫時的 wiki 工具）這場對話整組不提供。
   toolFilter: createToolFilter(externalTools),
   sessionPrompt: createSessionPrompt(externalTools),
   // 預設關閉。設定頁打開後，模型可以把「要讀很多頁」的查詢交給 subagent，只收回摘要，主對話的上下文不會被塞滿。
@@ -172,7 +172,7 @@ export default defineConfig({
     } }
     : { enabled: false },
 
-  // wiki MCP 是唯讀的，不需要每次詢問。外部工具是使用者自己加入的，一樣不逐次詢問。
+  // wiki MCP 是唯讀的，不需要每次詢問。MCP 是使用者自己加入的，一樣不逐次詢問。
   // write_file 只能寫在這場對話自己的資料夾，也不逐次詢問。
   approval: { mode: 'ask', allow: ['wiki__*', 'write_file', ...externalTools.map((tool) => `${tool.id}__*`)] },
 

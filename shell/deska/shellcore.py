@@ -415,7 +415,7 @@ class ShellCore:
         return {"ok": True, "message": ""}
 
     def _skills_changed(self) -> None:
-        # 和外部工具一樣：要重啟問答服務才會生效，放到背景做。
+        # 和 MCP 一樣：要重啟問答服務才會生效，放到背景做。
         threading.Thread(target=self._restart_service, name="deska-service-restart", daemon=True).start()
 
     def open_settings(self, tab: str | None = None) -> None:
@@ -433,7 +433,7 @@ class ShellCore:
         # scope：這場對話只查哪幾個知識庫。畫面沒帶（None）就不改；新對話沒帶等於查全部。
         chosen = scope_module.clean(payload.get("scope")) if "scope" in payload else None
         if chosen and scope_module.nothing_left(chosen, {tool.id for tool in exttools.load() if tool.enabled}):
-            return {"ok": False, "error": "這場對話把知識庫和外部工具都關掉了，沒有地方可以查。請在提問範圍裡至少打開一個"}
+            return {"ok": False, "error": "這場對話把知識庫和 MCP 都關掉了，沒有地方可以查。請在提問範圍裡至少打開一個"}
         try:
             new_id = self.coordinator.submit(text, payload.get("images") or [], payload.get("files") or [], session_id, chosen)
         except ServiceError as err:
@@ -477,7 +477,7 @@ class ShellCore:
         choices = [{"name": kb.name, "title": kb.title or kb.name, "kind": kb.kind}
                    for kb in found if kb.enabled and not kb.problem and kb.name]
         names = {choice["name"] for choice in choices}
-        # 外部工具：設定頁開著的那些。這場對話可以個別關掉，或關掉知識庫只用它們。
+        # MCP：設定頁開著的那些。這場對話可以個別關掉，或關掉知識庫只用它們。
         tools = [{"id": tool.id, "title": tool.title, "purpose": tool.purpose} for tool in exttools.load() if tool.enabled]
         return {"ok": True, "choices": choices, "tools": tools,
                 "last": scope_module.keep_known(scope_module.last(), names, {tool["id"] for tool in tools})}
@@ -939,7 +939,7 @@ class ShellCore:
                 message += f"（還沒辦法確認怎麼關掉模型的思考：{err}）"
         return {"ok": ok, "message": message}
 
-    # ---- 外部工具（使用者加入的 MCP 伺服器）----
+    # ---- 使用者加入的 MCP 伺服器----
 
     def ext_list(self) -> dict[str, Any]:
         return {"ok": True, "tools": [tool.public() for tool in exttools.load()]}
@@ -976,7 +976,7 @@ class ShellCore:
         tools = exttools.load()
         target = next((tool for tool in tools if tool.id == tool_id), None)
         if target is None:
-            return {"ok": False, "message": "找不到這個外部工具，可能已經被移除"}
+            return {"ok": False, "message": "找不到這個 MCP，可能已經被移除"}
         target.enabled = bool(enabled)
         self._ext_changed(tools)
         return {"ok": True, "tools": [tool.public() for tool in tools]}
@@ -985,7 +985,7 @@ class ShellCore:
         tools = exttools.load()
         kept = [tool for tool in tools if tool.id != tool_id]
         if len(kept) == len(tools):
-            return {"ok": False, "message": "找不到這個外部工具，可能已經被移除"}
+            return {"ok": False, "message": "找不到這個 MCP，可能已經被移除"}
         self._ext_changed(kept)
         return {"ok": True, "tools": [tool.public() for tool in kept]}
 

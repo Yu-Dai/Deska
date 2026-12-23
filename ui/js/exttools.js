@@ -1,5 +1,5 @@
 /*
- * 設定頁的「外部工具」分頁：使用者自己加入的 MCP 伺服器（例如公司的 Jira 查詢）。
+ * 設定頁的「MCP」分頁：使用者自己加入的伺服器（例如公司的 Jira 查詢）。
  * 可以貼上文件上的設定讓 Deska 認，或自己填名稱、網址、金鑰。金鑰只送去儲存，畫面拿不回來。
  */
 (function () {
@@ -52,7 +52,7 @@
     editing = tool || null;
     pasted = { suggestedId: '', type: 'http', headers: {} };
     el('ext-form').hidden = false;
-    el('ext-form-title').textContent = tool ? `修改：${tool.title}` : '加入外部工具';
+    el('ext-form-title').textContent = tool ? `修改：${tool.title}` : '加入 MCP';
     el('ext-paste-field').hidden = Boolean(tool);
     el('ext-paste').value = '';
     el('ext-title').value = tool ? tool.title : '';
@@ -179,5 +179,5 @@
     render(result.tools);
   }));
 
-  Deska.ready.then(refresh).catch((err) => SAM.toast(`讀取外部工具失敗：${err.message}`, 10000));
+  Deska.ready.then(refresh).catch((err) => SAM.toast(`讀取 MCP 失敗：${err.message}`, 10000));
 })();

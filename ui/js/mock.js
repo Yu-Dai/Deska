@@ -127,7 +127,7 @@
   }
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  // 示範用的外部工具（設定頁的「外部工具」分頁）
+  // 示範用的 MCP（設定頁的「MCP」分頁）
   // 示範用的 skill 清單與一份成品（?skill：示範回答會寫出一頁圖解）
   const skills = [
     { name: 'diagram', description: '使用者要架構圖、流程圖、示意圖，或要把內容整理成一頁有圖有表的圖解時用。成品是一個可以打開看的 HTML 檔。', source: 'bundled', enabled: true, needsScripts: false },
@@ -152,7 +152,7 @@
     send({ seq: ++seq, type: 'tool.result', callId: 'x' + (seq - 1), name: 'wiki__SearchWiki', ok: true, output: '' });
     await wait(500);
     if (query.has('ext')) {
-      // 有外部工具時，示範再查一次 Jira
+      // 有 MCP 時，示範再查一次 Jira
       send({ seq: ++seq, type: 'assistant.message', text: '', toolCalls: [{ id: 'x' + seq, name: 'jira__search_issues', input: { query: question.slice(0, 12) } }] });
       await wait(600);
       send({ seq: ++seq, type: 'tool.result', callId: 'x' + (seq - 1), name: 'jira__search_issues', ok: true, output: '' });
@@ -197,7 +197,7 @@
       const choices = knowledgeBases.filter((kb) => kb.enabled && !kb.problem && kb.name).map((kb) => ({ name: kb.name, title: kb.title || kb.name, kind: kb.kind }));
       // ?many：知識庫很多的情況，檢查清單不會把畫面擠壞
       if (query.has('many')) for (let n = 1; n <= 14; n += 1) choices.push({ name: `kb-${n}`, title: `第 ${n} 個知識庫`, kind: n % 3 ? 'local' : 'shared' });
-      // ?ext：有加入外部工具的情況
+      // ?ext：有加入 MCP 的情況
       const tools = query.has('ext') ? extTools.filter((tool) => tool.enabled).map((tool) => ({ id: tool.id, title: tool.title, purpose: tool.purpose })) : [];
       return { ok: true, choices, tools, last: lastScope.filter((name) => name.startsWith('!') || choices.some((choice) => choice.name === name)) };
     },

@@ -1,4 +1,4 @@
-"""外部工具：使用者自己加入的 MCP 伺服器（例如公司的 Jira 查詢）。問答時除了知識庫，模型還可以用它們。
+"""MCP：使用者自己加入的伺服器（例如公司的 Jira 查詢）。問答時除了知識庫，模型還可以用它們。
 
 只支援網址型的伺服器。清單存在資料夾的 external-tools.json；標頭（含金鑰）加密後才寫入，也不會交給介面。
 各家工具的設定寫法不一樣（外層叫 mcpServers、servers 或 mcp，類型叫 streamableHttp、http 或 remote），
@@ -130,10 +130,10 @@ def check_url(url: str) -> str:
 
 
 def apply(tools: list[ExternalTool], entry: dict[str, Any]) -> tuple[list[ExternalTool], ExternalTool]:
-    """新增或修改一個外部工具，回傳（新的清單, 那一個工具）。entry 沒有 id 就是新增。金鑰留空代表沿用原本的。"""
+    """新增或修改一個 MCP，回傳（新的清單, 那一個工具）。entry 沒有 id 就是新增。金鑰留空代表沿用原本的。"""
     current = next((tool for tool in tools if tool.id == entry.get("id")), None) if entry.get("id") else None
     if entry.get("id") and current is None:
-        raise ExternalToolError("找不到這個外部工具，可能已經被移除")
+        raise ExternalToolError("找不到這個 MCP，可能已經被移除")
     title = str(entry.get("title") or "").strip()
     if not title:
         raise ExternalToolError("請填名稱")
