@@ -48,7 +48,7 @@
 .milkdown .ProseMirror hr { border: 0; border-top: 1px solid var(--line-strong); margin: 18px 0; }
 .milkdown .ProseMirror th { background: var(--sunken); font-weight: 600; }
 .milkdown .ProseMirror :is(th, td) { border-color: var(--line); font-variant-numeric: tabular-nums; }
-.milkdown .ProseMirror img { border-radius: 6px; }
+.milkdown .ProseMirror img { border-radius: 6px; cursor: zoom-in; }
 .milkdown .milkdown-image-block { margin: 10px 0; }
 
 /* 這次整理新增或改過的段落：左邊一條綠線 */

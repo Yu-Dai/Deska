@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
+import urllib.parse
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Protocol
@@ -56,8 +58,10 @@ class KbHost(Protocol):
 
 class NotesCore:
     def __init__(self, ui: Ui, get_settings: Callable[[], Settings], persist: Callable[[], None],
-                 open_settings: Callable[[str], None], kb: KbHost | None = None) -> None:
+                 open_settings: Callable[[str], None], kb: KbHost | None = None,
+                 open_image: Callable[[str, str, Path | None], None] | None = None) -> None:
         self.kb = kb
+        self._open_image = open_image
         self.ui = ui
         self.lock = threading.RLock()  # 介面的每個呼叫都在各自的執行緒，讀寫檔案要排隊
         self._get_settings = get_settings
@@ -126,6 +130,20 @@ class NotesCore:
         for name in WINDOWS:
             if name != skip:
                 self.ui.emit(name, event, payload)
+
+    def view_image(self, src: str, title: str) -> dict[str, Any]:
+        """筆記裡的圖片放大看。存在筆記資料夾 assets/ 的圖用檔案開（檢視視窗可以帶去檔案總管）；外部網址的圖照網址開。"""
+        if self._open_image is None:
+            return {"ok": False, "message": "這裡沒有檢視視窗可以用。"}
+        if re.match(r"https?://", src, re.I) and "/data-assets/" not in src:
+            self._open_image(src, title or "圖片", None)
+            return {"ok": True, "message": ""}
+        name = Path(urllib.parse.unquote(src.split("?")[0].replace("\\", "/"))).name
+        file = self.store.asset_path(name) if name else None
+        if file is None or not file.is_file():
+            return {"ok": False, "message": f"找不到這張圖片的檔案：{name or src[:60]}"}
+        self._open_image(file.as_uri(), title or name, file)
+        return {"ok": True, "message": ""}
 
     def changed(self, skip: str | None = None) -> None:
         self.broadcast(EVENT_DATA_CHANGED, None, skip)

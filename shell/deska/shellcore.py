@@ -151,7 +151,7 @@ class ShellCore:
         self._ingest_step: tuple[str, str] = ("", "")
         self._stop = threading.Event()
         self.notes = NotesCore(ui, lambda: self.settings, lambda: settings_module.save(paths.settings_file(), self.settings),
-                               lambda tab: self.open_settings(tab), kb=_NotesKb(self))
+                               lambda tab: self.open_settings(tab), kb=_NotesKb(self), open_image=self._open_note_image)
         self.catalog_check_seconds = CATALOG_CHECK_SECONDS
 
     # ---- 啟動與結束 ----
@@ -234,6 +234,11 @@ class ShellCore:
         self._view_artifact = None   # 檢視的是對話裡的成品時，open_artifact 會接著填上
         self.ui.show(WINDOW_VIEWER)
         self.ui.emit(WINDOW_VIEWER, "view", payload)
+
+    def _open_note_image(self, content: str, title: str, file: Path | None) -> None:
+        """筆記裡的圖片：和對話裡的圖片一樣放到檢視視窗。"""
+        self.open_viewer({"kind": "image", "title": title, "content": content, "canReveal": file is not None})
+        self._view_file = file
 
     def open_link(self, request: dict[str, Any]) -> dict[str, Any]:
         """開啟回答或頁面裡的連結。網址交給系統的瀏覽器；知識庫裡的檔案由這裡找出來：

@@ -825,3 +825,38 @@ def test_organizing_can_be_cancelled_while_the_model_is_silent():
     finally:
         threading.Thread(target=fake.close, daemon=True).start()   # 假端點那邊還在裝睡，不等它
     assert took < 5 and len(fake.requests) == 1
+
+
+def test_note_image_opens_in_the_viewer():
+    """筆記裡的圖片可以放到檢視視窗放大看，就像對話裡的圖片。"""
+    from deska.bridge import Api
+    from deska.notes.bridge import NotesApi
+    from deska.shellcore import WINDOW_VIEWER, ShellCore
+    from test_shellcore import FakeUi
+
+    ui = FakeUi()
+    core = ShellCore(ui)
+    api, notes = Api(core), NotesApi(core.notes)
+    show = lambda *args: notes.view_image(*args)["data"]
+    name = core.notes.store.add_asset(PNG)
+    file = core.notes.store.asset_path(name)
+
+    # 頁面上那張圖的網址：視窗裡是 file://，瀏覽器分頁是 /data-assets/；中文與空白會被編碼
+    for src in (file.as_uri(), f"/data-assets/{name}", f"../../assets/{name}", f"http://127.0.0.1:8765/data-assets/{name}"):
+        assert show(src, "接線圖") == {"ok": True, "message": ""}, src
+        assert WINDOW_VIEWER in ui.visible
+        view = api.get_view()
+        assert view == {"kind": "image", "title": "接線圖", "content": file.as_uri(), "canReveal": True}
+    assert core._view_file == file, "檢視視窗的「在檔案總管中顯示」要找得到這張圖"
+    assert show(file.as_uri())["ok"] and api.get_view()["title"] == name, "沒有說明文字時標題用檔名"
+
+    # 外部網址的圖照網址開，沒有本機檔案可以顯示
+    assert show("https://example.com/a.png", "")["ok"]
+    assert api.get_view() == {"kind": "image", "title": "圖片", "content": "https://example.com/a.png", "canReveal": False}
+    assert core._view_file is None
+
+    # 檔案不在了，或想借這條路開筆記資料夾以外的檔案：都不開
+    missing = show("../../assets/gone.png")
+    assert missing["ok"] is False and "gone.png" in missing["message"]
+    assert show("file:///etc/passwd")["ok"] is False
+    assert show("")["ok"] is False

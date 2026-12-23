@@ -168,6 +168,22 @@ const ROOT = path.join(__dirname, '..', '..');
     if (!pasted) problems.push('貼上含圖片的內容後，隨手記沒有存到');
     else if (pasted.md.includes('base64') || !/assets\/[\w.-]+\.png/.test(pasted.md)) problems.push('貼上的圖片沒有存成檔案：' + pasted.md.slice(0, 120));
 
+    // 圖片放大看：點兩下圖片，會請殼層在檢視視窗打開（點一下只是選取，不能開）
+    const viewed = [];
+    const onRequest = (request) => { if (request.url().endsWith('/notes-api/view_image')) viewed.push(JSON.parse(request.postData())[0]); };
+    sticky.on('request', onRequest);
+    const picture = sticky.locator('.ProseMirror img[src]').first();
+    if (await picture.count() === 0) problems.push('貼上的圖片沒有顯示在隨手記裡');
+    else {
+      if (await picture.evaluate((img) => getComputedStyle(img).cursor) !== 'zoom-in' || !(await picture.getAttribute('title') || '').includes('放大')) problems.push('圖片要看得出來可以放大（游標與提示）');
+      await picture.click(); await sticky.waitForTimeout(200);
+      if (viewed.length) problems.push('編輯中的圖片點一下不該開檢視視窗（那是選取）');
+      await picture.dblclick(); await sticky.waitForTimeout(500);
+      if (viewed.length !== 1 || !/\.png$/.test(viewed[0])) problems.push('點兩下圖片沒有請殼層放大顯示：' + JSON.stringify(viewed));
+      if (await sticky.locator('.toast').count()) problems.push('放大圖片時出現錯誤訊息：' + await sticky.locator('.toast').first().innerText());
+    }
+    sticky.off('request', onRequest);
+
     // 待整理一次看一頁，用左右按鈕或左右鍵換頁。
     await sticky.click('#btnAdd');
     await sticky.click('.ProseMirror');

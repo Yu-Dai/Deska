@@ -80,6 +80,23 @@ async function mountNoteEditor(host, { md, oldMd, placeholder, onUpdate, dataDir
     onUpdate,
     onLink: (href) => /^https?:\/\//i.test(href) && api.openExternal(href),
   });
+  // 圖片放大看：在檢視視窗打開（和對話裡的圖片一樣可以縮放）。
+  // 唯讀的內容點一下就開；編輯中點一下是選取圖片，所以改成點兩下。
+  host.addEventListener(readonly ? 'click' : 'dblclick', (e) => {
+    const img = e.target.closest?.('img');
+    if (!img || !img.getAttribute('src') || !host.contains(img) || e.target.closest('.cm-editor')) return;
+    e.preventDefault();
+    api.viewImage(img.getAttribute('src') || '', img.alt || '').then((result) => {
+      if (result && !result.ok && result.message) toast(result.message);
+    }).catch((err) => toast(String(err.message || err)));
+  });
+  for (const img of host.querySelectorAll('img[src]')) img.title = readonly ? '點一下放大' : '點兩下放大';
+  new MutationObserver((changes) => {
+    for (const change of changes) for (const added of change.addedNodes) {
+      if (added.nodeType !== 1) continue;
+      for (const img of added.matches('img[src]') ? [added] : added.querySelectorAll('img[src]')) img.title = readonly ? '點一下放大' : '點兩下放大';
+    }
+  }).observe(host, { childList: true, subtree: true });
   if (!readonly) {
     // Ctrl+V：內容裡有直接寫在 HTML 的圖片時，先存成檔案再交給編輯器貼上
     host.addEventListener('paste', (e) => {

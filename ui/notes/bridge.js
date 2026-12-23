@@ -98,6 +98,7 @@
     restoreTrash: method('restore_trash'),
     purgeTrash: method('purge_trash'),
     addAsset: method('add_asset'),
+    viewImage: method('view_image'),
     readClipboard: method('read_clipboard'),
 
     listAlerts: method('list_alerts'),

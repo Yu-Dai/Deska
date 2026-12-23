@@ -189,6 +189,11 @@ class NotesApi:
         return self._core.store.add_asset(data_url)
 
     @_exposed()
+    def view_image(self, src: str, title: str = "") -> dict[str, Any]:
+        """把筆記裡的一張圖放到檢視視窗放大看。src 是頁面上那張圖的網址。"""
+        return self._core.view_image(str(src or ""), str(title or ""))
+
+    @_exposed()
     def reveal_note(self, rel: str) -> None:
         osutil.reveal_file(self._core.store.resolve_note(rel))
 
