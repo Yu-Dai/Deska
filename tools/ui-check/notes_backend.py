@@ -14,8 +14,26 @@ server, core, ui = make_server(0)
 DUE_DAY = (datetime.now() + timedelta(days=30)).strftime("%Y-%m-%d")
 
 
+def assistant_reply(body):
+    """筆記助理：第一步把「隨手亂記」的內容加到另一頁並刪掉它，第二步回報。"""
+    last = body["messages"][-1]
+    if last["role"] != "user":
+        return {"content": "已經把「隨手亂記」的內容整理到另一頁，並把它刪掉了。\n\n請在下面的清單看前後對照，確定之後才會寫入。", "slow": 0.3}
+    if "哪幾頁" in last["content"]:
+        return {"reasoning": "使用者只是想知道哪裡有提到。", "content": "有提到的頁面：**IT/隨手亂記**。", "slow": 0.2}
+    notes = core.notes.store.list_notes()
+    source = next(note for note in notes if note["title"] == "隨手亂記")
+    target = next(note for note in notes if note["title"] != "隨手亂記")
+    moved = core.notes.store.read_note(source["rel"])["md"]
+    return {"reasoning": "先把內容加到目標頁，再刪掉原本那一頁。", "slow": 0.6, "tool_calls": [
+        {"name": "append_note", "arguments": {"page": f"{target['category']}/{target['title']}", "content": "## 隨手亂記搬來的\n\n" + moved}},
+        {"name": "delete_note", "arguments": {"page": f"{source['category']}/{source['title']}"}}]}
+
+
 def responder(body):
     system = body["messages"][0]["content"]
+    if "筆記助理" in system:
+        return assistant_reply(body)
     if "歸檔" in system:
         page = core.notes.store.list_pages()[0]
         return {"reasoning": "使用者記了 VPN 連不上的處理方式，還有一筆和 Amy 確認帳號的待辦。現有主題裡沒有 VPN，應該開一個新主題放在 IT 底下。", "slow": 2.5, "content": json.dumps({"groups": [{"title": "VPN 連線", "category": "IT", "summary": "VPN 連不上時的處理", "tags": ["vpn"],

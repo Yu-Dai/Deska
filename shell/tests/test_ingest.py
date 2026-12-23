@@ -1135,7 +1135,7 @@ def test_bundle_stops_when_a_group_summary_fails_and_keeps_finished_ones(lab, tm
 
     manager, fake, _ = make(model)
     job = wait_for(manager, manager.submit([str(folder)], str(kb_root), "fast", bundle=True).id)
-    assert job["state"] == STATE_FAILED and "規劃沒有完成" in job["error"] and "pack/other/util.c）的摘要沒有完成：模型沒有回覆內容" in job["error"], job["error"]
+    assert job["state"] == STATE_FAILED and "規劃沒有完成" in job["error"] and "pack/other/util.c）的摘要沒有完成" in job["error"] and "模型回了空白的內容" in job["error"], job["error"]
     tasks = [first_user_text(request["body"]) for request in fake.requests]
     assert not any(task.startswith("這次要整理的是一整包") for task in tasks), "少一組摘要時不開始規劃"
     asked = sum(1 for task in tasks if is_summary(task))
@@ -1648,7 +1648,7 @@ def test_model_that_stops_without_writing_is_told_to_use_the_tool(lab):
         if not is_author(task):
             return good_model(body, index)
         if len(users) == 1:
-            return {"text": ""}
+            return {"text": "整理好了。"}
         assert users[-1].startswith("這份來源還沒有完成：wiki/ 裡沒有任何變更") and "寫在回覆文字裡不會被存下來" in users[-1]
         return good_model(body, index)
 

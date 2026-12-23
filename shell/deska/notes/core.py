@@ -63,9 +63,6 @@ class NotesCore:
                  open_image: Callable[[str, str, Path | None], None] | None = None,
                  post: Callable[[str, str, Any], None] | None = None) -> None:
         self.kb = kb
-        # 筆記助理（筆記本右側面板的對話）。事件從讀模型輸出的執行緒來，用 post 排進佇列，不等畫面。
-        self.assistant = NoteAssistant(lambda: self.store, get_settings, self.lock,
-                                       lambda event, payload: (post or ui.emit)(WINDOW_NOTEBOOK, event, payload), self.changed)
         self._open_image = open_image
         self.ui = ui
         self.lock = threading.RLock()  # 介面的每個呼叫都在各自的執行緒，讀寫檔案要排隊
@@ -79,6 +76,9 @@ class NotesCore:
         self._cancel: modelclient.Cancel | None = None
         self._sticky_focused = False
         self._stop = threading.Event()
+        # 筆記助理（筆記本右側面板的對話）。事件從讀模型輸出的執行緒來，用 post 排進佇列，不等畫面。
+        self.assistant = NoteAssistant(lambda: self.store, get_settings, self.lock,
+                                       lambda event, payload: (post or ui.emit)(WINDOW_NOTEBOOK, event, payload), self.changed)
 
     @property
     def settings(self) -> NoteSettings:

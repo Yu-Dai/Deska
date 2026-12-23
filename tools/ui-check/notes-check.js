@@ -31,13 +31,14 @@ const ROOT = path.join(__dirname, '..', '..');
     const firstText = await notebook.locator('#firstRun').innerText().catch(() => '');
     if (!firstText.includes('筆記本還是空的') || !firstText.includes('寫隨手記') || !firstText.includes('加入知識庫')) problems.push('第一次使用的說明內容不對：' + firstText.slice(0, 120));
     if (!(await notebook.locator('#firstNote').isVisible()) || !(await notebook.locator('#firstManual').isVisible())) problems.push('第一次使用的說明要有兩個開始的按鈕');
-    if (!(await notebook.locator('#btnAsk').isVisible()) || !(await notebook.locator('#btnChat').isVisible())) problems.push('筆記本側邊欄要有「問知識庫」與「開啟對話」');
+    if (await notebook.locator('#btnAsk, #btnChat').count()) problems.push('筆記本側邊欄不該再有「問知識庫」與「開啟對話」（改成筆記助理）');
+    if (!(await notebook.locator('#btnAssist').isVisible())) problems.push('筆記本側邊欄要有「筆記助理」');
     await shot(notebook, 'notebook-first-run.png');
     // 側邊欄底部是一列只有圖示的按鈕，滑鼠移上去才顯示名稱
     const foot = await notebook.evaluate(() => { const b = [...document.querySelectorAll('.side-foot .iconbtn')].map((x) => x.getBoundingClientRect()); return { count: b.length, oneRow: b.every((r) => Math.abs(r.top - b[0].top) < 1), text: document.querySelector('.side-foot').innerText.trim() }; });
-    if (foot.count !== 4 || !foot.oneRow || foot.text) problems.push('側邊欄底部要是一列四個只有圖示的按鈕：' + JSON.stringify(foot));
-    await notebook.hover('#btnAsk');
-    if (!(await notebook.evaluate(() => getComputedStyle(document.getElementById('btnAsk'), '::after').content)).includes('問知識庫')) problems.push('滑鼠移到圖示上要顯示名稱');
+    if (foot.count !== 3 || !foot.oneRow || foot.text) problems.push('側邊欄底部要是一列三個只有圖示的按鈕：' + JSON.stringify(foot));
+    await notebook.hover('#btnAssist');
+    if (!(await notebook.evaluate(() => getComputedStyle(document.getElementById('btnAssist'), '::after').content)).includes('筆記助理')) problems.push('滑鼠移到圖示上要顯示名稱');
     await shot(notebook, 'notebook-foot-tip.png');
     await notebook.mouse.move(600, 300);
     const sticky = await open('sticky', info.base + '/notes/sticky.html', { width: 360, height: 320 });
@@ -297,6 +298,70 @@ const ROOT = path.join(__dirname, '..', '..');
     if (!fs.existsSync(path.join(info.notes, 'notes', 'IT', '隨手亂記.md'))) problems.push('直接歸檔沒有產生頁面');
     if ((await notebook.evaluate(() => pending().length)) !== pendingBefore - 1) problems.push('直接歸檔後，那一頁隨手記應該從待整理消失');
     if (!(await notebook.locator('.toast').last().innerText()).includes('已歸檔成「隨手亂記」')) problems.push('直接歸檔後沒有提示');
+
+    // ---- 筆記助理：右側面板。助理的修改要先看前後對照、按寫入才生效 ----
+    const readNotes = () => { const all = {}; for (const cat of fs.readdirSync(path.join(info.notes, 'notes'))) for (const file of fs.readdirSync(path.join(info.notes, 'notes', cat))) all[`${cat}/${file}`] = fs.readFileSync(path.join(info.notes, 'notes', cat, file), 'utf8'); return all; };
+    const notesBefore = readNotes();
+    if (await notebook.locator('#assist').isVisible()) problems.push('筆記助理的面板一開始應該是收著的');
+    await notebook.click('#btnAssist');
+    await notebook.waitForSelector('#assist:not([hidden]) .assist-empty', { timeout: 5000 }).catch(() => problems.push('按了筆記助理，面板沒有打開'));
+    if (!(await notebook.locator('.assist-empty').innerText()).includes('按「寫入」才會存進筆記')) problems.push('助理的面板要先說明修改不會直接生效');
+    await shot(notebook, 'assist-empty.png');
+    // 只是問問題：回答，不會有待確認的修改
+    await notebook.fill('#assistInput', '哪幾頁有提到亂記？');
+    await notebook.keyboard.press('Enter');
+    await notebook.waitForSelector('.assist-msg.is-answer', { timeout: 30000 }).catch(() => problems.push('筆記助理沒有回答'));
+    await notebook.waitForFunction(() => document.getElementById('assistSend').textContent === '送出', null, { timeout: 10000 }).catch(() => problems.push('助理回答完，按鈕沒有變回「送出」'));
+    if (!(await notebook.locator('.assist-msg.is-answer').innerText()).includes('IT/隨手亂記')) problems.push('助理的回答沒有顯示出來');
+    if ((await notebook.locator('.assist-msg.is-user').innerText()) !== '哪幾頁有提到亂記？') problems.push('我的訊息要照原樣顯示（不含給模型看的附註）：' + await notebook.locator('.assist-msg.is-user').innerText());
+    if (await notebook.locator('#assistChanges').isVisible()) problems.push('只是問問題，不該出現待確認的修改');
+    // 交辦整理：做完列出兩頁（修改、刪除），筆記還沒被動到
+    await notebook.fill('#assistInput', '把隨手亂記整理到另一頁');
+    await notebook.keyboard.press('Enter');
+    await notebook.waitForSelector('.assist-steps .assist-step', { timeout: 30000, state: 'attached' }).catch(() => problems.push('助理做事的時候沒有顯示步驟'));
+    await notebook.waitForSelector('#assistChanges .change', { timeout: 30000 }).catch(() => problems.push('助理做完沒有列出待確認的修改'));
+    const changeRows = await notebook.locator('#assistChanges .change').allInnerTexts();
+    if (changeRows.length !== 2 || !changeRows.some((row) => row.includes('修改')) || !changeRows.some((row) => row.includes('刪除') && row.includes('IT/隨手亂記'))) problems.push('待確認的清單應該是一頁修改、一頁刪除：' + JSON.stringify(changeRows));
+    if (JSON.stringify(readNotes()) !== JSON.stringify(notesBefore)) problems.push('還沒按寫入，筆記檔就被改了');
+    const assistSteps = await notebook.locator('.assist-step').allTextContents();
+    if (await notebook.locator('.assist-steps[open]').count()) problems.push('助理回答之後，步驟應該收起來');
+    if (assistSteps.length !== 2 || !assistSteps[0].includes('加內容') || !assistSteps[1].includes('刪除 IT/隨手亂記') || await notebook.locator('.assist-step .spinner').count()) problems.push('步驟要用看得懂的話寫，做完打勾：' + JSON.stringify(assistSteps));
+    await shot(notebook, 'assist-changes.png');
+    // 點一頁看前後對照：新加的段落標出來，沒變的收起來或照常顯示
+    await notebook.locator('#assistChanges .change', { hasText: '修改' }).click();
+    await notebook.waitForSelector('.review .diff-new', { timeout: 8000 }).catch(() => problems.push('點了修改的頁面，沒有顯示前後對照'));
+    await notebook.waitForTimeout(600);
+    if (!(await notebook.locator('.review .diff-new').first().innerText()).includes('隨手亂記搬來的')) problems.push('前後對照裡，新加的內容沒有標出來');
+    if (!(await notebook.locator('.topbar').innerText()).includes('還沒寫入')) problems.push('對照畫面要說明這是還沒寫入的修改');
+    if (await notebook.locator('#assistChanges .change.is-active').count() !== 1) problems.push('清單上要標出正在看哪一頁');
+    await shot(notebook, 'assist-review.png');
+    await notebook.locator('#assistChanges .change', { hasText: '刪除' }).click();
+    await notebook.waitForSelector('.review .diff-gone', { timeout: 8000 }).catch(() => problems.push('要刪除的頁面沒有顯示它原本的內容'));
+    if (!(await notebook.locator('.review-what').innerText()).includes('最近刪除')) problems.push('刪除的對照要說明可以還原');
+    if (await notebook.locator('.review-lost').count()) problems.push('內容已經搬到別頁，不該警告內容不見了');
+    await shot(notebook, 'assist-review-delete.png');
+    // 全部寫入：這時候才真的改筆記；可以復原
+    await notebook.click('text=全部寫入');
+    await notebook.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('已寫入 2 頁')), null, { timeout: 8000 }).catch(() => problems.push('寫入後沒有提示'));
+    const notesAfter = readNotes();
+    if ('IT/隨手亂記.md' in notesAfter || !Object.values(notesAfter).some((text) => text.includes('隨手亂記搬來的'))) problems.push('按了全部寫入，筆記沒有照著改');
+    if (await notebook.evaluate(() => view.type) !== 'note') problems.push('寫入之後應該回到筆記頁面，現在是：' + await notebook.evaluate(() => view.type));
+    if (!(await notebook.locator('#assistChanges').innerText()).includes('復原這次寫入')) problems.push('寫入之後要可以復原');
+    await shot(notebook, 'assist-applied.png');
+    await notebook.click('text=復原這次寫入');
+    await notebook.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('已復原 2 頁')), null, { timeout: 8000 }).catch(() => problems.push('復原後沒有提示'));
+    const notesRestored = readNotes();
+    if (!('IT/隨手亂記.md' in notesRestored) || Object.values(notesRestored).some((text) => text.includes('隨手亂記搬來的'))) problems.push('復原之後筆記沒有回到原樣');
+    // 重新整理頁面：對話紀錄還在
+    await notebook.reload();
+    await notebook.waitForSelector('.assist-msg.is-user', { timeout: 10000 }).catch(() => problems.push('重新打開筆記本，助理的對話紀錄不見了'));
+    if (await notebook.locator('.assist-msg.is-user').count() !== 2) problems.push('重新打開後應該看得到先前的兩則訊息');
+    // 開新對話、收起面板
+    await notebook.click('#assistNew');
+    if (await notebook.locator('.assist-msg').count() || !(await notebook.locator('.assist-empty').isVisible())) problems.push('開新對話後應該回到空白的說明');
+    await notebook.keyboard.press('Control+j');
+    if (await notebook.locator('#assist').isVisible()) problems.push('Ctrl+J 應該可以收起助理');
+    if (!(await notebook.locator('.assist-open').isVisible())) problems.push('助理收起來時，右上角要有按鈕可以再叫出來');
 
     // 設定頁的筆記分頁。
     const settings = await open('settings', info.base + '/settings.html?dev', { width: 920, height: 760 });

@@ -307,7 +307,8 @@ async function callModel(deps: LoopDeps): Promise<void> {
   if (finishReason === 'length') for (const call of toolCalls) if (call.invalid) call.truncated = true;
   // 模型有時回一則完全空白的訊息（沒有文字、沒有工具呼叫）。照收的話這一輪會「正常結束」而什麼都沒做，使用者看不出原因。
   // 當成錯誤丟出去：這則空白訊息不留在紀錄裡，上層（殼層）接續時會重問一次，再不行就把錯誤顯示出來。
-  if (text.trim() === '' && toolCalls.length === 0) {
+  // 被輸出長度上限截斷（finishReason 是 length）的不算：那是另一種情況，上層會照「輸出太長」處理。
+  if (text.trim() === '' && toolCalls.length === 0 && finishReason !== 'length') {
     throw new Error(`模型回了空白的內容（沒有文字也沒有工具呼叫，結束原因：${finishReason}）`);
   }
   deps.emit({ type: 'assistant.message', text, ...(reasoning ? { reasoning } : {}), toolCalls, usage, finishReason, contextLimit: deps.config.context.maxContextTokens });

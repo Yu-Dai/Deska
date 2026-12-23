@@ -16,17 +16,30 @@
     <nav class="side-nav" id="nav" aria-label="主題與頁面"></nav>
     <div class="side-foot">
       <button class="iconbtn" id="btnNew" aria-label="新增主題" data-tip="新增主題" data-icon="plus"></button>
-      <button class="iconbtn" id="btnAsk" aria-label="問知識庫" data-tip="問知識庫" data-icon="search"></button>
-      <button class="iconbtn" id="btnChat" aria-label="開啟對話" data-tip="開啟對話" data-icon="chat"></button>
+      <button class="iconbtn" id="btnAssist" aria-label="筆記助理" data-tip="筆記助理：幫你查筆記、整理筆記 Ctrl+J" data-icon="spark" aria-pressed="false"></button>
       <span class="grow"></span>
       <button class="iconbtn" id="btnSettings" aria-label="設定" data-tip="設定" data-icon="gear"></button>
     </div>
   </aside>
   <section class="main" id="main"></section>
+  <aside class="assist" id="assist" aria-label="筆記助理" hidden>
+    <div class="assist-head">
+      <span data-icon="spark"></span><b class="grow">筆記助理</b>
+      <button class="iconbtn" id="assistNew" aria-label="開新對話" data-tip="開新對話" data-icon="plus"></button>
+      <button class="iconbtn" id="assistClose" aria-label="收起助理" data-tip="收起 Ctrl+J" data-icon="close"></button>
+    </div>
+    <div class="assist-log" id="assistLog" aria-live="polite"></div>
+    <div class="assist-changes" id="assistChanges" hidden></div>
+    <form class="assist-form" id="assistForm">
+      <textarea id="assistInput" rows="2" placeholder="請助理查筆記或整理筆記，Enter 送出" aria-label="給筆記助理的訊息"></textarea>
+      <button class="btn btn-primary btn-sm" id="assistSend" type="submit">送出</button>
+    </form>
+  </aside>
   <script src="vendor/editor.js"></script>
   <script src="bridge.js"></script>
   <script src="common.js"></script>
   <script src="editing.js"></script>
   <script src="notebook.js"></script>
+  <script src="assistant.js"></script>
 </body>
 </html>

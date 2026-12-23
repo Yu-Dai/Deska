@@ -11,6 +11,7 @@ from typing import Any, Callable
 #   {"status": 500, "body": "…"}  回覆錯誤
 #   {"stall": 秒數}                送出標頭後停住不動
 #   {"content": "…", "finish": "length", "reasoning": "…", "cut": True}
+#   {"tool_calls": [{"name": "…", "arguments": {…}}]}  呼叫工具（筆記助理用）
 Responder = Callable[[dict[str, Any]], Any]
 
 
@@ -60,6 +61,15 @@ class FakeOpenAI:
                 if spec.get("reasoning"):
                     event({"reasoning_content": spec["reasoning"]})
                     time.sleep(spec.get("slow", 0))   # 思考完停一下再開始寫，畫面的檢查才看得到
+                calls = spec.get("tool_calls") or []
+                for index, call in enumerate(calls):
+                    event({"tool_calls": [{"index": index, "id": f"call_{len(outer.requests)}_{index}", "type": "function",
+                                           "function": {"name": call["name"], "arguments": json.dumps(call.get("arguments", {}), ensure_ascii=False)}}]})
+                if calls:
+                    time.sleep(spec.get("slow", 0))
+                    event({}, "tool_calls")
+                    self.wfile.write(b"data: [DONE]\n\n")
+                    return
                 half = len(content) // 2
                 event({"content": content[:half]})
                 if spec.get("cut"):

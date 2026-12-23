@@ -326,7 +326,9 @@ function drawKbActions() {
 function frame({ title, meta, actions = [], band, notice, body, foot }) {
   main.textContent = '';
   const expand = el('button', { class: 'iconbtn side-expand', 'aria-label': '展開側邊欄', html: icon('sidebar'), onclick: () => setCollapsed(false) });
-  main.append(el('div', { class: 'topbar' }, expand, el('b', { textContent: title }), el('span', { class: 'meta grow', textContent: meta || '' }), ...actions));
+  // 助理收起來的時候，每個畫面右上角都有一顆按鈕可以叫它出來
+  const assist = el('button', { class: 'iconbtn assist-open', 'aria-label': '筆記助理', 'data-tip': '筆記助理 Ctrl+J', html: icon('spark'), onclick: () => setAssist(true) });
+  main.append(el('div', { class: 'topbar' }, expand, el('b', { textContent: title }), el('span', { class: 'meta grow', textContent: meta || '' }), ...actions, assist));
   if (band) main.append(band);
   if (notice) main.append(el('div', { class: 'notice' }, el('span', { html: icon('alert') }), el('span', { textContent: notice })));
   main.append(el('div', { class: 'scroll' }, body));
@@ -349,6 +351,7 @@ function render() {
   if (view.type === 'log') return renderLog();
   if (view.type === 'trash') return renderTrash();
   if (view.type === 'reminders') return renderReminders();
+  if (view.type === 'review') return renderReview(view.key); // 筆記助理的修改：前後對照（assistant.js）
   if (view.type === 'note' && view.rel) return renderNoteView(view.rel);
   renderPending();
 }
@@ -1141,8 +1144,6 @@ $('search').addEventListener('input', () => {
 });
 $('btnNew').addEventListener('click', () => newPage());
 $('btnSettings').addEventListener('click', () => api.openSettings());
-$('btnAsk').addEventListener('click', () => api.askKb().catch(fail));
-$('btnChat').addEventListener('click', () => api.openChat().catch(fail));
 $('btnCollapse').addEventListener('click', () => setCollapsed(true));
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.key === '\\') {
@@ -1178,7 +1179,7 @@ api.onDataChanged(async () => {
   drawKbActions(); // 知識庫那邊確認或放棄了：開著的筆記上的按鈕跟著變
   if (P || open || view.type === 'working') return;
   if (view.type === 'note' && !lib.notes.some((n) => n.rel === view.rel)) view = { type: 'pending' };
-  if (view.type !== 'note') render();
+  if (view.type !== 'note' && view.type !== 'review') render();
 });
 api.onCommand((cmd) => {
   if (cmd.type === 'organize') startOrganize(cmd);

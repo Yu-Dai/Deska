@@ -99,6 +99,13 @@
     purgeTrash: method('purge_trash'),
     addAsset: method('add_asset'),
     viewImage: method('view_image'),
+
+    assistantSend: method('assistant_send'),
+    assistantStop: method('assistant_stop'),
+    assistantSnapshot: method('assistant_snapshot'),
+    assistantApply: method('assistant_apply'),
+    assistantDiscard: method('assistant_discard'),
+    assistantUndo: method('assistant_undo'),
     readClipboard: method('read_clipboard'),
 
     listAlerts: method('list_alerts'),
@@ -126,6 +133,8 @@
     onDataChanged: on('data:changed'),
     onStickyShown: on('sticky:shown'),
     onCommand: on('notebook:command'),
+    onAssistantEvent: on('assistant:event'),
+    onAssistantState: on('assistant:state'),
 
     // 筆記資料夾裡的圖片網址。視窗裡直接讀本機檔案；瀏覽器分頁由開發伺服器轉送。
     assetUrl(dataDir, file) {
