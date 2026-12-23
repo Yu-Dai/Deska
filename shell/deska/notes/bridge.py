@@ -188,6 +188,33 @@ class NotesApi:
     def add_asset(self, data_url: str) -> str | None:
         return self._core.store.add_asset(data_url)
 
+    # ---------- 筆記助理 ----------
+    # 都不排隊：送訊息要等服務啟動，讀紀錄要問服務；需要鎖的地方助理自己會拿。
+
+    @_exposed(locked=False)
+    def assistant_send(self, text: str, session_id: str | None = None, page: str | None = None) -> dict[str, Any]:
+        return self._core.assistant.send(text, session_id, page)
+
+    @_exposed(locked=False)
+    def assistant_stop(self, session_id: str) -> bool:
+        return self._core.assistant.interrupt(str(session_id))
+
+    @_exposed(locked=False)
+    def assistant_snapshot(self, session_id: str | None = None) -> dict[str, Any]:
+        return self._core.assistant.snapshot(session_id)
+
+    @_exposed(locked=False)
+    def assistant_apply(self, session_id: str, keys: list[str] | None = None) -> dict[str, Any]:
+        return self._core.assistant.apply(str(session_id), keys)
+
+    @_exposed(locked=False)
+    def assistant_discard(self, session_id: str, keys: list[str] | None = None) -> list[dict[str, Any]]:
+        return self._core.assistant.discard(str(session_id), keys)
+
+    @_exposed(locked=False)
+    def assistant_undo(self, session_id: str) -> dict[str, Any]:
+        return self._core.assistant.undo(str(session_id))
+
     @_exposed()
     def view_image(self, src: str, title: str = "") -> dict[str, Any]:
         """把筆記裡的一張圖放到檢視視窗放大看。src 是頁面上那張圖的網址。"""

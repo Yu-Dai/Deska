@@ -151,7 +151,8 @@ class ShellCore:
         self._ingest_step: tuple[str, str] = ("", "")
         self._stop = threading.Event()
         self.notes = NotesCore(ui, lambda: self.settings, lambda: settings_module.save(paths.settings_file(), self.settings),
-                               lambda tab: self.open_settings(tab), kb=_NotesKb(self), open_image=self._open_note_image)
+                               lambda tab: self.open_settings(tab), kb=_NotesKb(self), open_image=self._open_note_image,
+                               post=lambda window, event, payload: self.outbox.post(window, event, payload))
         self.catalog_check_seconds = CATALOG_CHECK_SECONDS
 
     # ---- 啟動與結束 ----
@@ -920,6 +921,7 @@ class ShellCore:
         warning = autostart.apply(merged.window.auto_launch) if merged.window.auto_launch != before.window.auto_launch else None
         if model_changed:
             self._restart_service()
+            self.notes.model_changed()
         self._refresh_orb()
         return {"ok": True, "state": self.state(), "warning": warning or ""}
 

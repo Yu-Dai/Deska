@@ -15,6 +15,7 @@ from typing import Any, Callable, Protocol
 
 from ..settings import NOTE_LEVEL_DEFAULT as LEVEL_DEFAULT, NoteSettings, Settings
 from . import kblink, modelclient, osutil
+from .assistant import NoteAssistant
 from .organizer import Organizer
 from .store import DUE_FORMAT, Store
 
@@ -59,8 +60,12 @@ class KbHost(Protocol):
 class NotesCore:
     def __init__(self, ui: Ui, get_settings: Callable[[], Settings], persist: Callable[[], None],
                  open_settings: Callable[[str], None], kb: KbHost | None = None,
-                 open_image: Callable[[str, str, Path | None], None] | None = None) -> None:
+                 open_image: Callable[[str, str, Path | None], None] | None = None,
+                 post: Callable[[str, str, Any], None] | None = None) -> None:
         self.kb = kb
+        # 筆記助理（筆記本右側面板的對話）。事件從讀模型輸出的執行緒來，用 post 排進佇列，不等畫面。
+        self.assistant = NoteAssistant(lambda: self.store, get_settings, self.lock,
+                                       lambda event, payload: (post or ui.emit)(WINDOW_NOTEBOOK, event, payload), self.changed)
         self._open_image = open_image
         self.ui = ui
         self.lock = threading.RLock()  # 介面的每個呼叫都在各自的執行緒，讀寫檔案要排隊
@@ -103,6 +108,7 @@ class NotesCore:
 
     def stop(self) -> None:
         self._stop.set()
+        self.assistant.stop()
 
     def _background(self) -> None:
         """常駐的背景工作：啟動時清一次沒用到的圖片，之後定時看有沒有提醒到期。"""
@@ -384,6 +390,10 @@ class NotesCore:
         if self.settings.hotkey != before.hotkey or self.hotkey_error:
             self.apply_hotkey()
         self.changed()
+
+    def model_changed(self) -> None:
+        """模型設定改了：筆記助理下次用到時照新的設定啟動。"""
+        self.assistant.reset()
 
     def notes_state(self) -> dict[str, Any]:
         return {
