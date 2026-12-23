@@ -78,6 +78,19 @@ def build_ingest_env(settings: Settings, token: str, workspace: str) -> dict[str
     return env
 
 
+def new_token() -> str:
+    return secrets.token_hex(24)
+
+
+def build_notes_env(settings: Settings, token: str, notes_dir: str) -> dict[str, str]:
+    """筆記助理的環境變數：同一組模型設定，加上筆記資料夾。不帶知識庫、外部工具、skill 與使用者給問答的額外指示。"""
+    env = build_env(settings, token, with_catalog=False)
+    for name in ("DESKA_WIKI_MCP", "DESKA_WIKI_CONFIG", "DESKA_CUSTOM_PROMPT", "DESKA_EXTERNAL_TOOLS", "DESKA_SKILLS_DIRS", "DESKA_SKILLS_OFF"):
+        env.pop(name, None)
+    env.update({"DESKA_NOTES_DIR": notes_dir, "DESKA_SESSIONS_DIR": str(paths.note_sessions_dir()), "DESKA_SUBAGENTS": "0"})
+    return env
+
+
 class AgentService:
     def __init__(self, on_log: Callable[[str], None] | None = None, config: str = "agent.config.ts") -> None:
         self._on_log = on_log or (lambda line: None)

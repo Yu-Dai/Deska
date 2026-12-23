@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from . import paths
 from .client import AgentClient, ApiError
+from . import service as service_module
 from .service import AgentService, ServiceError
 from .settings import Settings
 
@@ -63,9 +64,12 @@ def preview_of(text: str) -> str:
 
 
 class Coordinator:
-    def __init__(self, service: AgentService, get_settings: Callable[[], Settings]) -> None:
+    def __init__(self, service: AgentService, get_settings: Callable[[], Settings],
+                 make_env: Callable[[Settings, str], dict[str, str]] | None = None) -> None:
         self._service = service
         self._get_settings = get_settings
+        # 問答以外的服務（筆記助理）用自己的環境變數：給設定與這次的 token，回傳整組環境變數。
+        self._make_env = make_env
         self._tasks: dict[str, Task] = {}
         self._lock = threading.RLock()
         # 以下回呼由殼層指定。都在背景執行緒被呼叫，接收端要自己處理執行緒切換。
@@ -78,15 +82,19 @@ class Coordinator:
     def client(self) -> AgentClient:
         """取得用戶端；服務沒在跑就先啟動。起不來時丟出 ServiceError。"""
         if not self._service.running:
-            self._service.start(self._get_settings())
+            self._start()
         assert self._service.url is not None
         return AgentClient(self._service.url, self._service.token)
+
+    def _start(self) -> None:
+        settings = self._get_settings()
+        self._service.start(settings, self._make_env(settings, service_module.new_token()) if self._make_env else None)
 
     def restart_service(self) -> None:
         """設定或知識庫掛載改變後呼叫。執行到一半的對話在重啟後接著做，不會遺失。"""
         with self._lock:
             running = [task for task in self._tasks.values() if task.status == STATUS_RUNNING]
-        self._service.start(self._get_settings())
+        self._start()
         client = self.client()
         for task in running:
             try:

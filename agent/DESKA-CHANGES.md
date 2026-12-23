@@ -96,3 +96,9 @@
 - `src/server.ts`：收到訊息時先套用 `applySlashSkill()`。
 
 Deska 自己的部分不在骨幹裡：`tools/artifact.ts`（只能寫進那場對話 workspace 的 `write_file`，HTML 會先檢查有沒有會壞掉的問題、有沒有先讀 skill）、`tools/diagramcheck.ts`、`skills/`（隨附的 skill，共用的版型改了要五份一起換）。
+
+## 模型回空白時報錯
+
+- `src/core/loop.ts`：模型回了一則沒有文字、也沒有工具呼叫的訊息時丟出錯誤，不把它記成一則回覆。原本這種情況會讓這一輪「正常結束」但什麼都沒做，使用者看不出原因（實測 qwen 偶爾會這樣）。丟出錯誤後殼層會接續重問，再不行就把錯誤顯示出來。
+
+Deska 的筆記助理也不在骨幹裡：`notes.config.ts`（另一個服務的設定）、`tools/notetools.ts`（查筆記、提出修改；修改只寫進那場對話 workspace 的 `changes.json`，由殼層在使用者確認後套用）。

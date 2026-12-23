@@ -106,6 +106,11 @@ def sessions_dir() -> Path:
     return data_dir() / "sessions"
 
 
+def note_sessions_dir() -> Path:
+    """筆記助理的對話紀錄與暫存的修改。和問答的對話分開放。"""
+    return data_dir() / "note-sessions"
+
+
 def wiki_config_file() -> Path:
     """Deska 自己的知識庫掛載設定，不與其他工具共用 ~/.llm-wiki/config.json。"""
     return data_dir() / "wiki-config.json"

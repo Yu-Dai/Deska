@@ -252,3 +252,24 @@ test('執行中再送訊息會被拒絕', async () => {
     await h.cleanup();
   }
 });
+
+test('模型回空白（沒有文字也沒有工具呼叫）：當成錯誤，不留下空白訊息，續跑會重問', async () => {
+  const h = await createHarness([{ text: '' }, { text: '這次有回答' }]);
+  try {
+    const runner = h.agent.createSession('x');
+    runner.sendMessage('x');
+    await runner.whenSettled();
+    const error = runner.store.events.find((e) => e.type === 'error') as EventOf<'error'>;
+    assert.match(error.message, /模型回了空白的內容/);
+    assert.equal((runner.store.events.at(-1) as EventOf<'turn.finished'>).reason, 'error');
+    assert.equal(runner.store.events.some((e) => e.type === 'assistant.message'), false);
+
+    assert.equal(runner.canResume, true);
+    runner.resume();
+    await runner.whenSettled();
+    assert.equal((runner.store.events.at(-1) as EventOf<'turn.finished'>).reason, 'done');
+    assert.equal((runner.store.events.filter((e) => e.type === 'assistant.message').at(-1) as EventOf<'assistant.message'>).text, '這次有回答');
+  } finally {
+    await h.cleanup();
+  }
+});
