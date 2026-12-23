@@ -234,7 +234,7 @@ export function ingestStart(root, sourceArg, opts = {}) {
     '不要修改 index.md、log.md、.kb/、raw/ 裡的任何檔案，也不要自己執行 git 指令。',
     '',
     `== 現有分類 ==`,
-    cats.length ? cats.join('、') : '（還沒有任何頁面，請依 SCHEMA.md 決定分類）',
+    cats.length ? `${cats.join('、')}\n（有合適的就用；主題不一樣就新增分類，照 SCHEMA.md 的分類方式命名）` : '（還沒有任何頁面，請依 SCHEMA.md 的分類方式決定分類）',
     '',
     '== 可能相關的既有頁面（檔案在 wiki/<代號>.md）==',
     related.length ? related.map((p) => `- ${p.id}｜${p.title}｜${p.summary}${p.cites ? '【已引用這份來源】' : ''}`).join('\n') : '（沒有）',
