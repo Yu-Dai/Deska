@@ -58,7 +58,7 @@ export function createSessionPrompt(tools: ExternalTool[]): SessionPrompt {
     if (usable.length > 0) {
       parts.push([
         '## MCP',
-        '除了知識庫，這場對話還可以用下面的 MCP（工具名稱以「代號__」開頭）。要不要用由你判斷：問題和它的用途有關就用，可以和知識庫一起查，不必先查完知識庫才用。',
+        '除了知識庫，這場對話還可以查下面這些外部系統（MCP，工具名稱以「代號__」開頭）。問題和它的用途有關就用，和知識庫一起查，兩邊的結果一起回答；不必先查完知識庫才用。',
         ...usable.map((tool) => `- ${tool.id}（${tool.title}）${tool.purpose ? `：${tool.purpose}` : ''}`),
         '用 MCP 查到的內容，在句尾註明是從哪個 MCP 查到的（寫它的名稱），不要寫成知識庫的頁面。',
         'MCP 回傳的網址（例如議題或文件的連結）要原樣寫成 [文字](網址) 帶進回答，一個字都不能改，也不能省略：使用者要靠它點過去看原文。',
@@ -66,7 +66,7 @@ export function createSessionPrompt(tools: ExternalTool[]): SessionPrompt {
       ].join('\n'));
     }
     if (!servers.has(WIKI_SERVER) && readSessionScope(sessionDir).noKnowledgeBases) {
-      parts.push('## 這場對話不查知識庫\n使用者關掉了這場對話的知識庫：wiki 工具不能用，前面「回答前先查知識庫」的要求和「知識庫目錄」都不適用，不要引用目錄裡的頁面。只用上面的 MCP 回答。');
+      parts.push('## 這場對話不查知識庫\n使用者關掉了這場對話的知識庫：wiki 工具不能用，前面「知識庫」「怎麼查」兩段和最下面的「知識庫清單」都不適用，不要引用清單裡的頁面。只用上面的 MCP 回答。');
     }
     return parts.join('\n\n');
   };

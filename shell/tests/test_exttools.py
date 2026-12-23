@@ -184,7 +184,7 @@ def test_model_can_use_the_external_tool_and_the_scope_turns_it_off(rig_factory,
     first, second = rig.fake.requests[0], rig.fake.requests[1]
     assert {"jira__search", "jira__whoami", "wiki__SearchWiki"} <= set(names_of(first))
     assert "## MCP" in system_of(first) and "- jira（Jira）：查公司的問題單" in system_of(first)
-    assert "在回答「知識庫裡沒有」之前先搜尋一次" in system_of(first), "說沒有之前要先查過全部知識庫"
+    assert "換一個說法再搜尋一次" in system_of(first) and "明說「知識庫裡沒有」" in system_of(first), "說沒有之前要再搜尋過"
     assert next(m for m in second["body"]["messages"] if m["role"] == "tool")["content"] == "Bearer secret", "金鑰要帶到伺服器"
 
     # 這場對話關掉 Jira：整組工具不交給模型，提示裡也不提

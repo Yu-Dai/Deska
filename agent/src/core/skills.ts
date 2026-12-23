@@ -51,7 +51,7 @@ export function renderSkillIndex(skills: SkillEntry[]): string {
   const lines = skills.map((s) => `- ${s.name}：${s.description}`);
   return [
     '## 可用的 Skill',
-    '以下每個 skill 是一份針對特定工作的操作說明。任務符合某個 skill 的描述時，先呼叫 load_skill 讀取完整說明，再照說明做。',
+    '每個 skill 是做某一種成品或某一種工作的操作說明，這裡只列名稱與用途。使用者要的東西符合其中一個時，先用 load_skill 讀它的完整說明，再照說明做。',
     ...lines,
   ].join('\n');
 }

@@ -164,7 +164,7 @@ def test_assistant_runs_a_turn_with_its_own_service(tmp_path):
         names = sorted(tool["function"]["name"] for tool in first["tools"])
         assert names == sorted(["list_notes", "search_notes", "read_note", "move_section", "append_note", "replace_section",
                                 "edit_note", "write_note", "move_note", "delete_note"])
-        assert "筆記助理" in first["messages"][0]["content"] and "知識庫目錄" not in first["messages"][0]["content"]
+        assert "筆記助理" in first["messages"][0]["content"] and "知識庫清單" not in first["messages"][0]["content"]
 
         # 面板重新打開：拿得到對話紀錄與還沒確定的修改
         snap = rig.assistant.snapshot(sid)

@@ -223,7 +223,7 @@ def test_orb_mode_collapses_on_ask_and_on_follow_up(shell):
     assert core.outbox.flush()
     forwarded = [payload["event"]["type"] for payload in ui.events(WINDOW_CHAT, "session-event")[before:]]
     assert "text.delta" in forwarded and forwarded[-1] == "turn.finished"
-    assert "知識庫目錄" not in fake.requests[0]["body"]["messages"][0]["content"], "沒有掛載知識庫時不該有目錄"
+    assert "# 知識庫清單" not in fake.requests[0]["body"]["messages"][0]["content"], "沒有掛載知識庫時不該有清單"
 
 
 @NEEDS_NODE
@@ -283,8 +283,9 @@ def test_limits_and_mounted_knowledge_bases_reach_the_agent(shell):
     wait_until(lambda: api.get_activity()["running"] == 0)
     assert len(fake.requests) == 2, "步數上限設為 2，模型只會被呼叫兩次"
     system = fake.requests[0]["body"]["messages"][0]["content"]
-    assert "## 知識庫 sample-uart：DB1 UART 範例知識庫（共 12 頁，以下是完整目錄）" in system
-    assert "- uart/baud-rate：鮑率計算 — UART0 鮑率的計算式" in system and "直接用 wiki__ReadWiki 讀" in system
+    assert "## 知識庫 sample-uart：DB1 UART 範例知識庫" in system and "（共 12 頁）" in system
+    assert "# 知識庫清單" in system and "完整目錄" not in system, "清單只有標題與摘要，不能說成完整"
+    assert "- uart/baud-rate：鮑率計算 — UART0 鮑率的計算式" in system and "## 怎麼查" in system and "不需要先搜尋" not in system
     assert core.coordinator.task(result["sessionId"]).status == "failed"
 
 

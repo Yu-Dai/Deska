@@ -34,7 +34,7 @@ export function createWriteFileTool(): AgentTool {
   const rejections = new Map<string, number>();
   return defineTool({
     name: 'write_file',
-    description: '把文字寫入 workspace 內的檔案，會覆寫既有內容，自動建立上層資料夾。要交給使用者看的成品（圖解、報告、投影片…）寫成 .html 檔，使用者可以直接打開。寫 .html 之前一定要先用 load_skill 讀適合的 skill，照它的說明寫，不要自己從頭寫整頁 HTML。',
+    description: '寫出要交給使用者的成品（圖解、報告、投影片、速查表、檢查清單）：一個 .html 檔，使用者可以直接打開。寫之前要先用 load_skill 讀適合的 skill，照它的說明寫。path 只寫檔名，檔案放在這場對話自己的資料夾（workspace），同名的會被覆寫。',
     risk: 'write',
     inputSchema: z.object({
       path: z.string().describe('workspace 內的檔案路徑'),

@@ -1,4 +1,4 @@
-"""放進問答服務系統提示的「知識庫目錄」。
+"""放進問答服務系統提示的「知識庫清單」（每個知識庫有哪些頁面：標題與一句摘要，沒有內文）。
 
 讓模型一開始就知道有哪些知識庫、裡面有哪些頁面，常常可以跳過搜尋直接讀對的頁面。
 但系統提示每一次模型呼叫都會重送，所以有預算上限，每個知識庫依大小分三級：
@@ -39,6 +39,7 @@ class Entry:
     name: str
     title: str
     categories: dict[str, list[str]] = field(default_factory=dict)  # 分類 → 該分類的頁面行（已是要輸出的文字）
+    description: str = ""   # kb.json 的 description：這個知識庫在講什麼
     level: str = LEVEL_NAME
 
     @property
@@ -47,14 +48,14 @@ class Entry:
 
     def render(self, level: str | None = None) -> str:
         level = level or self.level
-        head = f"## 知識庫 {self.name}：{self.title}"
+        head = f"## 知識庫 {self.name}：{self.title}" + (f" — {self.description}" if self.description else "")
         if level == LEVEL_FULL:
             body = [f"分類 {category}：\n" + "\n".join(lines) for category, lines in self.categories.items()]
-            return "\n".join([f"{head}（共 {self.pages} 頁，以下是完整目錄）", *body])
+            return "\n".join([f"{head}（共 {self.pages} 頁）", *body])
         if level == LEVEL_OUTLINE:
             outline = "、".join(f"{category}（{len(lines)} 頁）" for category, lines in self.categories.items())
-            return f"{head}（共 {self.pages} 頁，只列分類）\n分類：{outline}"
-        return f"{head}（目錄未列出）"
+            return f"{head}（共 {self.pages} 頁，頁面太多，這裡只列分類；用搜尋找頁面）\n分類：{outline}"
+        return f"{head}（頁面沒有列在這裡；用搜尋找頁面）"
 
 
 def parse_index(text: str) -> dict[str, list[str]]:
@@ -131,7 +132,11 @@ def collect() -> list[Entry]:
             categories = parse_index(index.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError):
             categories = {}
-        entries.append(Entry(name=kb.name, title=kb.title or kb.name, categories=categories))
+        try:
+            description = str(json.loads((_root_of(kb) / "kb.json").read_text(encoding="utf-8")).get("description") or "").strip()
+        except (OSError, ValueError, AttributeError):
+            description = ""
+        entries.append(Entry(name=kb.name, title=kb.title or kb.name, categories=categories, description=description))
     return entries
 
 

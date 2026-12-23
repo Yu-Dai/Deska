@@ -34,7 +34,7 @@ def test_small_knowledge_base_gets_full_catalog():
     catalog.plan([small], catalog.budget_chars(32_000))
     assert small.level == LEVEL_FULL
     text = small.render()
-    assert text.startswith("## 知識庫 demo：範例（共 3 頁，以下是完整目錄）")
+    assert text.startswith("## 知識庫 demo：範例（共 3 頁）")
     assert "- uart/baud-rate：鮑率計算 — UART0 鮑率的計算式" in text
 
 
@@ -42,7 +42,7 @@ def test_large_knowledge_base_gets_outline_only():
     large = entry("big", 300)
     catalog.plan([large], catalog.budget_chars(128_000))
     assert large.level == LEVEL_OUTLINE, "超過 100 頁時，即使預算夠也只列分類"
-    assert large.render() == "## 知識庫 big：big 知識庫（共 300 頁，只列分類）\n分類：" + "、".join(f"cat{i}（20 頁）" for i in range(15))
+    assert large.render() == "## 知識庫 big：big 知識庫（共 300 頁，頁面太多，這裡只列分類；用搜尋找頁面）\n分類：" + "、".join(f"cat{i}（20 頁）" for i in range(15))
 
 
 def test_budget_downgrades_the_largest_first_and_never_overflows():
@@ -67,7 +67,7 @@ def test_budget_follows_context_length():
 def test_knowledge_base_without_index_is_listed_by_name():
     missing = Entry(name="shared-kb", title="共享庫")
     catalog.plan([missing], 10_000)
-    assert missing.level == LEVEL_NAME and missing.render() == "## 知識庫 shared-kb：共享庫（目錄未列出）"
+    assert missing.level == LEVEL_NAME and missing.render() == "## 知識庫 shared-kb：共享庫（頁面沒有列在這裡；用搜尋找頁面）"
 
 
 def test_shared_cache_path_matches_wiki_mcp(monkeypatch, tmp_path):

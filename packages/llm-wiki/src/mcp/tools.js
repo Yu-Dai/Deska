@@ -10,12 +10,12 @@ import {
 import { CONFIG_EXAMPLE } from './config.js';
 
 export const SERVER_INSTRUCTIONS = [
-  '這是唯讀的 wiki 知識庫。回答問題前先查知識庫，典型流程：',
-  '1. GetWikiInfo：看有哪些知識庫，以及知識庫的頁面目錄。',
-  '2. SearchWiki：用關鍵字搜尋（terms，中文、英文、縮寫都試），或直接從目錄挑頁面。\n   GrepWiki：知道確切的寫法或格式時用（函式名、巨集、暫存器位址、錯誤碼、設定鍵），用 regex 樣式逐行比對並列出命中的行；找程式碼時加 scope="raw"。',
-  '3. ReadWiki：讀取頁面全文。頁面用「分類/名稱」這種代號指稱，例如 uart/baud-rate。',
-  '4. 頁面內容不夠細時，用 FetchRaw 讀取頁面「來源」列出的原始檔段落。',
-  '5. 頁面有圖片、而且需要看圖才能回答時，用 FetchImage 讀取頁面「本頁的圖片」列出的路徑。',
+  '這是唯讀的 wiki 知識庫：每個知識庫是一批文件整理成的頁面，頁面後面有它根據的原始來源。回答問題前先查，典型流程：',
+  '1. SearchWiki：用關鍵字搜尋頁面的內文（同一件事的中文、英文、縮寫各放一個詞），找出哪些頁面提到這件事。不填 kb 就是搜尋全部知識庫。\n   GrepWiki：知道確切的寫法或格式時用（函式名、巨集、暫存器位址、錯誤碼、設定鍵），用 regex 樣式逐行比對並列出命中的行；找程式碼時加 scope="raw"。\n   GetWikiInfo：想知道有哪些知識庫、或瀏覽某個知識庫有哪些頁面時用。它只列標題與摘要，看不到內文，不要只靠它挑頁面。',
+  '2. ReadWiki：讀取頁面全文。搜尋結果裡「命中」那一句和問題有關的頁面都讀，不要只讀第一筆，也不要只看標題。頁面用「分類/名稱」這種代號指稱，例如 uart/baud-rate；不同知識庫的頁面寫成「知識庫代號:分類/名稱」可以一次讀。',
+  '3. 頁面內容不夠細時，用 FetchRaw 讀取頁面「來源」列出的原始檔段落。',
+  '4. 頁面有圖片、而且需要看圖才能回答時，用 FetchImage 讀取頁面「本頁的圖片」列出的路徑。',
+  '5. 讀過的頁面沒有問題要的具體內容時，換個說法再搜尋一次，或讀其他知識庫命中的頁面，不要直接下結論。',
   '回答時註明依據的頁面代號。知識庫沒有的內容要明說查不到，不要自行編造。',
 ].join('\n');
 
@@ -86,7 +86,7 @@ export function getWikiInfo(mounts, args = {}) {
       if (k.shared?.state === 'failed') out.push(`  注意：這次無法從共享資料夾更新（${k.shared.error}），目前使用的是本機快取，內容可能不是最新的。`);
     }
     if (mounts.problems.length) out.push('', '注意，以下知識庫沒有掛載成功（請轉告使用者）：', ...mounts.problems.map((p) => `- ${p}`));
-    out.push('', `下一步：SearchWiki(terms=["關鍵字"]) 搜尋全部知識庫；或 GetWikiInfo(kb=${q(kbs[0].name)}) 看該庫的頁面目錄。`);
+    out.push('', `下一步：要找某件事寫在哪一頁，用 SearchWiki(terms=["關鍵字"]) 搜尋全部知識庫的內文；想瀏覽某個知識庫有哪些頁面，用 GetWikiInfo(kb=${q(kbs[0].name)})。`);
     return out.join('\n');
   }
 
@@ -99,7 +99,7 @@ export function getWikiInfo(mounts, args = {}) {
     byCat.get(c).push(p);
   }
   const head = `知識庫 ${kb.name}｜${kb.meta.title}｜共 ${kb.pages.size} 頁`;
-  const readHint = `下一步：ReadWiki(kb=${q(kb.name)}, pages=["分類/名稱"]) 讀取頁面；或 SearchWiki(terms=["關鍵字"], kb=${q(kb.name)}) 搜尋。`;
+  const readHint = `這裡只有標題與摘要，看不到內文。下一步：ReadWiki(kb=${q(kb.name)}, pages=["分類/名稱"]) 讀取頁面；要找某件事寫在哪一頁，用 SearchWiki(terms=["關鍵字"]) 搜尋內文。`;
 
   if (category) {
     const pages = byCat.get(category);
@@ -169,7 +169,14 @@ function widening(mounts, args, run) {
   const all = mounts.all();
   const whole = `全部 ${all.length} 個知識庫`;
   const first = run(kbs, scope, args.kb ? `知識庫 ${kbs[0].name}` : whole, { limit, offset, narrowed: Boolean(args.kb) });
-  if (!first.none) return first.text;
+  if (!first.none) {
+    // 指定了一個知識庫而且有結果時，順便看其他知識庫：只回指定的那一個，呼叫的一方不會知道別處也有寫，而答案可能正好在那裡。
+    if (!args.kb || all.length < 2 || offset > 0) return first.text;
+    const rest = all.filter((k) => k !== kbs[0]);
+    const other = run(rest, scope, rest.length === 1 ? `知識庫 ${rest[0].name}` : `其他 ${rest.length} 個知識庫`, { limit: OTHER_KB_PREVIEW, offset: 0, narrowed: false });
+    if (other.none) return first.text;
+    return [first.text, '', `--- 你指定了 kb=${q(kbs[0].name)}，但其他知識庫也有命中（不同人整理的，內容可能互相補充或有出入，回答前也要看）---`, other.text].join('\n');
+  }
 
   // 查無結果時，工具自己把範圍放大再查，不等呼叫的一方想到：
   // 指定了一個知識庫就改查其餘的知識庫；查的是頁面就再查原始來源檔。
@@ -199,6 +206,11 @@ function perKb(byKb, shown, kbs, unit, argHint) {
   if (hidden.length > 0) lines.push(`${hidden.join('、')} 的結果不在這次顯示的結果裡：要看的話加上 kb 再查一次，例如 ${argHint}, kb=${q(hidden[0])})。`);
   return lines;
 }
+
+// 指定了知識庫時，順便列出其他知識庫的前幾筆
+const OTHER_KB_PREVIEW = 3;
+// 搜尋結果最後的讀取範例最多示範幾個知識庫
+const READ_EXAMPLE_KBS = 4;
 
 /** SearchWiki 的關鍵字搜尋。回傳 { none, place, what, advice, text }：none 是完全沒有命中。 */
 function termsReport(mounts, kbs, terms, { scope, where, limit, offset }) {
@@ -236,7 +248,16 @@ function termsReport(mounts, kbs, terms, { scope, where, limit, offset }) {
   out.push('');
   if (found.total > offset + shown.length) out.push(`還有 ${found.total - offset - shown.length} 筆：再呼叫一次並加上 offset=${offset + shown.length}，或改用更精確的關鍵字。`);
   const first = shown[0];
-  if (scope === 'wiki') out.push(`下一步：ReadWiki(kb=${q(first.kb)}, pages=[${q(first.id)}]) 讀取頁面全文。不要只看標題挑第一筆：「命中」那一行和問題有關的頁面都要讀，答案常常寫在標題不像的頁面內文裡。`);
+  if (scope === 'wiki') {
+    // 範例直接示範「每個知識庫排最前面的那一頁一起讀」：只示範第一筆的話，提問的一方通常就只讀第一筆。
+    const tops = [...new Map(shown.map((r) => [r.kb, r]).reverse()).values()].reverse().slice(0, READ_EXAMPLE_KBS);
+    if (tops.length > 1) {
+      out.push(`下一步：ReadWiki(pages=[${tops.map((r) => q(`${r.kb}:${r.id}`)).join(', ')}]) 讀取頁面全文（不同知識庫的頁面可以這樣一次讀）。`);
+      out.push('「命中」那一句和問題有關的頁面都要讀，不要只看標題、也不要只讀第一筆：答案常常寫在標題不像的頁面內文裡；不同知識庫是不同人整理的，內容可能互相補充或有出入。');
+    } else {
+      out.push(`下一步：ReadWiki(kb=${q(first.kb)}, pages=[${q(first.id)}]) 讀取頁面全文。「命中」那一句和問題有關的頁面都要讀，不要只看標題挑。`);
+    }
+  }
   else {
     const at = first.hits[0]?.line ?? 1;
     out.push(`下一步：FetchRaw(kb=${q(first.kb)}, path=${q(first.path)}, start_line=${Math.max(1, at - 10)}, end_line=${at + 30}) 讀取命中位置前後的內容。`);
@@ -328,7 +349,7 @@ function renderPage(mounts, kb, page) {
     else linkLines.push(`- ${l.kb ? `${l.kb}:` : ''}${l.id}（頁面不存在）`);
   }
   if (linkLines.length) out.push('--- 本頁連到的頁面（可用 ReadWiki 讀取）---', ...linkLines, '');
-  if (page.sources.length) out.push('--- 本頁的來源（可用 FetchRaw 讀取，path 直接填下面的寫法）---', ...page.sources.map((s) => `- ${s.ref}`), '');
+  if (page.sources.length) out.push('--- 本頁的來源（這一頁寫得不夠細、要看原文時用 FetchRaw 讀取，path 直接填下面的寫法）---', ...page.sources.map((s) => `- ${s.ref}`), '');
   // 別的知識庫有同代號或同標題的頁面時主動說：模型通常讀到第一個就回答，兩邊寫的不一樣也不會發現。
   const sameTitle = (other) => other.title.trim().toLowerCase() === page.title.trim().toLowerCase();
   const twins = [];
@@ -354,6 +375,12 @@ export function readWiki(mounts, args = {}) {
   let used = 0;
   for (const ref of refs) {
     const n = normalizePageRef(ref);
+    // 寫成「知識庫代號/分類/名稱」也接受：第一段是掛載中的知識庫代號、後面剛好是分類/名稱。
+    const segments = n.id.split('/');
+    if (!n.kb && segments.length === 3 && mounts.get(segments[0])) {
+      n.kb = segments[0];
+      n.id = segments.slice(1).join('/');
+    }
     const { kb, error } = pickKb(mounts, n.kb ?? args.kb);
     if (error) {
       problems.push(`「${ref}」：${error}`);
@@ -382,6 +409,8 @@ export function readWiki(mounts, args = {}) {
   }
 
   if (problems.length) parts.push(['--- 沒有讀到的頁面 ---', ...problems].join('\n'), '');
+  // 讀到的頁面沒有要找的內容時，往同一份來源挖不是唯一的路：別的頁面、別的知識庫可能才有。
+  if (parts.length) parts.push('（這幾頁沒有問題要的具體內容時：用 SearchWiki 換個關鍵詞搜尋全部知識庫的內文，別的頁面或別的知識庫可能才有。）');
   if (deferred.length) {
     const byKb = new Map();
     for (const d of deferred) byKb.set(d.kb, [...(byKb.get(d.kb) ?? []), d.id]);

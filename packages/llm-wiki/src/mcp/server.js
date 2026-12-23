@@ -16,7 +16,7 @@ const TOOLS = [
   {
     name: 'GetWikiInfo',
     fn: getWikiInfo,
-    description: '列出知識庫與頁面目錄。不帶參數：列出所有已掛載的知識庫（代號、分類、描述、頁數）。帶 kb：列出該知識庫的頁面目錄；頁面很多時先回分類大綱，再帶 category 取該分類的頁面。查資料時先呼叫這個工具。',
+    description: '列出有哪些知識庫，或某個知識庫有哪些頁面（只有標題與一句摘要，沒有內文）。想知道有哪些知識庫、或瀏覽某個知識庫和分類裡有什麼時用。不帶參數：列出所有已掛載的知識庫（代號、分類、描述、頁數）。帶 kb：列出該知識庫的頁面；頁面很多時先回分類大綱，再帶 category 取該分類的頁面。要找某件事寫在哪一頁，用 SearchWiki。',
     inputSchema: {
       kb: z.string().optional().describe('知識庫代號，例如 "uart-driver"。省略則列出所有知識庫'),
       category: z.string().optional().describe('有帶 kb 時：頁面分類，例如 "uart"。沒帶 kb 時：只列出這個分類的知識庫'),
@@ -26,7 +26,7 @@ const TOOLS = [
   {
     name: 'SearchWiki',
     fn: searchWikiTool,
-    description: '用關鍵字搜尋知識庫，找某個主題的頁面時用。多個關鍵字任一命中即算，不分大小寫，不是語意搜尋；中文、英文、縮寫都放進去命中率較高。回傳頁面代號、摘要、命中片段。查無結果時會自動放大範圍再查一次（指定了 kb 就改查其他知識庫，查頁面就再查原始來源檔），回傳內容會說明查過哪些地方。知道確切的寫法（函式名、位址、錯誤碼）時改用 GrepWiki。',
+    description: '用關鍵字搜尋頁面的內文、標題與關鍵字，找出哪些頁面提到這件事。要找資料時用這個：答案常常寫在標題看不出來的頁面內文裡，光看標題挑頁面會漏掉。不填 kb 就是一次搜尋全部知識庫。多個關鍵字任一命中即算，命中的詞越多、詞越少見的頁面排越前面；不分大小寫，不是語意搜尋，所以同一件事的中文、英文、縮寫各放一個詞。回傳每一頁的代號、摘要，以及內文裡命中的那一句。查無結果時會自動放大範圍再查一次（指定了 kb 就改查其他知識庫，查頁面就再查原始來源檔），回傳內容會說明查過哪些地方。知道確切的寫法（函式名、位址、錯誤碼）時改用 GrepWiki。',
     inputSchema: {
       terms: strOrList.optional().describe('關鍵字陣列，例如 ["鮑率", "baud rate", "BRR"]'),
       kb: z.string().optional().describe('知識庫代號。省略則搜尋所有知識庫'),
@@ -51,7 +51,7 @@ const TOOLS = [
   {
     name: 'ReadWiki',
     fn: readWiki,
-    description: '讀取一個或多個頁面的全文。頁面代號是「分類/名稱」，從 GetWikiInfo 或 SearchWiki 的結果取得。回傳內容附該頁連到的其他頁面與來源清單。',
+    description: '讀取一個或多個頁面的全文。頁面代號是「分類/名稱」，從 SearchWiki 或 GetWikiInfo 的結果取得。一次可以讀好幾頁；要一次讀不同知識庫的頁面時，不填 kb，每個代號前面加上知識庫代號，寫成「知識庫代號:分類/名稱」。回傳內容附該頁連到的其他頁面、它根據的來源，以及別的知識庫同主題的頁面。',
     inputSchema: {
       kb: z.string().optional().describe('知識庫代號。只掛載一個知識庫時可省略'),
       pages: strOrList.describe('頁面代號陣列，例如 ["uart/baud-rate", "guide/init-uart"]'),
