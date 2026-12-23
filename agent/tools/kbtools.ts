@@ -207,7 +207,7 @@ export function createKbTools(options: KbToolOptions): AgentTool[] {
 
   const kb = defineTool({
     name: 'kb',
-    description: '執行 kb 指令（這裡沒有終端機，所有 kb 指令都用這個工具執行）。args 填「kb」後面的部分，例如 "ingest start raw/spec.md"、"ingest commit"、"resolve raw/spec.md#3.2"。回傳指令的完整輸出，照輸出的「下一步」做。',
+    description: '執行 kb 指令（這裡沒有終端機，所有 kb 指令都用這個工具執行）。args 填「kb」後面的部分，例如 "ingest start raw/spec.md"、"ingest commit"、"resolve raw/spec.md#3.2"。回傳指令的完整輸出，裡面會寫下一步或怎麼修正；任務另有交代時以任務為準。',
     risk: 'read',
     inputSchema: z.object({ args: z.string().describe('kb 後面的指令與參數，不要包含開頭的 kb') }),
     async execute(input: { args: string }, context) {

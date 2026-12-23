@@ -387,3 +387,27 @@ test('separateBudget：subagent 的時間與 token 不佔主 session 的上限�
     await h.cleanup();
   }
 });
+
+test('subagent 類型可以用 toolFilter 只留一部分工具；沒有寫檔工具時回報格式不提寫檔；guide: false 不附通用的交辦說明', async () => {
+  const h = await createHarness(responder(
+    (role) => (role.toolResults === 0 ? { toolCalls: [delegateCall('d1', '看資料夾裡有什麼', { type: 'reader' })] } : { text: '好' }),
+    () => ({ text: '結論：空的' }),
+  ), { subagents: { enabled: true, guide: false, types: {
+    reader: { description: '只讀', systemPrompt: '你只負責讀。', toolFilter: (name: string) => name === 'read_file' || name === 'list_dir' },
+  } } });
+  try {
+    const runner = h.agent.createSession('x');
+    runner.sendMessage('看一下');
+    await runner.whenSettled();
+    const mainRequest = h.fake.requests.find((r) => !roleOf(r.body).isSubagent)!;
+    const subRequest = h.fake.requests.find((r) => roleOf(r.body).isSubagent)!;
+    assert.deepEqual(subRequest.body.tools.map((t: any) => t.function.name).sort(), ['list_dir', 'read_file']);
+    const subSystem = subRequest.body.messages[0].content;
+    assert.match(subSystem, /最後一則回覆的格式/);
+    assert.doesNotMatch(subSystem, /write_file|產出的檔案/, '沒有寫檔工具就不要叫它寫檔');
+    assert.ok(mainRequest.body.tools.some((t: any) => t.function.name === 'delegate'));
+    assert.doesNotMatch(mainRequest.body.messages[0].content, /## 交辦給 subagent/, 'guide: false 時由設定檔自己的系統提示說明什麼時候交辦');
+  } finally {
+    await h.cleanup();
+  }
+});

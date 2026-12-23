@@ -66,6 +66,8 @@ export type SubagentType = {
   description: string;
   systemPrompt: string;
   tools?: string[];
+  // 用條件挑工具（例如只給某個 MCP 伺服器的工具）：工具名稱要到連上 MCP 才知道，沒辦法先列在 tools 裡。和 tools 同時給時兩個都要符合。
+  toolFilter?: (name: string) => boolean;
   model?: ModelConfig | LanguageModel;
   maxSteps?: number;
 };
@@ -81,6 +83,8 @@ export type SubagentsConfig = {
   // subagent 的模型請求失敗時重試幾次。沒設定就和主 session 一樣（limits.modelRetries）。
   // 主 session 的重試交給外層（例如殼層）做的時候要另外設：外層看不到 subagent，不會替它重試。
   modelRetries?: number;
+  // false 時不在主對話的系統提示附上通用的「交辦給 subagent」說明：設定檔自己的系統提示已經寫了什麼時候交辦，兩份各講一套會互相打架。
+  guide?: boolean;
   types: Record<string, SubagentType>;
 };
 

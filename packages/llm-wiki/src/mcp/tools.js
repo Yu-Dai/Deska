@@ -330,6 +330,12 @@ function suggestPages(kb, id) {
   return [...new Set([...hits, ...sameCat])].slice(0, 8);
 }
 
+// 讀一頁時順便列出其他知識庫的相關頁面：用這一頁的前幾個關鍵字找，至少命中兩個詞才算相關，最多列三頁。
+const RELATED_MAX_TERMS = 8;
+const RELATED_MIN_MATCHED = 2;
+const RELATED_CANDIDATES = 10;
+const RELATED_SHOWN = 3;
+
 const IMAGE_URL_SCHEME = 'kb://';
 const imageUrl = (kb, rel) => `${IMAGE_URL_SCHEME}${kb.name}/${rel}`;
 
@@ -358,6 +364,22 @@ function renderPage(mounts, kb, page) {
     for (const p of other.pageList) if (p.id === page.id || sameTitle(p)) twins.push(`- ReadWiki(kb=${q(other.name)}, pages=[${q(p.id)}])｜${p.title}｜${p.summary}`);
   }
   if (twins.length) out.push('--- 其他知識庫也有同主題的頁面（不同人整理的，內容可能有出入：回答前也要讀；說法不同時每一種都列出來並標明出處）---', ...twins, '');
+  // 其他知識庫裡提到這一頁關鍵字的頁面：讀到一頁概念性的說明就回答，是最常見的漏查；
+  // 具體的做法常常寫在別人整理的另一個知識庫（例如自己的筆記）。用這一頁自己的關鍵字去找，不用猜使用者問了什麼。
+  const terms = [...new Set([...page.keywords, ...page.aliases].map((t) => String(t).trim()).filter(Boolean))].slice(0, RELATED_MAX_TERMS);
+  const others = mounts.all().filter((k) => k !== kb);
+  if (terms.length >= RELATED_MIN_MATCHED && others.length > 0) {
+    const twinKeys = new Set(twins);
+    const related = searchWiki(others.map((k) => k.index), terms, { limit: RELATED_CANDIDATES }).results
+      .filter((r) => r.matched.length >= RELATED_MIN_MATCHED)
+      .map((r) => ({ r, line: `- ReadWiki(kb=${q(r.kb)}, pages=[${q(r.id)}])｜${r.title}｜${r.summary}` }))
+      .filter(({ line }) => !twinKeys.has(line))
+      .slice(0, RELATED_SHOWN);
+    if (related.length) {
+      out.push('--- 其他知識庫裡也提到這一頁關鍵字的頁面（不同人整理的，可能有這一頁沒寫的細節：這一頁沒有問題要的具體內容時，先讀這些）---',
+        ...related.flatMap(({ r, line }) => (r.snippet ? [line, `  命中：${r.snippet}`] : [line])), '');
+    }
+  }
   const images = [...new Map(page.images.map((i) => [i.path, i])).values()];
   if (images.length) out.push('--- 本頁的圖片（需要看圖時用 FetchImage 讀取，path 直接填下面的寫法）---', ...images.map((i) => `- ${imageUrl(kb, i.path)}｜${i.alt}`), '');
   return out.join('\n');

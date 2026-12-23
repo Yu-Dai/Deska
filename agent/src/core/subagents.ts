@@ -16,7 +16,9 @@ const APPROVAL_ID_SEPARATOR = ':';
 const GOAL_PREVIEW_CHARS = 80;
 const NO_REPORT_TEXT = '(subagent 沒有留下任何回報內容)';
 
-export const SUBAGENT_RULES = [
+// 回報格式裡和寫檔有關的兩項，只在 subagent 真的拿得到寫檔工具時才講：講了一個它沒有的工具，它會想辦法去用。
+export function subagentRules(canWrite: boolean): string {
+  return [
   '## 你的處境',
   '你是被主 agent 派出來處理一項子任務的 subagent。',
   '- 你看不到主 agent 先前的對話，任務說明就是你知道的全部。資訊不足時依合理判斷進行，並在回報中寫明你做了哪些假設。',
@@ -25,12 +27,15 @@ export const SUBAGENT_RULES = [
   '',
   '## 最後一則回覆的格式',
   '完成後用一則回覆交代，依序包含：',
-  '1. 結論：直接回答任務要的東西。',
-  '2. 依據：結論來自哪些檔案或工具結果，寫出檔案路徑。',
+  '1. 結論：直接回答任務要的東西。上面或任務說明指定了要寫哪幾項時，照那幾項寫。',
+  '2. 依據：結論來自哪些檔案、頁面或工具結果，寫出路徑或代號。',
   '3. 未確認：沒有查到、沒有驗證或不確定的部分。沒有就寫「無」。',
-  '4. 產出的檔案：你建立或修改了哪些檔案。沒有就寫「無」。',
-  '內容很長時，把完整內容用 write_file 寫成檔案，回覆裡只放摘要和檔案路徑。',
-].join('\n');
+  ...(canWrite ? [
+    '4. 產出的檔案：你建立或修改了哪些檔案。沒有就寫「無」。',
+    '內容很長時，把完整內容用 write_file 寫成檔案，回覆裡只放摘要和檔案路徑。',
+  ] : []),
+  ].join('\n');
+}
 
 export type ResolvedSubagentType = {
   name: string;

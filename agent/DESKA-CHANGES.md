@@ -101,6 +101,7 @@ Deska 自己的部分不在骨幹裡：`tools/artifact.ts`（只能寫進那場�
 
 - `src/core/loop.ts`：模型回了一則沒有文字、也沒有工具呼叫的訊息時丟出錯誤，不把它記成一則回覆。原本這種情況會讓這一輪「正常結束」但什麼都沒做，使用者看不出原因（實測 qwen 偶爾會這樣）。丟出錯誤後殼層會接續重問，再不行就把錯誤顯示出來。被輸出長度上限截斷而空白的不算（那是「輸出太長」，維持原本的處理）。
 - `src/core/skills.ts`：系統提示裡 skill 清單開頭那一句改寫（每個 skill 是做某一種成品或工作的說明，這裡只列名稱與用途），和 Deska 的系統提示用同一套說法。
+- `src/core/config.ts`、`agent.ts`、`subagents.ts`：subagent 類型多一個 `toolFilter`（用條件挑工具，MCP 的工具名稱要連上才知道，沒辦法先列出來）；`subagents.guide: false` 可以不附通用的「交辦給 subagent」說明（Deska 的系統提示自己寫了什麼時候交辦，兩份會互相打架）；subagent 的回報格式裡和寫檔有關的兩項，只在它真的有 `write_file` 時才出現。原本 Deska 的 subagent 拿得到寫檔與 skill 工具，實測它會自己去做一份 HTML 成品。
 - `context.ts`：使用者訊息附了圖片時，在文字後面加一句「圖片就在這則訊息裡，直接看，不用工具去找」。模型有時收到了圖卻去 workspace 找附件。沒送出去的圖片的說明也補上「不在 workspace、直接告訴使用者沒收到」。
 
 Deska 的筆記助理也不在骨幹裡：`notes.config.ts`（另一個服務的設定）、`tools/notetools.ts`（查筆記、提出修改；修改只寫進那場對話 workspace 的 `changes.json`，由殼層在使用者確認後套用）。

@@ -379,7 +379,7 @@ export function createNoteTools(options: { notesDir: string }): AgentTool[] {
 
   const replaceSection = defineTool({
     name: 'replace_section',
-    description: '把一頁裡的某個章節（標題與它底下的內容，含更小的子章節）整個換成新的內容。content 要包含章節標題那一行。content 留空就是把整個章節拿掉（內容搬到別頁之後用）。',
+    description: '把一頁裡的某個章節（標題與它底下的內容，含更小的子章節）整個換成新的內容。content 要包含章節標題那一行。content 留空就是把整個章節拿掉（使用者要刪掉這個章節時用；要搬到別頁用 move_section，它會自己從原本那一頁拿掉）。',
     risk: 'write',
     inputSchema: z.object({ page, section: z.string().describe('章節標題'), content: z.string().describe('新的章節內容，包含標題那一行。留空表示拿掉整個章節') }),
     async execute(input: { page: string; section: string; content: string }, ctx) {

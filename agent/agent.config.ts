@@ -40,6 +40,8 @@ const TOKENS_PER_STEP_BUDGET = 60_000;
 const maxTurnMinutes = positiveInt(env.DESKA_MAX_TURN_MINUTES) ?? 30;
 const maxSteps = positiveInt(env.DESKA_MAX_STEPS) ?? 60;
 
+const subagentsEnabled = env.DESKA_SUBAGENTS === '1';
+
 // 系統提示照現在的架構分成四段：知識庫是什麼、怎麼查、怎麼答、其他工具。每一件事只在一個地方講，
 // 工具自己的說明只講那個工具做什麼，不重複這裡的流程（兩邊各講一套時，模型會收到互相矛盾的「第一步」）。
 // 工具回傳的文字裡寫的是不帶前綴的名稱（SearchWiki、ReadWiki），這裡也用同樣的寫法，只在開頭交代一次對應關係。
@@ -54,7 +56,9 @@ const KB_PROMPT = [
   '',
   '## 怎麼查',
   '知識庫的工具名稱以 wiki__ 開頭。下面和工具回傳的文字裡寫的 SearchWiki、ReadWiki 等，指的就是 wiki__SearchWiki、wiki__ReadWiki。',
-  '問題和工作內容有關時，照這個順序查，查完才回答：',
+  subagentsEnabled
+    ? '問題和工作內容有關時，先分辨是哪一種。探索型的問題（整體架構、有哪些模組、某個流程從頭到尾、這包東西在做什麼、比較幾個模組或幾個知識庫）答案散在很多頁：不要自己一頁一頁讀，改照下面「探索型問題交給 subagent」做。其他問題（某個做法、檔案、數值、設定）照這個順序自己查，查完才回答：'
+    : '問題和工作內容有關時，照這個順序查，查完才回答：',
   '1. 搜尋：用 SearchWiki，不填 kb（一次搜尋全部知識庫），terms 填問題裡的 2 到 4 個關鍵詞：名稱、縮寫、參數、數值；同一件事的中文和英文說法各放一個詞。它比對的是頁面內文。知道確切寫法（函式名、位址、錯誤碼）時改用 GrepWiki。',
   '2. 讀頁面：用 ReadWiki，一次把該讀的都讀了：搜尋結果裡「命中」那一句和問題有關的頁面（不論標題像不像、在哪個知識庫），加上清單裡標題明顯相關的頁面。不同知識庫的頁面寫成「知識庫代號:分類/名稱」可以放在同一次呼叫。',
   '3. 需要更細：頁面寫得不夠細時用 FetchRaw 讀它列出的來源；需要看圖時用 FetchImage。',
@@ -97,7 +101,9 @@ const maxInlineToolOutputChars = Math.max(
 
 const customPrompt = (env.DESKA_CUSTOM_PROMPT ?? '').trim();
 
-const subagentsEnabled = env.DESKA_SUBAGENTS === '1';
+// subagent 只負責查知識庫：給它知識庫的工具，加上讀檔（查詢結果太長被存成檔案時要讀回來）。
+// 不給寫檔和 skill：拿得到的話，它會自己去做一份成品，而那是主對話的事。
+const subagentTool = (name: string) => name.startsWith('wiki__') || name === 'read_file';
 const SUBAGENT_PROMPT = [
   '你負責替主對話查知識庫，把查到的內容整理成摘要交回去。只做交辦的這一件事。',
   '知識庫的工具名稱以 wiki__ 開頭（SearchWiki 就是 wiki__SearchWiki）。先用 SearchWiki 搜尋關鍵詞（不填 kb，比對的是頁面內文），再用 ReadWiki 讀「命中」那一句相關的頁面（不同知識庫的頁面寫成「知識庫代號:分類/名稱」）；頁面不夠細時用 FetchRaw 看它列出的來源。不要只看標題挑頁面。',
@@ -107,7 +113,7 @@ const SUBAGENT_PROMPT = [
 const EXPLORE_PROMPT = [
   '你負責替主對話把知識庫裡的一塊內容讀完，交回摘要。只讀交辦的這一塊。',
   '知識庫的工具名稱以 wiki__ 開頭（ReadWiki 就是 wiki__ReadWiki）。用 ReadWiki 從交辦的頁面開始讀（一次可以填好幾頁），順著頁面裡的連結把這一塊讀完；交辦的頁面不夠時用 SearchWiki 搜尋內文找相關的頁面；頁面不夠細時用 FetchRaw 看它列出的來源。',
-  '回報照這幾項寫，每一項都標出來源頁面（知識庫代號與頁面代號），不要貼整段原文：',
+  '回報的「結論」照這幾項寫，每一項都標出來源頁面（知識庫代號與頁面代號），不要貼整段原文。只交回文字摘要，不要做圖或檔案：',
   '1. 用途：這一塊在做什麼。',
   '2. 對外提供：重要的函式、介面、暫存器或設定。',
   '3. 依賴：它用到哪些其他模組或頁面。',
@@ -117,17 +123,12 @@ const EXPLORE_PROMPT = [
 // 判斷依據是「知不知道答案在哪裡」，不是要讀幾頁：開始查之前本來就不知道會讀幾頁。
 // 探索型的問題先交辦再回答，主對話只留結論，不留原文。
 const DELEGATE_RULES = [
-  '## 用 subagent 探索，保持對話的上下文乾淨',
-  '你讀進來的每一頁都會留在這段對話裡，之後每一步都要重送。讀得越多，後面越慢，也越容易忘記前面的內容。所以先分辨問題是哪一種：',
-  '',
-  '**查特定東西**（某個函式、暫存器、設定、某個做法或數值）：照「怎麼查」自己查。',
-  '',
-  '**探索型**（整體架構、有哪些模組、某個流程從頭到尾、這包東西在做什麼、比較幾個模組或幾個知識庫）：答案散在很多頁，照這三步做：',
-  '1. 自己只搜尋一次並讀概觀頁，弄清楚有哪幾塊。',
-  '2. 每一塊用 delegate 交辦一個 subagent（type 填 explore），同一步裡一起送出，它們會同時進行。',
+  '## 探索型問題交給 subagent',
+  '你讀進來的每一頁都會留在這段對話裡，之後每一步都要重送：讀得越多，後面越慢，也越容易忘記前面的內容。subagent 替你把一塊內容讀完，只交回摘要。探索型的問題照這三步做：',
+  '1. 弄清楚有哪幾塊：看最下面的知識庫清單（或用 GetWikiInfo），最多再讀一頁概觀。這一步不要讀其他頁面。',
+  '2. 每一塊用 delegate 交辦一個 subagent（type 填 explore），在同一步裡一起送出，它們會同時進行。goal 寫這一塊要弄清楚什麼；context 寫知識庫代號、從哪幾頁開始讀、使用者原本的問題。',
   '3. 用收回來的摘要回答。不要再回頭自己讀那些頁面；摘要不夠的地方，再交辦一次或只讀那一頁。',
-  '',
-  '交辦時 goal 寫這一塊要弄清楚什麼，context 寫上知識庫代號、從哪幾頁開始讀、使用者原本的問題。',
+  '一個問題只要讀一兩頁就能回答時，不算探索型，自己查。',
 ].join('\n');
 // 模型沒有照上面做、自己一直讀的時候，程式在讀到這麼多頁之後提醒一次。
 const NUDGE_AFTER_PAGES = 6;
@@ -186,10 +187,12 @@ export default defineConfig({
   // 預設關閉。設定頁打開後，模型可以把「要讀很多頁」的查詢交給 subagent，只收回摘要，主對話的上下文不會被塞滿。
   subagents: subagentsEnabled
     ? { enabled: true, maxParallel: 3, maxPerTurn: 6,
+      // 什麼時候交辦已經寫在上面的「探索型問題交給 subagent」，不再附骨幹那份通用說明。
+      guide: false,
       // subagent 的時間與用量自己算，不佔主對話的上限。主對話的模型重試由殼層做，但殼層看不到 subagent，所以它自己重試。
       separateBudget: true, modelRetries: 2, types: {
-      explore: { description: '探索用：把知識庫裡的一塊內容讀完，交回固定格式的摘要（用途、對外提供、依賴、流程）。問整體架構、模組、流程時用這個。', systemPrompt: EXPLORE_PROMPT },
-      general: { description: '其他查詢：查知識庫並交回摘要。', systemPrompt: SUBAGENT_PROMPT },
+      explore: { description: '探索用：把知識庫裡的一塊內容讀完，交回固定格式的摘要（用途、對外提供、依賴、流程）。問整體架構、模組、流程時用這個。', systemPrompt: EXPLORE_PROMPT, toolFilter: subagentTool },
+      general: { description: '其他查詢：查知識庫並交回摘要。', systemPrompt: SUBAGENT_PROMPT, toolFilter: subagentTool },
     } }
     : { enabled: false },
 

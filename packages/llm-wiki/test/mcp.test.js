@@ -655,3 +655,17 @@ test('端到端：設定檔不存在時 server 仍啟動，工具回報怎麼修
     await client.close();
   }
 });
+
+test('ReadWiki：列出其他知識庫裡提到這一頁關鍵字的頁面（至少命中兩個關鍵字）', () => {
+  const body = (text) => `## 內容\n\n${text}\n\n## 相關頁面\n\n- 無\n\n## 來源\n\n- raw/spec.md#2.1\n`;
+  const m = new Mounts([SAMPLE_KB, otherKb({
+    'wiki/topic/alpha.md': makePage({ title: '調整紀錄', keywords: '[紀錄]', aliases: '[]' }, body('把 BRR 改成 26，鮑率就是 115200，檔案在 board/uart.cfg。')),
+    'wiki/topic/beta.md': makePage({ title: '無關的頁面', keywords: '[雜記]', aliases: '[]' }, body('只順帶提到 BRR 一次。')),
+  })]);
+  const out = readWiki(m, { kb: 'sample-uart', pages: ['uart/baud-rate'] });
+  const related = out.split('--- 其他知識庫裡也提到這一頁關鍵字的頁面')[1] ?? '';
+  assert.match(related, /ReadWiki\(kb="other", pages=\["topic\/alpha"\]\)｜調整紀錄/);
+  assert.match(related, /命中：.*board\/uart\.cfg/, '附上命中的那一句，看得出值不值得讀');
+  assert.doesNotMatch(related, /topic\/beta/, '只命中一個關鍵字的不算相關');
+  assert.doesNotMatch(readWiki(new Mounts([SAMPLE_KB]), { pages: ['uart/baud-rate'] }), /其他知識庫裡也提到/, '只有一個知識庫時不列');
+});

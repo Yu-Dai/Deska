@@ -10,7 +10,7 @@ import { LOAD_SKILL_TOOL_NAME, createLoadSkillTool, loadSkillIndex, renderSkillI
 import type { SkillEntry } from './skills.ts';
 import { SessionStore } from './store.ts';
 import type { SessionMeta } from './store.ts';
-import { DELEGATE_TOOL_NAME, SUBAGENT_RULES, createDelegateTool, delegationGuide } from './subagents.ts';
+import { DELEGATE_TOOL_NAME, subagentRules, createDelegateTool, delegationGuide } from './subagents.ts';
 import type { ResolvedSubagentType, SubagentHost } from './subagents.ts';
 import { createBuiltinTools } from './tools/builtin.ts';
 import { ToolRegistry } from './tools/registry.ts';
@@ -42,7 +42,7 @@ function resolveSubagents(config: ResolvedConfig, mainModel: LanguageModel, regi
       if (toolName === DELEGATE_TOOL_NAME) throw new ConfigError(`subagent 類型 ${name} 不能使用 ${DELEGATE_TOOL_NAME}：subagent 不能再交辦`);
     }
     const allowed = definition.tools ? new Set(definition.tools) : null;
-    const childRegistry = registry.subset((t) => t.name !== DELEGATE_TOOL_NAME && (allowed === null || allowed.has(t.name)));
+    const childRegistry = registry.subset((t) => t.name !== DELEGATE_TOOL_NAME && (allowed === null || allowed.has(t.name)) && (definition.toolFilter?.(t.name) ?? true));
     const canLoadSkills = childRegistry.get(LOAD_SKILL_TOOL_NAME) !== undefined;
     types.set(name, {
       name,
@@ -51,7 +51,7 @@ function resolveSubagents(config: ResolvedConfig, mainModel: LanguageModel, regi
       registry: childRegistry,
       maxSteps: definition.maxSteps ?? config.subagents.maxSteps,
       promptFor: (store) => composePrompt([
-        definition.systemPrompt, SUBAGENT_RULES, environmentSection(store, childRegistry), canLoadSkills ? renderSkillIndex(skills) : '',
+        definition.systemPrompt, subagentRules(childRegistry.get('write_file') !== undefined), environmentSection(store, childRegistry), canLoadSkills ? renderSkillIndex(skills) : '',
       ]),
     });
   }
@@ -126,7 +126,7 @@ export class Agent {
       this.config.systemPrompt,
       environmentSection(store, registry),
       renderSkillIndex(this.skills),
-      this.#subagents && registry.get(DELEGATE_TOOL_NAME) ? delegationGuide(this.config.subagents) : '',
+      this.#subagents && this.config.subagents.guide !== false && registry.get(DELEGATE_TOOL_NAME) ? delegationGuide(this.config.subagents) : '',
       this.config.sessionPrompt?.({ sessionDir: store.dir, toolNames: registry.list().map((t) => t.name) }) ?? '',
     ]);
   }
