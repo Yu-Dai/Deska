@@ -112,14 +112,14 @@ MCP 只讀不寫。模型只需要給「知識庫代號」與「頁面代號」�
 
 | 工具 | 參數 | 用途 |
 | --- | --- | --- |
-| `GetWikiInfo` | `kb`、`category`、`offset`（皆可省略） | 不帶參數列出所有知識庫；帶 `kb` 列出頁面目錄，頁數多時先回分類大綱 |
-| `SearchWiki` | `terms`、`kb`、`scope`、`limit`、`offset` | 關鍵字搜尋，任一命中即算。`scope` 為 `wiki`（預設）或 `raw` |
+| `GetWikiInfo` | `kb`、`category`、`offset`（皆可省略） | 不帶參數列出所有知識庫；帶 `kb` 列出頁面（只有標題與摘要），頁數多時先回分類大綱 |
+| `SearchWiki` | `terms`、`kb`、`scope`、`limit`、`offset` | 關鍵字搜尋頁面的內文、標題與關鍵字，任一命中即算；命中的詞越多、詞越少見排越前面。命中不只一個知識庫時，下一步會示範每個知識庫各一頁一起讀；指定了 `kb` 時另外列出其他知識庫的命中。`scope` 為 `wiki`（預設）或 `raw` |
 | `GrepWiki` | `pattern`、`kb`、`scope`、`context`、`limit`、`offset` | regex 逐行比對，列出命中的行。`scope` 為 `wiki`（預設）或 `raw` |
-| `ReadWiki` | `kb`、`pages` | 讀取頁面全文，附該頁連到的頁面與來源清單；別的知識庫有同代號或同標題的頁面時會提醒 |
+| `ReadWiki` | `kb`、`pages` | 讀取頁面全文，附該頁連到的頁面與來源清單。不填 `kb`、代號寫成「知識庫代號:分類/名稱」可以一次讀不同知識庫的頁面。別的知識庫有同代號或同標題的頁面、或有頁面提到這一頁的關鍵字時會列出來 |
 | `FetchRaw` | `kb`、`path`、`section`、`start_line`、`end_line` | 讀取原始來源檔的指定章節或行數範圍 |
 | `FetchImage` | `kb`、`path` | 讀取頁面裡的一張圖片，以 MCP 的圖片內容回傳 |
 
-典型流程：`GetWikiInfo` → `SearchWiki`（或 `GrepWiki`）或從目錄挑頁 → `ReadWiki` → 內容不足時 `FetchRaw`，需要看圖時 `FetchImage`。
+典型流程：`SearchWiki`（或 `GrepWiki`）找出哪些頁面提到 → `ReadWiki` 讀命中的頁面 → 內容不足時 `FetchRaw`，需要看圖時 `FetchImage`。`GetWikiInfo` 用來看有哪些知識庫、瀏覽某個知識庫有哪些頁面；它只列標題與摘要，找資料要用搜尋。
 
 - `SearchWiki` 適合找主題（依標題、關鍵字、摘要、內文加權排序）。
 - `GrepWiki` 適合找有固定格式的東西（函式名、暫存器位址、錯誤碼），不分大小寫、一次比對一行，找程式碼時加 `scope="raw"`。
@@ -184,6 +184,7 @@ kb ingest abort                放棄這一份，把 wiki/ 還原到上一次 co
 - 維護 skill 以品質優先：主 agent 只派工，每份來源交給一個新的 subagent 處理，提交後再由另一個 subagent 對照原文檢查並補檢索測試。
   同一個知識庫不同時處理多份來源。來源超過 5000 行時，skill 會建議先按章節拆檔。
 - AI 只寫 `wiki/` 的頁面。`index.md`、`log.md`、`.kb/` 只由 `kb` 寫入，被手動改過時 `kb ingest commit` 會擋下。
+- 外層的程式自己安排每一份來源由誰處理時（一段對話只處理一份），設定環境變數 `KB_ONE_SOURCE_PER_RUN=1`：`kb ingest commit` 成功後不再提示「處理下一份來源」。直接執行 `kb ingest start` 仍會列出待處理的來源。
 - 驗證沒過就不會 commit。錯誤訊息固定包含：哪裡不合格、正確寫法、下一步。
 - `raw/` 只收文字檔。PDF、Office 檔要先用其他工具轉成 markdown（轉檔工具另案開發，不在這個專案內）。
   是不是文字檔由內容判斷（不是二進位、而且是 UTF-8），不看副檔名，所以 `Makefile`、`Kconfig.debug`、`foo.defconfig` 這類檔案都可以直接放。

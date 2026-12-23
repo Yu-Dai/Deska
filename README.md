@@ -58,7 +58,7 @@ shell/deska/   殼層（Python）
   service.py     啟動與停止背景的 Agent 服務
   client.py      Agent 服務的 HTTP 用戶端
   kbmanager.py   知識庫的掛載、建立、分享、更新、推送、維護金鑰（包裝 kb 指令）
-  catalog.py     放進系統提示的知識庫目錄（有預算上限）
+  catalog.py     放進系統提示的知識庫清單：每頁的標題與摘要（有預算上限）
   converter.py   把要加入的檔案準備成文字檔（PDF、Office 用 to-markdown 轉）
   ingest.py      入庫流程：整合工作區、同時進行的草稿、併入、總檢查、合併或放棄
   packmap.py     整包一起看：套件地圖、先分組、檢查分工表
