@@ -700,6 +700,11 @@ const server = http.createServer((req, res) => {
   // 加入我的知識庫：沒選知識庫或轉檔方式時要擋下並說明；合併後狀態更新
   const a = await browser.newPage({ viewport: { width: 680, height: 980 } });
   a.on('pageerror', (e) => problems.push(`addkb: ${e.message}`));
+  // 和現有知識庫的比對還沒做完：「開始加入」鎖住並說明原因，比對完才開放
+  await a.goto(base + '/addkb.html?mock&dupwait=1500'); await a.waitForTimeout(500);
+  if (await a.locator('#submit').getAttribute('aria-disabled') !== 'true' || (await a.locator('#submit').innerText()) !== '比對中…' || !(await a.locator('#receiving').innerText()).includes('比對完才能開始加入')) problems.push('比對還沒做完時，「開始加入」應該鎖住並說明原因');
+  await a.waitForTimeout(1500);
+  if (await a.locator('#submit').getAttribute('aria-disabled') === 'true' || (await a.locator('#submit').innerText()) !== '開始加入' || await a.locator('#receiving').isVisible()) problems.push('比對完之後「開始加入」應該開放');
   await a.goto(base + '/addkb.html?mock'); await a.waitForTimeout(500);
   if (await a.locator('#items').isVisible()) problems.push('檔案清單應該預設收起');
   if (!(await a.locator('#items-count').innerText()).includes('共 5 個檔案')) problems.push('檔案統計不對：' + await a.locator('#items-count').innerText());

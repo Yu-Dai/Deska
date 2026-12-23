@@ -91,6 +91,7 @@ function parseArgs(argv) {
     else if (a === '--trust') opts.trust = true;
     else if (a === '--json') opts.json = true;
     else if (a === '--offline') opts.offline = true;
+    else if (a === '--full') opts.full = true;
     else if (a === '--help' || a === '-h') opts.help = true;
     else if (a.startsWith('--')) opts[a.slice(2)] = argv[++i];
     else opts._.push(a);
@@ -155,7 +156,7 @@ const commands = {
     const subs = { start: ingestStart, part: ingestPart, commit: ingestCommit, status: ingestStatus, abort: ingestAbort };
     if (sub === 'keep') return done(ingestKeep(needRoot(opts), opts._));
     if (!subs[sub]) fail(`ingest 後面要接 start、part、keep、commit、status、abort 其中之一${sub ? `，目前是「${sub}」` : ''}`, '開始處理來源：kb ingest start <來源檔>');
-    return done(subs[sub](needRoot(opts), opts._[0]));
+    return done(subs[sub](needRoot(opts), opts._[0], opts));
   },
 
   share(opts) {

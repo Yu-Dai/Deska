@@ -449,6 +449,18 @@ test('update：改動幅度太大，或找不到舊版時，整份重做', () =>
   assert.match(ingestCommit(root).text, /wiki\/ 沒有任何變更/);
 });
 
+test('update：加上 full 時不比對差異，整份重新處理', () => {
+  const root = codeKb();
+  put(root, 'raw/code.c', `// 檔頭\n${CODE_V1}`);
+  assert.match(ingestStart(root, 'raw/code.c').text, /開始更新來源：raw\/code\.c/);
+  assert.equal(ingestAbort(root).code, 0);
+  const start = ingestStart(root, 'raw/code.c', { full: true }).text;
+  assert.match(start, /開始處理來源：raw\/code\.c/);
+  assert.match(start, /現在內容有更新。照要求不比對差異，這次整份重新處理/);
+  assert.match(start, /== 來源內容 raw\/code\.c 第 1\/1 段/);
+  assert.doesNotMatch(start, /需要檢查的頁面/);
+});
+
 test('update：開始前就有未 commit 修改的頁面不自動改寫，列為需要檢查', () => {
   const root = codeKb();
   put(root, 'wiki/code/tail.md', read(root, 'wiki/code/tail.md').replace('後段的內文。', '後段的內文（手動改過）。'));

@@ -341,7 +341,8 @@
     reset_positions: async () => ({ ok: true }),
     add_state: async () => { if (query.has('slow')) await new Promise((done) => setTimeout(done, 1500)); return addState; },
     add_jobs: async () => addState.jobs,
-    add_duplicates: async () => ({ ok: true, checking: false, note: '', items: [
+    // ?dupwait=毫秒：示範比對要花一點時間的情況
+    add_duplicates: async () => (await new Promise((done) => setTimeout(done, Number(query.get('dupwait') || 0))), { ok: true, checking: false, note: '', items: [
       { path: 'D:\\doc\\uart-timing.pdf', name: 'uart-timing.md', matches: [
         { kb: 'db1-uart', title: 'DB1 UART 範例知識庫', repo: '\\\\fileserver\\team-kb\\db1-uart.git', source: 'uart-timing.md', date: '2026-11-03', level: 'same', ratio: 1, shared: 42, total: 42, exact: true, target: '', sameName: true },
         { kb: 'sample-kb', title: '範例知識庫', repo: 'D:\\kb\\sample-kb\\.git', source: 'uart/timing-notes.md', date: '2026-10-12', level: 'partial', ratio: 0.46, shared: 19, total: 42, exact: false, target: 'D:\\kb\\sample-kb', sameName: false },

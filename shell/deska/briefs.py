@@ -259,12 +259,13 @@ _PART_HEAD = "== 來源內容 "
 _NEXT_STEP = re.compile(r"\n*下一步：[^\n]*\s*$")
 
 
-def start_source(kb: Kb, root: str, source: str, budget: int) -> Started:
+def start_source(kb: Kb, root: str, source: str, budget: int, full: bool = False) -> Started:
     """替模型執行 kb ingest start，並把來源的其餘各段一起讀好。裝不下的段落留給模型自己用 kb ingest part 讀。
 
     輸出的開頭不是「開始處理來源」時（例如來源有新版，kb 走的是更新流程），原樣交給模型照 kb 的指示做。
+    full：來源有新版也不走更新流程，整份重新處理（使用者勾了「沒有變的也重新整理」）。
     """
-    code, output = kb(root, "ingest", "start", source)
+    code, output = kb(root, "ingest", "start", source, *(["--full"] if full else []))
     if code != 0:
         raise BriefError(f"kb ingest start {source} 沒有成功：\n{output.strip()[-700:]}")
     head = _START_HEAD.match(output)

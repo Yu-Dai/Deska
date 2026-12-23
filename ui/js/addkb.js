@@ -140,13 +140,22 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
     if (key === duplicates.key) return;
     duplicates = { key, checking: state.items.length > 0, items: [], note: '' };
     renderDuplicates();
+    updateSubmit();
     if (state.items.length === 0) return;
-    const result = await Deska.call('add_duplicates');
+    let result = null;
+    try {
+      result = await Deska.call('add_duplicates');
+    } catch (err) {
+      // 比對本身出錯不能把「開始加入」永遠鎖住：把原因顯示出來，放行。
+      if (duplicates.key === key) showDuplicates({ items: [], note: `沒辦法和現有的知識庫比對：${err.message}` });
+      return;
+    }
     if (duplicates.key === key && result && !result.checking) showDuplicates(result);
   }
   function showDuplicates(result) {
     duplicates = { ...duplicates, checking: false, items: result.items || [], note: result.note || '' };
     renderDuplicates();
+    updateSubmit();
     // 內容對得上、檔名不同的也可以當成新版取代：重新問一次。
     versions.key = '';
     if (lastState) loadVersions(lastState);
@@ -200,13 +209,21 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
   async function loadVersions(state) {
     const key = JSON.stringify([selectedTarget, state.paths, state.items.length]);
     if (key === versions.key) return;
-    versions = { key, list: [] };
+    versions = { key, list: [], loading: Boolean(selectedTarget) && state.items.length > 0 };
     renderVersions();
-    if (!selectedTarget || state.items.length === 0) return;
-    const result = await Deska.call('add_versions', selectedTarget);
+    updateSubmit();
+    if (!versions.loading) return;
+    let result = null;
+    try {
+      result = await Deska.call('add_versions', selectedTarget);
+    } catch (err) {
+      result = null;
+    }
     if (versions.key !== key) return;   // 等的時候又換了知識庫或檔案
     versions.list = result && result.versions ? result.versions : [];
+    versions.loading = false;
     renderVersions();
+    updateSubmit();
   }
   function renderVersions() {
     const box = el('versions');
@@ -580,12 +597,21 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
       document.body.appendChild(receivingBar);
     }
     if (receivingBar) receivingBar.hidden = !waiting;
-    if (waiting) {
-      el('submit').setAttribute('aria-disabled', 'true');
-      receivingTimer = setTimeout(() => showReceiving(null), info.waitMs + 100);
-    } else {
-      el('submit').removeAttribute('aria-disabled');
-    }
+    receiving = waiting;
+    if (waiting) receivingTimer = setTimeout(() => showReceiving(null), info.waitMs + 100);
+    updateSubmit();
+  }
+
+  // 「開始加入」要等這幾件事都做完才能按：檔案都進來了、和現有知識庫比對完了、舊版偵測完了、上一次送出回來了。
+  // 比對還沒完就送出的話，重複或改版的提醒會來不及看到。
+  let receiving = false;
+  let submitting = false;
+  function updateSubmit() {
+    const why = submitting ? '正在送出' : receiving ? '' : duplicates.checking ? '正在和現有的知識庫比對，比對完才能開始加入。' : versions.loading ? '正在確認有沒有舊版，確認完才能開始加入。' : '';
+    const locked = submitting || receiving || duplicates.checking || versions.loading;
+    if (locked) el('submit').setAttribute('aria-disabled', 'true'); else el('submit').removeAttribute('aria-disabled');
+    el('submit').textContent = locked && !submitting && !receiving ? '比對中…' : '開始加入';
+    if (!receiving) { el('receiving').hidden = !why || submitting; el('receiving').textContent = submitting ? '' : why; }
   }
 
   function fail(message) {
@@ -623,7 +649,8 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
     if (!selectedTarget) { fail('請先選擇要加入哪個知識庫。'); return; }
     const button = el('submit');
     if (button.getAttribute('aria-disabled') === 'true') return;
-    button.setAttribute('aria-disabled', 'true');
+    submitting = true;
+    updateSubmit();
     try {
       const result = await Deska.call('add_submit', selectedTarget, selectedMode, lastState ? bundleChoice(lastState) : false, el('redo').checked,
         selectedMode === 'precise' ? selectedParallel : null, chosenReplacements());
@@ -637,7 +664,8 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
       render(result.state);
       SAM.toast('已開始在背景加入，可以關閉這個視窗。完成後會再開啟請你確認。', 7000);
     } finally {
-      button.removeAttribute('aria-disabled');
+      submitting = false;
+      updateSubmit();
     }
   });
 

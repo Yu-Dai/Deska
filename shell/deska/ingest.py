@@ -619,7 +619,7 @@ class IngestManager:
         self._fill_raw(job, job.worktree)
         self._place_update(job, job.worktree, name)
         start = self._head(job.worktree)
-        code, output = kb(job.worktree, "ingest", "start", f"raw/{name}")
+        code, output = kb(job.worktree, "ingest", "start", f"raw/{name}", *self._full(job, name))
         if code != 0:
             self._restore(job.worktree)
             return False, f"沒辦法開始處理這份來源：\n{output[-TROUBLE_CHARS:]}"
@@ -1383,7 +1383,7 @@ class IngestManager:
         if same:
             parts.append(f"{len(same)} 份沒有變，{'照你的選擇重新整理' if job.redo else '跳過'}")
         if updated:
-            parts.append(f"{len(updated)} 份有更新，只改受影響的頁面")
+            parts.append(f"{len(updated)} 份有更新，{'照你的選擇整份重新整理' if job.redo else '只改受影響的頁面'}")
         if fresh and (same or updated):
             parts.append(f"{fresh} 份是新的")
         job.compare_note = "和知識庫裡現有的內容比對：" + "；".join(parts) + "。" if parts else ""
@@ -1480,6 +1480,12 @@ class IngestManager:
             return ""
         created = [page for record in entry.get("ingests", []) for page in record.get("created", [])]
         return next((page for page in created + entry.get("pages", []) if (root / "wiki" / f"{page}.md").exists()), "")
+
+    @staticmethod
+    def _full(job: Job, name: str) -> list[str]:
+        """使用者勾了「沒有變的也重新整理」，而這份來源和上次不一樣（例如這次改用精準轉檔，多了圖片的描述）：
+        不走「只改有變動的部分」，整份重新處理。回傳要加在 kb ingest start 後面的參數。"""
+        return ["--full"] if job.redo and name in job.updated else []
 
     def _place_update(self, job: Job, root: str, name: str) -> None:
         """有更新的來源：開始處理它之前，才把新版放進這個工作區。
@@ -1794,13 +1800,13 @@ class IngestManager:
         source = f"raw/{result.name}"
         before = self._head(seat.root)
 
-        if result.name in job.updated:
+        if result.name in job.updated and not job.redo:
             result.change = CHANGE_UPDATED
         self._phase(job, seat.worker, "更新中" if result.change else "寫入中", result.name)
         self._place_update(job, seat.root, result.name)
         try:
             # 開始處理來源、讀完每一段、讀 SCHEMA.md 都不需要模型判斷：程式先做好，模型第一步就能開始寫。
-            started = briefs.start_source(kb, seat.root, source, self._budget())
+            started = briefs.start_source(kb, seat.root, source, self._budget(), full=bool(self._full(job, result.name)))
         except briefs.BriefError as err:
             self._restore(seat.root)
             result.error = str(err)
@@ -2007,7 +2013,7 @@ class IngestManager:
 
             start = self._head(job.worktree)
             self._place_update(job, job.worktree, result.name)
-            code, output = kb(job.worktree, "ingest", "start", source)
+            code, output = kb(job.worktree, "ingest", "start", source, *self._full(job, result.name))
             if code != 0:
                 self._restore(job.worktree)
                 result.ok, result.error = False, f"寫入與檢查都完成了，但併入時無法開始：\n{output[-TROUBLE_CHARS:]}"

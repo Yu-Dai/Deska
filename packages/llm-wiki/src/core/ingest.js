@@ -95,7 +95,8 @@ function changedPages(ch) {
 
 // ---------------------------------------------------------------------- start
 
-export function ingestStart(root, sourceArg) {
+// opts.full：來源有新版時不比對差異，整份重新處理（使用者明確要求重做時用）。
+export function ingestStart(root, sourceArg, opts = {}) {
   const pre = preflight(root);
   if (pre) return pre;
   const kb = loadKb(root);
@@ -180,7 +181,7 @@ export function ingestStart(root, sourceArg) {
   ];
 
   // 來源有新版：能比對差異就只處理受影響的部分，否則整份重做
-  const update = known && known.hash !== hash ? planUpdate(root, kb, source, known, state?.update ?? null) : null;
+  const update = known && known.hash !== hash && !opts.full ? planUpdate(root, kb, source, known, state?.update ?? null) : null;
   if (update?.ok) {
     writeState(root, { source, started, update: { review: update.review, kept: state?.update?.kept ?? [] } });
     return {
@@ -211,7 +212,7 @@ export function ingestStart(root, sourceArg) {
   }
 
   const out = [`開始處理來源：${source}（共 ${src.lines.length} 行，分 ${src.parts} 段）`];
-  if (known) out.push(known.hash === hash ? '注意：這份來源之前處理過，而且內容沒有變。確定要重做再繼續。' : `這份來源之前處理過，現在內容有更新。${update.reason}，這次整份重新處理：請檢查下面「已引用這份來源」的頁面是否需要修改，引用的行數也要重新確認。`);
+  if (known) out.push(known.hash === hash ? '注意：這份來源之前處理過，而且內容沒有變。確定要重做再繼續。' : `這份來源之前處理過，現在內容有更新。${update ? update.reason : '照要求不比對差異'}，這次整份重新處理：請檢查下面「已引用這份來源」的頁面是否需要修改，引用的行數也要重新確認。`);
   out.push(...notices);
   out.push(
     '',

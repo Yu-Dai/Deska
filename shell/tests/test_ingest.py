@@ -1431,6 +1431,27 @@ def test_reingest_with_redo_processes_unchanged_sources_again(lab, tmp_path):
     assert authored == {"raw/docs/a.md", "raw/docs/b.md", "raw/docs/d.md", "raw/docs/e.md"}, "勾了全部重做：沒有變的也交給模型重新整理"
 
 
+def test_reingest_with_redo_rewrites_changed_sources_in_full(lab, tmp_path):
+    """勾了重新整理，而來源和上次不一樣（例如這次改用精準轉檔，內容多了圖片描述）：整份重新整理，不是只改有變動的部分。"""
+    kb_root, _, make = lab
+    folder = docs_folder(tmp_path)
+    manager, fake, _ = make(folder_model, parallel_per_kb=3)
+    first_ingest(manager, kb_root, folder)
+    asked = len(fake.requests)
+    (folder / "b.md").write_text("# b\n\n## 1. 鮑率\n\nb 的鮑率改由 BRR 暫存器設定。\n", encoding="utf-8")
+
+    job = wait_for(manager, manager.submit([str(folder)], str(kb_root), "fast", redo=True).id)
+    assert job["state"] == STATE_READY, job
+    assert job["updated"] == ["docs/b.md"] and job["compare_note"] == "和知識庫裡現有的內容比對：3 份沒有變，照你的選擇重新整理；1 份有更新，照你的選擇整份重新整理。"
+    results = {item["name"]: item for item in sources_of(job)}
+    assert all(item["ok"] for item in results.values()) and results["docs/b.md"]["change"] == "", job
+    task = next(task for task in tasks_of(fake, asked) if is_author(task) and "raw/docs/b.md" in task.split("\n")[0])
+    assert "開始處理來源：raw/docs/b.md" in task and "照要求不比對差異，這次整份重新處理" in task and "開始更新來源" not in task
+    assert "BRR 暫存器" in task, "整份來源的新內容都交給模型"
+    ok, message = manager.merge(job["id"])
+    assert ok, message
+
+
 def test_bundle_reingest_reuses_the_overview_and_does_not_plan_again(lab, tmp_path):
     kb_root, _, make = lab
     base = bundle_model([GOOD_PLAN])
