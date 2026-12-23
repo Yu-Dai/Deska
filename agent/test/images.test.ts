@@ -36,6 +36,7 @@ test('使用者附的圖片存成檔案，並以 image_url 送給模型', async 
 
     const urls = imageUrlsIn(h.fake.requests[0].body);
     assert.deepEqual(urls, [`data:image/png;base64,${TINY_PNG}`]);
+    assert.match(JSON.stringify(h.fake.requests[0].body.messages), /這則訊息附了 1 張圖片，圖片就在這則訊息裡/, '要明講圖片就在訊息裡，模型才不會去 workspace 找');
   } finally {
     await h.cleanup();
   }

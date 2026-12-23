@@ -120,7 +120,12 @@ function imageParts(refs: readonly ImageRef[] | undefined, options: BuildOptions
 }
 
 function skippedNote(count: number): string {
-  return count > 0 ? `\n[另有 ${count} 張圖片沒有送給模型：目前的設定不傳送圖片，或圖片檔已不存在]` : '';
+  return count > 0 ? `\n[另有 ${count} 張圖片沒有送給模型：目前的設定不傳送圖片，或圖片檔已不存在。這些圖片不在 workspace 裡，用工具也讀不到；直接告訴使用者你沒有收到圖片]` : '';
+}
+
+// 模型有時明明收到了圖片，卻以為要用讀檔工具去 workspace 找（實際發生過：先說「無法直接讀取」再去列出附件）。明講圖片就在訊息裡。
+function attachedNote(count: number): string {
+  return count > 0 ? `\n[這則訊息附了 ${count} 張圖片，圖片就在這則訊息裡，你可以直接看到。不需要、也不能用工具去找或讀取它]` : '';
 }
 
 export function buildMessages(events: readonly AgentEvent[], options: BuildOptions): ModelMessage[] {
@@ -146,7 +151,7 @@ export function buildMessages(events: readonly AgentEvent[], options: BuildOptio
     if (event.type === 'user.message') {
       flushToolImages();
       const { parts, skipped } = imageParts(event.images, options);
-      const text = event.text + skippedNote(skipped);
+      const text = event.text + attachedNote(parts.length) + skippedNote(skipped);
       messages.push({ role: 'user', content: parts.length > 0 ? [{ type: 'text', text }, ...parts] : text });
     } else if (event.type === 'assistant.message') {
       flushToolImages();
