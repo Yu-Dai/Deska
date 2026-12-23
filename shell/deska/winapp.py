@@ -369,6 +369,13 @@ class WinUi:
         picked = self._windows[WINDOW_ADD].create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True)
         return [str(path) for path in picked] if picked else []
 
+    def pick_save_path(self, filename: str) -> str | None:
+        # 另存檢視視窗開著的成品。不同版本的 pywebview 回傳字串或序列，兩種都接。
+        picked = self._windows[WINDOW_VIEWER].create_file_dialog(webview.FileDialog.SAVE, save_filename=filename, file_types=("HTML (*.html)",))
+        if not picked:
+            return None
+        return str(picked if isinstance(picked, str) else picked[0])
+
     def set_hotkey(self, hotkey: str) -> str | None:
         return self._hotkey.start(hotkey)
 

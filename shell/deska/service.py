@@ -9,7 +9,7 @@ import subprocess
 import threading
 from typing import Callable
 
-from . import catalog, exttools, paths
+from . import catalog, exttools, paths, skills
 from .settings import Settings
 
 STARTUP_TIMEOUT_SECONDS = 40
@@ -58,6 +58,8 @@ def build_env(settings: Settings, token: str, with_catalog: bool = True) -> dict
         env.pop("DESKA_WIKI_MCP", None)
     # 使用者加入的外部工具（MCP 伺服器）。含金鑰，和模型的金鑰一樣只放在子行程的環境裡。
     env["DESKA_EXTERNAL_TOOLS"] = exttools.env_value(exttools.load())
+    # skill：要掃描的資料夾（使用者自己的、隨附的）與停用的名稱。
+    env.update(skills.env_values())
     return env
 
 
@@ -66,7 +68,7 @@ def build_ingest_env(settings: Settings, token: str, workspace: str) -> dict[str
     # 入庫服務不需要目錄，也不能去更新「問答服務目前用的目錄」的紀錄。
     settings = settings.for_organizing()
     env = build_env(settings, token, with_catalog=False)
-    for name in ("DESKA_WIKI_MCP", "DESKA_WIKI_CONFIG", "DESKA_CUSTOM_PROMPT", "DESKA_EXTERNAL_TOOLS"):
+    for name in ("DESKA_WIKI_MCP", "DESKA_WIKI_CONFIG", "DESKA_CUSTOM_PROMPT", "DESKA_EXTERNAL_TOOLS", "DESKA_SKILLS_DIRS", "DESKA_SKILLS_OFF"):
         env.pop(name, None)
     env.update({
         "DESKA_INGEST_WORKSPACE": workspace,

@@ -173,6 +173,25 @@ class Api:
     def ext_remove(self, tool_id: str) -> dict[str, Any]:
         return self._safe("ext_remove", lambda: self._core.ext_remove(tool_id), {"ok": False, "message": "移除外部工具時發生錯誤"})
 
+    # Skill 與成品
+    def skill_list(self) -> dict[str, Any]:
+        return self._safe("skill_list", lambda: self._core.skill_list(), {"ok": False, "message": "讀取 skill 清單時發生錯誤", "skills": []})
+
+    def skill_toggle(self, name: str, enabled: bool) -> dict[str, Any]:
+        return self._safe("skill_toggle", lambda: self._core.skill_toggle(str(name), bool(enabled)), {"ok": False, "message": "切換 skill 時發生錯誤"})
+
+    def skill_refresh(self) -> dict[str, Any]:
+        return self._safe("skill_refresh", lambda: self._core.skill_refresh(), {"ok": False, "message": "重新整理 skill 時發生錯誤"})
+
+    def skill_open_folder(self) -> dict[str, Any]:
+        return self._safe("skill_open_folder", lambda: self._core.skill_open_folder(), {"ok": False, "message": "打不開 skill 的資料夾"})
+
+    def open_artifact(self, request: dict[str, Any]) -> dict[str, Any]:
+        return self._safe("open_artifact", lambda: self._core.open_artifact(request if isinstance(request, dict) else {}), {"ok": False, "message": "打開成品時發生錯誤"})
+
+    def save_artifact(self) -> dict[str, Any]:
+        return self._safe("save_artifact", lambda: self._core.save_artifact(), {"ok": False, "message": "另存成品時發生錯誤"})
+
     def scope_choices(self) -> dict[str, Any]:
         return self._safe("scope_choices", lambda: self._core.scope_choices(), {"ok": False, "error": "讀取知識庫清單時發生錯誤", "choices": [], "last": []})
 

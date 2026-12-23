@@ -80,6 +80,9 @@ class BrowserUi:
     def pick_files(self) -> list[str]:
         return []
 
+    def pick_save_path(self, filename: str) -> str | None:
+        return None
+
     def move_orb(self, dx: int, dy: int) -> tuple[int, int] | None:
         return None
 

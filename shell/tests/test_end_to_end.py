@@ -94,7 +94,8 @@ def test_question_is_answered_from_mounted_knowledge_base(rig_factory):
     assert first["body"]["max_tokens"] == 1500
     tool_names = [tool["function"]["name"] for tool in first["body"]["tools"]]
     assert "wiki__SearchWiki" in tool_names and "wiki__GrepWiki" in tool_names and "read_file" in tool_names
-    assert "write_file" not in tool_names and "run_command" not in tool_names
+    # 寫檔只能寫在這場對話自己的資料夾（交出成品用）；執行指令不提供
+    assert "write_file" in tool_names and "run_command" not in tool_names
     assert any(part.get("type") == "image_url" for part in first["body"]["messages"][-1]["content"])
     tool_message = next(m for m in second["body"]["messages"] if m["role"] == "tool")
     assert "baud" in tool_message["content"].lower(), "wiki MCP 的搜尋結果要回到模型"

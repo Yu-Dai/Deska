@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import __version__, autostart, catalog, citations, contextmenu, converter, exttools, ingest, kbmanager, links, nothink, packmap, paths, removal, scope as scope_module, sourcelist, support, teamdir, versions
+from . import __version__, artifacts, autostart, catalog, citations, contextmenu, converter, exttools, ingest, kbmanager, links, nothink, packmap, paths, removal, scope as scope_module, skills as skills_module, sourcelist, support, teamdir, versions
 from . import settings as settings_module
 from .client import ApiError
 from .modeltest import test_model
@@ -54,6 +54,7 @@ class Ui(Protocol):
     def resize_sticky(self, width: int, height: int) -> None: ...
     def set_tray_state(self, running: int, unread: int) -> None: ...
     def pick_files(self) -> list[str]: ...
+    def pick_save_path(self, filename: str) -> str | None: ...
     def move_orb(self, dx: int, dy: int) -> tuple[int, int] | None: ...
     def reset_positions(self) -> None: ...
 
@@ -230,6 +231,7 @@ class ShellCore:
         """把一張圖（流程圖的 SVG 或圖片網址）放到可以縮放的大視窗。"""
         self._view = payload
         self._view_file = None   # 檢視的是知識庫裡的本機檔案時，open_link 會接著填上
+        self._view_artifact = None   # 檢視的是對話裡的成品時，open_artifact 會接著填上
         self.ui.show(WINDOW_VIEWER)
         self.ui.emit(WINDOW_VIEWER, "view", payload)
 
@@ -350,6 +352,65 @@ class ShellCore:
 
     def current_view(self) -> dict[str, Any] | None:
         return self._view
+
+    # ---- 成品（對話裡模型寫出來的 HTML 頁面）----
+
+    def open_artifact(self, request: dict[str, Any]) -> dict[str, Any]:
+        """在檢視視窗打開一場對話裡的成品。頁面已經併成單一檔案並禁止連網，檢視視窗會放進隔離的框架。"""
+        try:
+            content, page = artifacts.bundle(str(request.get("sessionId") or ""), str(request.get("path") or ""))
+        except artifacts.ArtifactError as err:
+            return {"ok": False, "message": str(err)}
+        self.open_viewer({"kind": "html", "title": artifacts.title_of(page), "content": content, "canReveal": True, "canSave": True})
+        self._view_file = page
+        self._view_artifact = (content, page.name)
+        return {"ok": True, "message": ""}
+
+    def save_artifact(self) -> dict[str, Any]:
+        """把檢視視窗開著的成品另存成單一個 HTML 檔。內容是開啟時記下來的，不收畫面送來的內容或路徑。"""
+        opened = getattr(self, "_view_artifact", None)
+        if opened is None:
+            return {"ok": False, "message": "目前沒有開著的成品"}
+        content, name = opened
+        target = self.ui.pick_save_path(name)
+        if not target:
+            return {"ok": False, "message": ""}
+        path = Path(target)
+        if path.suffix.lower() not in artifacts.SUFFIXES:
+            path = path.with_name(path.name + ".html")
+        try:
+            path.write_text(content, encoding="utf-8")
+        except OSError as err:
+            return {"ok": False, "message": f"存不進去：{err}"}
+        return {"ok": True, "message": f"已存到 {path}"}
+
+    # ---- Skill ----
+
+    def skill_list(self) -> dict[str, Any]:
+        return {"ok": True, "skills": [skill.public() for skill in skills_module.load()], "folder": str(skills_module.user_dir())}
+
+    def skill_toggle(self, name: str, enabled: bool) -> dict[str, Any]:
+        if not any(skill.name == name for skill in skills_module.load()):
+            return {"ok": False, "message": "找不到這個 skill，可能已經被移除"}
+        skills_module.set_enabled(str(name), bool(enabled))
+        self._skills_changed()
+        return self.skill_list()
+
+    def skill_refresh(self) -> dict[str, Any]:
+        """使用者在資料夾裡放了新的 skill 之後按「重新整理」：重啟問答服務讓它生效。"""
+        self._skills_changed()
+        return self.skill_list()
+
+    def skill_open_folder(self) -> dict[str, Any]:
+        folder = skills_module.user_dir()
+        if not hasattr(os, "startfile"):
+            return {"ok": False, "message": f"請自行打開這個資料夾：{folder}"}
+        os.startfile(str(folder))  # noqa: S606 - 開的是 Deska 自己的資料夾
+        return {"ok": True, "message": ""}
+
+    def _skills_changed(self) -> None:
+        # 和外部工具一樣：要重啟問答服務才會生效，放到背景做。
+        threading.Thread(target=self._restart_service, name="deska-service-restart", daemon=True).start()
 
     def open_settings(self, tab: str | None = None) -> None:
         self._initial_tab = tab

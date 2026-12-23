@@ -67,6 +67,10 @@ class FakeUi:
     def pick_files(self):
         return list(getattr(self, "picked", []))
 
+    def pick_save_path(self, filename):
+        self.save_asked = filename
+        return getattr(self, "save_to", None)
+
     def set_tray_state(self, running, unread):
         self.tray.append((running, unread))
 
