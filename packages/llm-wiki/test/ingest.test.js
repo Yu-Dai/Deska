@@ -662,3 +662,19 @@ test('ingest start：來源有外部網址或公式清單時，交代不能省�
   ingestAbort(root);
   assert.doesNotMatch(ingestStart(root, 'raw/spec.md').text, /來源裡有外部網址|來源裡有「公式」清單/);
 });
+
+test('ingest commit：外層自己安排每份來源時（KB_ONE_SOURCE_PER_RUN=1），不提示處理下一份', () => {
+  const root = newKb();
+  ingestStart(root, 'raw/spec.md');
+  put(root, 'wiki/topic/alpha.md', draft());
+  process.env.KB_ONE_SOURCE_PER_RUN = '1';
+  try {
+    const r = ingestCommit(root);
+    assert.equal(r.code, 0, r.text);
+    assert.match(r.text, /ingest 完成/);
+    assert.doesNotMatch(r.text, /處理下一份|待處理/);
+    assert.match(ingestStart(root).text, /還有 1 份來源待處理/, '直接問有哪些待處理時照常列出');
+  } finally {
+    delete process.env.KB_ONE_SOURCE_PER_RUN;
+  }
+});

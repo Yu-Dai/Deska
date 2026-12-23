@@ -198,6 +198,8 @@ export function createKbTools(options: KbToolOptions): AgentTool[] {
   const runKb = (args: string[], signal?: AbortSignal) => new Promise<{ code: number; output: string }>((done) => {
     execFile(node, [kbCli, '--kb', workspace, ...args], {
       cwd: workspace, windowsHide: true, timeout: KB_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, signal,
+      // 每一份來源由殼層安排一段對話處理：commit 之後不要提示「處理下一份來源」，模型會照著去開下一份。
+      env: { ...process.env, KB_ONE_SOURCE_PER_RUN: '1' },
     }, (error, stdout, stderr) => {
       const output = [String(stdout).trim(), String(stderr).trim()].filter(Boolean).join('\n');
       const code = error ? (typeof (error as { code?: unknown }).code === 'number' ? (error as { code: number }).code : 1) : 0;
