@@ -212,6 +212,10 @@ class NotesApi:
         return self._core.assistant.discard(str(session_id), keys)
 
     @_exposed(locked=False)
+    def assistant_forget(self, session_id: str) -> None:
+        self._core.assistant.forget(str(session_id))
+
+    @_exposed(locked=False)
     def assistant_undo(self, session_id: str) -> dict[str, Any]:
         return self._core.assistant.undo(str(session_id))
 

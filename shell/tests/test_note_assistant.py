@@ -184,6 +184,18 @@ def test_assistant_runs_a_turn_with_its_own_service(tmp_path):
             assert time.time() < deadline + 30
             time.sleep(0.05)
         assert "〔使用者已經確定寫入這些修改：" in fake.requests[-1]["body"]["messages"][-1]["content"]
+
+        # 不留對話歷史：開了新的對話，先前那一場的紀錄就刪掉；按「開新對話」也會刪
+        folder = paths.note_sessions_dir()
+        assert [item.name for item in folder.iterdir()] == [sid]
+        rig.posted.clear()
+        second = rig.assistant.send("謝謝", None, None)["session"]
+        while not any(event == "assistant:state" for event, _ in rig.posted):
+            assert time.time() < deadline + 60
+            time.sleep(0.05)
+        assert second != sid and [item.name for item in folder.iterdir()] == [second]
+        rig.assistant.forget(second)
+        assert list(folder.iterdir()) == [] and rig.assistant.snapshot(second)["session"] is None
     finally:
         rig.assistant.stop()
         fake.close()

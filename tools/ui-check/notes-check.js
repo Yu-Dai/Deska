@@ -326,6 +326,12 @@ const ROOT = path.join(__dirname, '..', '..');
     const assistSteps = await notebook.locator('.assist-step').allTextContents();
     if (await notebook.locator('.assist-steps[open]').count()) problems.push('助理回答之後，步驟應該收起來');
     if (assistSteps.length !== 2 || !assistSteps[0].includes('加內容') || !assistSteps[1].includes('刪除 IT/隨手亂記') || await notebook.locator('.assist-step .spinner').count()) problems.push('步驟要用看得懂的話寫，做完打勾：' + JSON.stringify(assistSteps));
+    // 清單可以收起來，讓出位置看對話；再按一次展開
+    await notebook.click('.changes-toggle');
+    if (await notebook.locator('#assistChanges .change').count() || !(await notebook.locator('.changes-toggle').innerText()).includes('2 頁等你確認') || !(await notebook.locator('text=全部寫入').isVisible())) problems.push('待確認的清單收起來後，應該只留一列標題與按鈕');
+    await notebook.click('.changes-toggle');
+    if (await notebook.locator('#assistChanges .change').count() !== 2) problems.push('待確認的清單展開後應該看得到兩頁');
+    if (!(await notebook.locator('.assist-steps summary').last().textContent()).includes('操作了 2 個步驟')) problems.push('步驟那一組的標題不對：' + await notebook.locator('.assist-steps summary').last().textContent());
     await shot(notebook, 'assist-changes.png');
     // 點一頁看前後對照：新加的段落標出來，沒變的收起來或照常顯示
     await notebook.locator('#assistChanges .change', { hasText: '修改' }).click();
@@ -358,6 +364,8 @@ const ROOT = path.join(__dirname, '..', '..');
     if (await notebook.locator('.assist-msg.is-user').count() !== 2) problems.push('重新打開後應該看得到先前的兩則訊息');
     // 開新對話、收起面板
     await notebook.click('#assistNew');
+    await notebook.waitForSelector('.assist-empty', { timeout: 5000 }).catch(() => {});
+    if (fs.readdirSync(path.join(process.env.DESKA_DATA_DIR, 'note-sessions')).length) problems.push('開新對話後，先前那場對話的紀錄應該刪掉');
     if (await notebook.locator('.assist-msg').count() || !(await notebook.locator('.assist-empty').isVisible())) problems.push('開新對話後應該回到空白的說明');
     await notebook.keyboard.press('Control+j');
     if (await notebook.locator('#assist').isVisible()) problems.push('Ctrl+J 應該可以收起助理');

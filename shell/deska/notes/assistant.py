@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import shutil
 import threading
 from pathlib import Path
 from typing import Any, Callable
@@ -101,11 +102,34 @@ class NoteAssistant:
         with self._lock:
             context += [f"{CONTEXT_OPEN}{note}{CONTEXT_CLOSE}" for note in self._notes]
             self._notes = []
+        known = self._known(session_id)
         try:
-            sid = self.tasks.submit("\n".join([*context, text]), session_id=self._known(session_id))
+            sid = self.tasks.submit("\n".join([*context, text]), session_id=known)
         except (ServiceError, ApiError) as err:
             raise AssistantError(f"筆記助理沒有啟動成功：{err}") from err
+        if known is None:
+            self._drop_other_sessions(sid)
         return {"session": sid}
+
+    def _drop_other_sessions(self, keep: str) -> None:
+        """筆記助理不留對話歷史：開了新的對話，先前的紀錄（訊息、暫存的修改、復原資料）就刪掉，資料夾不會越來越大。"""
+        root = paths.note_sessions_dir()
+        if not root.is_dir():
+            return
+        for folder in root.iterdir():
+            task = self.tasks.task(folder.name)
+            if folder.name == keep or not folder.is_dir() or (task is not None and task.status == STATUS_RUNNING):
+                continue
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def forget(self, session_id: str) -> None:
+        """面板按了「開新對話」：這場對話的紀錄直接刪掉。"""
+        if not _SESSION_ID.match(session_id or ""):
+            return
+        task = self.tasks.task(session_id)
+        if task is not None and task.status == STATUS_RUNNING:
+            raise AssistantError("助理還在做事，先按「停止」。")
+        shutil.rmtree(paths.note_sessions_dir() / session_id, ignore_errors=True)
 
     def _known(self, session_id: str | None) -> str | None:
         """面板記著的對話如果已經不在（紀錄被清掉），就開新的。"""

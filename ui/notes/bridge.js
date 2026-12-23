@@ -106,6 +106,7 @@
     assistantApply: method('assistant_apply'),
     assistantDiscard: method('assistant_discard'),
     assistantUndo: method('assistant_undo'),
+    assistantForget: method('assistant_forget'),
     readClipboard: method('read_clipboard'),
 
     listAlerts: method('list_alerts'),

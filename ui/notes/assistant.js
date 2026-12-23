@@ -96,8 +96,9 @@ function addToLog(node) {
 function setStatus(text) {
   if (!text) { A.status?.remove(); A.status = null; return; }
   if (!A.status) A.status = el('div', { class: 'assist-status', role: 'status' }, el('span', { class: 'spinner' }), el('span'));
-  A.status.lastChild.textContent = text;
-  addToLog(A.status); // 一律排在最後面
+  if (A.status.lastChild.textContent !== text) A.status.lastChild.textContent = text;
+  // 一律排在最後面。已經在最後面就不要再搬：搬動節點會讓轉圈的動畫從頭開始，事件來得密的時候看起來就是一直抖。
+  if (assistLog.lastElementChild !== A.status) addToLog(A.status);
 }
 function setRunning(on) {
   A.running = on;
@@ -113,6 +114,8 @@ function showDraft(text) {
   if (stick) assistLog.scrollTop = assistLog.scrollHeight;
 }
 function clearDraft() { A.draft?.remove(); A.draft = null; }
+// 這一組步驟做完了：收起來，之後的步驟另起一組
+function closeSteps() { if (A.turn) A.turn.open = false; A.turn = null; }
 
 function onAssistEvent(event) {
   if (typeof event.seq === 'number') {
@@ -121,7 +124,7 @@ function onAssistEvent(event) {
   }
   switch (event.type) {
     case 'user.message':
-      A.turn = null;
+      closeSteps();
       addToLog(el('div', { class: 'assist-msg is-user', textContent: String(event.text || '').replace(new RegExp(`^(?:${CONTEXT_LINE.source.slice(1)})+`), '') }));
       break;
     case 'turn.started': setRunning(true); setStatus('已送出，等模型回應'); break;
@@ -130,15 +133,18 @@ function onAssistEvent(event) {
     case 'text.delta': setStatus(''); showDraft(event.text || ''); break;
     case 'assistant.message': {
       clearDraft();
-      if ((event.text || '').trim()) addToLog(el('div', { class: 'assist-msg is-answer' }, renderNoteMd(event.text.trim(), lib.dataDir)));
+      // 助理每說一段話就另起一組步驟：畫面上是「一段話、它接著做的幾步、下一段話、接著做的幾步」，不會全部擠在最上面那一組。
+      if ((event.text || '').trim()) {
+        closeSteps();
+        addToLog(el('div', { class: 'assist-msg is-answer' }, renderNoteMd(event.text.trim(), lib.dataDir)));
+      }
       for (const call of event.toolCalls || []) {
         if (!A.turn) A.turn = addToLog(el('details', { class: 'assist-steps', open: true }, el('summary'))); // 做的時候攤開，回答出來就收起來
         const row = el('div', { class: 'assist-step', 'data-call': call.id }, el('span', { class: 'spinner' }), el('span', { textContent: stepText(call) }));
         A.turn.append(row);
-        A.turn.firstChild.textContent = `做了 ${A.turn.children.length - 1} 個步驟`;
+        A.turn.firstChild.textContent = `操作了 ${A.turn.children.length - 1} 個步驟`;
         setStatus(stepText(call));
       }
-      if ((event.text || '').trim() && !(event.toolCalls || []).length) { if (A.turn) A.turn.open = false; A.turn = null; }
       break;
     }
     case 'tool.result': {
@@ -156,7 +162,7 @@ function onAssistEvent(event) {
       break;
     case 'turn.finished':
       clearDraft();
-      A.turn = null;
+      closeSteps();
       setRunning(false);
       if (event.reason === 'interrupted') addToLog(el('div', { class: 'assist-note', textContent: '已停止。' }));
       else if (event.reason && event.reason !== 'done' && event.reason !== 'error') addToLog(el('div', { class: 'assist-note', textContent: '這一輪做到上限就停了，可以再說一次「繼續」。' }));
@@ -210,6 +216,8 @@ function changeWarn(change) {
   return '';
 }
 
+function changesFolded() { try { return Boolean(localStorage.getItem('notes.assistFolded')); } catch { return false; } }
+
 function drawChanges() {
   const box = $('assistChanges');
   box.textContent = '';
@@ -220,9 +228,15 @@ function drawChanges() {
       el('button', { class: 'btn btn-sm', type: 'button', textContent: '復原這次寫入', onclick: () => undoApply().catch(fail) })));
     return;
   }
-  box.append(el('div', { class: 'changes-head' }, el('b', { class: 'grow', textContent: `${A.changes.length} 頁等你確認` }),
+  const folded = changesFolded();
+  box.classList.toggle('is-folded', folded);
+  const toggle = el('button', { class: 'changes-toggle grow', type: 'button', 'aria-expanded': String(!folded), 'data-tip': folded ? '展開清單' : '收起清單，讓出位置看對話',
+    html: icon(folded ? 'right' : 'down'), onclick: () => { try { localStorage.setItem('notes.assistFolded', folded ? '' : '1'); } catch {} drawChanges(); } });
+  toggle.append(el('b', { textContent: `${A.changes.length} 頁等你確認` }));
+  box.append(el('div', { class: 'changes-head' }, toggle,
     el('button', { class: 'btn btn-sm', type: 'button', textContent: '全部放棄', 'data-tip': '筆記維持原樣', onclick: () => discardChanges(null).catch(fail) }),
     el('button', { class: 'btn btn-sm btn-primary', type: 'button', textContent: '全部寫入', onclick: () => applyChanges(null).catch(fail) })));
+  if (folded) return;
   for (const change of A.changes) {
     const warn = changeWarn(change);
     const row = el('div', { class: 'change' + (view.type === 'review' && view.key === change.key ? ' is-active' : ''), role: 'button', tabIndex: 0, 'aria-label': `看 ${change.name} 的前後對照` },
@@ -374,7 +388,7 @@ $('assistClose').addEventListener('click', () => setAssist(false));
 $('assistNew').addEventListener('click', async () => {
   if (A.running) return toast('助理還在做事，先按「停止」。');
   if (A.changes.length && !(await showDialog({ title: '開新對話？', message: `還有 ${A.changes.length} 頁的修改沒有確認。開新對話會放棄它們，筆記維持原樣。`, confirmText: '放棄並開新對話', danger: true }))) return;
-  if (A.changes.length) await api.assistantDiscard(A.session, null).catch(fail);
+  if (A.session) await api.assistantForget(A.session).catch(fail); // 不留對話歷史：紀錄與還沒確認的修改一起刪掉
   const wasReview = view.type === 'review';
   forgetSession();
   if (wasReview) { view = lib.notes.length ? { type: 'note', rel: lib.notes[0].rel } : { type: 'pending' }; render(); }

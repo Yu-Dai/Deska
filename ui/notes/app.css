@@ -311,6 +311,9 @@ body.notebook.assist-on .assist-open { display: none; }
 .assist-status .spinner { width: 12px; height: 12px; }
 .assist-changes { border-top: 1px solid var(--line); background: var(--sunken); padding: 8px 10px; max-height: 42%; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 .assist-changes[hidden] { display: none; }
+.changes-toggle { display: flex; align-items: center; gap: 4px; border: 0; background: none; padding: 2px 0; text-align: left; cursor: pointer; min-width: 0; position: relative; }
+.changes-toggle .icon { width: 14px; height: 14px; color: var(--ink-3); flex-shrink: 0; }
+.changes-toggle:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 4px; }
 .changes-head { display: flex; align-items: center; gap: 6px; font-size: 13px; padding: 2px 4px 4px; }
 .change { display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-control); font-size: 13px; cursor: pointer; }
 .change:hover { border-color: var(--line-strong); }
