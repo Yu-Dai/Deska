@@ -131,6 +131,8 @@
   // 示範用的 skill 清單與一份成品（?skill：示範回答會寫出一頁圖解）
   const skills = [
     { name: 'diagram', description: '使用者要架構圖、流程圖、示意圖，或要把內容整理成一頁有圖有表的圖解時用。成品是一個可以打開看的 HTML 檔。', source: 'bundled', enabled: true, needsScripts: false },
+    { name: 'report', description: '使用者要一份報告、分析、比較幾個方案、把一件事的來龍去脈整理成文件時用。成品是一頁有摘要、章節、表格與圖表的 HTML 檔。', source: 'bundled', enabled: true, needsScripts: false },
+    { name: 'slides', description: '使用者要簡報、投影片，或要把內容做成可以拿去報告的幾頁重點時用。', source: 'bundled', enabled: true, needsScripts: false },
     { name: 'release-notes', description: '把改動整理成發行說明', source: 'user', enabled: false, needsScripts: false },
     { name: 'xlsx', description: '讀寫試算表', source: 'user', enabled: true, needsScripts: true },
   ];

@@ -80,7 +80,7 @@ export function skillText(skill: SkillEntry, workspaceDir: string): string {
   let note = '';
   if (existsSync(assets)) {
     cpSync(assets, join(workspaceDir, skill.name), { recursive: true });
-    note = `\n這個 skill 附帶的檔案（${readdirSync(assets).join('、')}）已經放在 workspace 的 ${skill.name}/ 資料夾，成品可以用相對路徑引用。`;
+    note = `\n這個 skill 附帶的檔案（${readdirSync(assets).join('、')}）已經放在 workspace 的 ${skill.name}/ 資料夾。成品寫在 workspace 最上層（path 只寫檔名），用相對路徑 ${skill.name}/檔名 引用這些檔案；不要把成品寫進 ${skill.name}/ 資料夾。`;
   }
   return `SKILL_DIR = ${skill.dir}\n（說明中提到的其他檔案都在這個資料夾，可用 read_file 讀取）${note}\n\n${body}`;
 }

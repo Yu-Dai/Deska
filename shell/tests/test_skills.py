@@ -10,6 +10,7 @@ from deska import artifacts, paths, skills
 from test_end_to_end import rig_factory  # noqa: F401 - fixture
 from test_shellcore import shell  # noqa: F401 - fixture
 
+BUNDLED = ["cheatsheet", "checklist", "diagram", "report", "slides"]
 PAGE = """<!doctype html><meta charset="utf-8"><title>開機 &amp; 流程</title><link rel="stylesheet" href="diagram/kit.css">
 <h1>開機流程</h1>
 <div class="diagram"><div class="row"><div class="node" id="a"><b>上電</b></div></div><div class="row"><div class="node" id="b"><b>載入</b></div></div></div>
@@ -38,15 +39,15 @@ def test_bundled_diagram_skill_is_listed_and_enabled_by_default():
 
 
 def test_user_skills_are_listed_can_be_turned_off_and_scripts_are_flagged():
-    make_skill(skills.user_dir(), "report", "整理成報告", extra=["assets/page.js"])
+    make_skill(skills.user_dir(), "weekly", "整理成報告", extra=["assets/page.js"])
     make_skill(skills.user_dir(), "xlsx", "處理試算表", extra=["scripts/recalc.py"])
     make_skill(skills.user_dir(), "diagram", "我自己調過的圖解")
     (skills.user_dir() / "not-a-skill").mkdir()
 
     listed = {skill.name: skill for skill in skills.load()}
-    assert set(listed) == {"diagram", "report", "xlsx"}
+    assert set(listed) == {*BUNDLED, "weekly", "xlsx"}
     assert listed["diagram"].source == skills.SOURCE_USER and listed["diagram"].description == "我自己調過的圖解", "同名時用使用者自己的"
-    assert not listed["report"].needs_scripts, "assets 裡的程式是給頁面用的，不算要執行的腳本"
+    assert not listed["weekly"].needs_scripts, "assets 裡的程式是給頁面用的，不算要執行的腳本"
     assert listed["xlsx"].needs_scripts
 
     skills.set_enabled("xlsx", False)
@@ -119,12 +120,12 @@ def test_shell_opens_and_saves_artifacts_and_toggles_skills(shell, monkeypatch, 
     assert api.save_artifact()["ok"] is False
 
     listed = api.skill_list()
-    assert listed["folder"] == str(skills.user_dir()) and [s["name"] for s in listed["skills"]] == ["diagram"]
-    assert api.skill_toggle("diagram", False)["skills"][0]["enabled"] is False
+    assert listed["folder"] == str(skills.user_dir()) and [s["name"] for s in listed["skills"]] == BUNDLED
+    assert {s["name"]: s["enabled"] for s in api.skill_toggle("diagram", False)["skills"]}["diagram"] is False
     assert api.skill_toggle("nope", False)["ok"] is False
     assert api.skill_toggle("diagram", True)["skills"][0]["enabled"] is True
-    make_skill(skills.user_dir(), "report")
-    assert [s["name"] for s in api.skill_refresh()["skills"]] == ["diagram", "report"]
+    make_skill(skills.user_dir(), "weekly")
+    assert [s["name"] for s in api.skill_refresh()["skills"]] == sorted([*BUNDLED, "weekly"])
     time.sleep(0.2)
     assert len(restarts) == 3, "開關與重新整理都要重啟問答服務才會生效"
 

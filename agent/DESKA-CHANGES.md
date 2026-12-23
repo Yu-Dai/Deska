@@ -95,4 +95,4 @@
   - `applySlashSkill()`：訊息以「/名稱」開頭、而且那個 skill 啟用中，就把它的說明直接附在訊息後面（`<skill name="…">` 區塊），等於使用者指定這次要用它。
 - `src/server.ts`：收到訊息時先套用 `applySlashSkill()`。
 
-Deska 自己的部分不在骨幹裡：`tools/artifact.ts`（只能寫進那場對話 workspace 的 `write_file`，HTML 會先檢查圖有沒有亂掉）、`tools/diagramcheck.ts`、`skills/`（隨附的 skill）。
+Deska 自己的部分不在骨幹裡：`tools/artifact.ts`（只能寫進那場對話 workspace 的 `write_file`，HTML 會先檢查有沒有會壞掉的問題、有沒有先讀 skill）、`tools/diagramcheck.ts`、`skills/`（隨附的 skill，共用的版型改了要五份一起換）。

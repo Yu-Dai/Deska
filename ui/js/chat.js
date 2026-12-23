@@ -7,7 +7,7 @@
   // 訊息以「/skill 名稱」開頭時，問答服務會把那個 skill 的說明附在訊息後面給模型看；畫面上只顯示用了哪一個。
   const SKILL_BLOCK = /<skill name="([^"]*)">\n[\s\S]*?\n<\/skill>/g;
   // 圖有問題、被退回重寫的那一次不算成品（見 agent/tools/artifact.ts）。
-  const ARTIFACT_REJECTED = '但圖有下面的問題';
+  const ARTIFACT_REJECTED = '但頁面有下面的問題';
   const ARTIFACT_FILE = /\.html?$/i;
   const ATTACHMENT_SAVED = /\[附件 (.+?) 共 \d+ 字元，已存到 workspace[^\]]*\]/g;
   const TURN_END_TEXT = {

@@ -72,3 +72,76 @@ export function checkDiagrams(html: string): string[] {
   }
   return [...new Set(problems)];
 }
+
+// ---- 其他積木：資料寫成 JSON 的區塊（圖表、位元欄位圖、時序圖），以及投影片的字數 ----
+const DATA_BLOCK = /<script[^>]*class="(chart|bits|sequence)"[^>]*>([\s\S]*?)<\/script>/g;
+const SLIDE = /<section[^>]*class="[^"]*\bslide\b[^"]*"[^>]*>([\s\S]*?)<\/section>/g;
+const MAX_SLIDE_ITEMS = 7;
+const MAX_SLIDE_CHARS = 330;
+
+function checkChart(data: Record<string, unknown>): string | null {
+  const labels = data.labels; const series = data.series;
+  if (!Array.isArray(labels) || labels.length === 0 || !Array.isArray(series) || series.length === 0) return '圖表要有 labels 和 series';
+  for (const item of series as { name?: unknown; values?: unknown }[]) {
+    if (!Array.isArray(item.values) || item.values.length !== labels.length) return `「${String(item.name ?? '')}」的 values 要和 labels 一樣多（${labels.length} 個）`;
+    if (item.values.some((v) => typeof v !== 'number' || !Number.isFinite(v))) return 'values 只能放數字，不要加引號或單位（單位寫在 unit）';
+  }
+  return null;
+}
+
+function checkBits(data: Record<string, unknown>): string | null {
+  const width = Number(data.width) || 32;
+  if (!Array.isArray(data.fields)) return '位元欄位圖要有 fields';
+  const used = new Set<number>();
+  for (const field of data.fields as { bits?: unknown; name?: unknown }[]) {
+    const m = /^\s*(\d+)\s*(?::\s*(\d+))?\s*$/.exec(String(field.bits));
+    if (!m) return `bits 要寫成 "7:4" 或 "3"，現在是 ${JSON.stringify(field.bits)}`;
+    const a = Number(m[1]); const b = m[2] === undefined ? a : Number(m[2]);
+    for (let bit = Math.min(a, b); bit <= Math.max(a, b); bit++) {
+      if (bit >= width) return `欄位 ${String(field.name)} 的位元 ${bit} 超出寬度 ${width}（width 寫對了嗎）`;
+      if (used.has(bit)) return `位元 ${bit} 被兩個欄位用到（${String(field.name)}）`;
+      used.add(bit);
+    }
+  }
+  return null;
+}
+
+function checkSequence(data: Record<string, unknown>): string | null {
+  const actors = data.actors; const steps = data.steps;
+  if (!Array.isArray(actors) || actors.length < 2 || !Array.isArray(steps)) return '時序圖要有 actors（至少 2 個）和 steps';
+  for (const step of steps as { from?: unknown; to?: unknown; at?: unknown; note?: unknown }[]) {
+    const names = step.note !== undefined ? (step.at === undefined ? [] : [step.at]) : [step.from, step.to];
+    const unknown = names.find((name) => !actors.includes(name));
+    if (unknown !== undefined) return `steps 用到 actors 裡沒有的名稱「${String(unknown)}」（要一字不差）`;
+  }
+  return null;
+}
+
+const DATA_CHECKS = { chart: checkChart, bits: checkBits, sequence: checkSequence };
+const DATA_NAMES = { chart: '數據圖表', bits: '位元欄位圖', sequence: '時序圖' };
+
+/** 整頁的檢查：圖的連線，加上其他會讓畫面壞掉或看不清楚的問題。回傳給模型看的句子。 */
+export function checkPage(html: string): string[] {
+  const problems = checkDiagrams(html);
+  for (const block of html.matchAll(DATA_BLOCK)) {
+    const kind = block[1] as keyof typeof DATA_CHECKS;
+    let problem: string | null;
+    try {
+      const parsed = JSON.parse(block[2]) as unknown;
+      problem = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? DATA_CHECKS[kind](parsed as Record<string, unknown>) : '要是一個 JSON 物件';
+    } catch (err) {
+      problem = `JSON 格式有誤（${(err as Error).message}）`;
+    }
+    if (problem) problems.push(`${DATA_NAMES[kind]}畫不出來：${problem}。`);
+  }
+  let index = 0;
+  for (const slide of html.matchAll(SLIDE)) {
+    index++;
+    const items = (slide[1].match(/<li\b/g) ?? []).length;
+    const text = slide[1].replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, '').replace(/\s+/g, '');
+    if (items > MAX_SLIDE_ITEMS) problems.push(`第 ${index} 張投影片有 ${items} 點，太多了（一張最多 5 點）：拆成兩張，或只留最重要的。`);
+    else if (text.length > MAX_SLIDE_CHARS) problems.push(`第 ${index} 張投影片字太多（${text.length} 字）：一張只講一件事，拆成兩張或刪掉細節。`);
+  }
+  if (/href="[^"]*kit\.css"/.test(html) && !/src="[^"]*kit\.js"/.test(html)) problems.push('最後一行少了載入 kit.js 的 <script>：沒有它，圖、圖表、投影片都不會出現。');
+  return [...new Set(problems)];
+}

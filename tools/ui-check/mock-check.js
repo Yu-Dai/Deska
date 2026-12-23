@@ -610,7 +610,7 @@ const server = http.createServer((req, res) => {
     const send = (event) => window.Deska.emit('session-event', { sessionId: 's-demo', event });
     send({ seq: 900, type: 'user.message', text: '再畫一張\n\n<skill name="diagram">\n使用者指定這次要用這個 skill，照它的說明做。\n很長的說明\n</skill>' });
     send({ seq: 901, type: 'assistant.message', text: '', toolCalls: [{ id: 'w1', name: 'write_file', input: { path: 'ota-flow.html', content: '' } }] });
-    send({ seq: 902, type: 'tool.result', callId: 'w1', name: 'write_file', ok: true, output: '已寫入 ota-flow.html（10 字元），但圖有下面的問題，使用者看到的會是亂的。' });
+    send({ seq: 902, type: 'tool.result', callId: 'w1', name: 'write_file', ok: true, output: '已寫入 ota-flow.html（10 字元），但頁面有下面的問題，使用者看到的會是壞的。' });
     send({ seq: 903, type: 'assistant.message', text: '', toolCalls: [{ id: 'w2', name: 'write_file', input: { path: 'ota-flow.html', content: '' } }, { id: 'w3', name: 'write_file', input: { path: 'notes.txt', content: '' } }] });
     send({ seq: 904, type: 'tool.result', callId: 'w2', name: 'write_file', ok: true, output: '已寫入 ota-flow.html（10 字元）' });
     send({ seq: 905, type: 'tool.result', callId: 'w3', name: 'write_file', ok: true, output: '已寫入 notes.txt（3 字元）' });
@@ -644,12 +644,12 @@ const server = http.createServer((req, res) => {
   const sk = await browser.newPage({ viewport: { width: 900, height: 820 } });
   sk.on('pageerror', (e) => problems.push(`skill 設定: ${e.message}`));
   await sk.goto(base + '/settings.html?mock&tab=skills'); await sk.waitForTimeout(700);
-  if (!(await sk.locator('#tab-skills').isVisible()) || await sk.locator('#skill-list .kb-item').count() !== 3) problems.push('Skill 分頁沒有列出 skill');
+  if (!(await sk.locator('#tab-skills').isVisible()) || await sk.locator('#skill-list .kb-item').count() !== 5) problems.push('Skill 分頁沒有列出 skill');
   const skillPage = await sk.locator('#tab-skills').innerText();
   if (!skillPage.includes('暫不支援需要執行腳本的 skill') || !skillPage.includes('需要執行腳本，Deska 不支援')) problems.push('Skill 分頁要註明不支援需要執行腳本的 skill，並標出是哪幾個');
-  if (!(await sk.locator('#skill-count').innerText()).includes('已啟用 2 個，共 3 個')) problems.push('Skill 的數量不對：' + await sk.locator('#skill-count').innerText());
-  await sk.locator('#skill-list .kb-item').nth(1).locator('.switch').click(); await sk.waitForTimeout(300);
-  if (!(await sk.locator('#skill-count').innerText()).includes('已啟用 3 個')) problems.push('打開開關後數量要更新');
+  if (!(await sk.locator('#skill-count').innerText()).includes('已啟用 4 個，共 5 個')) problems.push('Skill 的數量不對：' + await sk.locator('#skill-count').innerText());
+  await sk.locator('#skill-list .kb-item').nth(3).locator('.switch').click(); await sk.waitForTimeout(300);
+  if (!(await sk.locator('#skill-count').innerText()).includes('已啟用 5 個')) problems.push('打開開關後數量要更新');
   if (await sk.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)) problems.push('Skill 分頁有橫向溢出');
   await sk.screenshot({ path: path.join(out, 'settings-skills.png'), fullPage: true });
   await sk.emulateMedia({ colorScheme: 'dark' });
