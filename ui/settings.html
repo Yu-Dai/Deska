@@ -30,6 +30,7 @@ body{overflow-y:auto}
 .team-similar{display:flex;flex-direction:column;gap:4px;margin:6px 0 0;padding:0;list-style:none}
 .kb-path{font-size:12px;color:var(--ink-3);overflow-wrap:anywhere}
 .kb-item .switch{flex:none;margin-top:2px}
+.skill-warn{border-color:var(--warn);color:var(--warn)}
 .ext-tools{margin:0;padding:10px 14px;list-style:none;display:flex;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:var(--r-box);background:var(--sunken);font-size:13px}
 .ext-tools li{display:flex;gap:10px;align-items:baseline}
 .ext-tools .mono{flex:none;font-size:12.5px}
@@ -131,6 +132,7 @@ body{overflow-y:auto}
     <div class="tabs" role="tablist" id="tabs">
       <button role="tab" aria-selected="true" data-panel="tab-kb" id="tabbtn-kb">知識庫</button>
       <button role="tab" aria-selected="false" data-panel="tab-tools" id="tabbtn-tools">外部工具</button>
+      <button role="tab" aria-selected="false" data-panel="tab-skills" id="tabbtn-skills">Skill</button>
       <button role="tab" aria-selected="false" data-panel="tab-model" id="tabbtn-model">模型</button>
       <button role="tab" aria-selected="false" data-panel="tab-notes" id="tabbtn-notes">筆記</button>
       <button role="tab" aria-selected="false" data-panel="tab-window" id="tabbtn-window">對話視窗</button>
@@ -229,6 +231,24 @@ body{overflow-y:auto}
           <div class="field"><label class="label" for="ext-purpose">用途（選填）</label><input class="input" id="ext-purpose" autocomplete="off" placeholder="例如：公司 Jira 的議題，查問題單、客訴、已知 bug"><span class="hint">一句話告訴 AI 這個工具用來查什麼。AI 用得不準（該用沒用、不該用卻用）時再補。</span></div>
           <div class="row"><button type="button" class="btn btn-secondary" id="ext-test">測試連線</button><button type="button" class="btn btn-primary" id="ext-save">儲存</button><span class="muted" id="ext-test-status" role="status"></span></div>
           <ul class="ext-tools" id="ext-test-tools" hidden></ul>
+        </div>
+      </div>
+    </div>
+
+    <div id="tab-skills" class="section" hidden>
+      <div class="stack"><p class="hint">Skill 是教 AI 做某一類工作的說明，例如畫架構圖。啟用的 skill，AI 平常只看得到一行描述，需要時才去讀完整的說明；提問時在開頭打「/名稱」可以指定這次要用哪一個。停用的完全不會交給 AI。</p></div>
+      <div class="panel">
+        <div class="panel-head"><h3>Skill</h3><span class="faint" id="skill-count"></span><button type="button" class="btn btn-secondary btn-sm" id="skill-refresh" data-tip="放了新的 skill 之後按這裡">重新整理</button></div>
+        <ul class="kb-list" id="skill-list"></ul>
+      </div>
+      <p class="hint">切換或重新整理之後，問答服務會在背景重新啟動，幾秒後生效；進行中的回答會接續，不會中斷。</p>
+      <div class="panel">
+        <div class="panel-head"><h3>加入自己的 skill</h3><button type="button" class="btn btn-secondary btn-sm" id="skill-open">打開資料夾</button></div>
+        <div class="panel-body stack">
+          <p>把 skill 的資料夾（裡面要有 <span class="mono">SKILL.md</span>）放進下面這個資料夾，再按上面的「重新整理」。和隨附的同名時，用你自己放的。</p>
+          <p class="mono" id="skill-folder"></p>
+          <div class="alert warn"><svg class="icon"><use href="#i-alert"/></svg><div>暫不支援需要執行腳本的 skill。Deska 不會在你的電腦上執行指令，所以這類 skill 裡要跑程式的步驟做不了；只靠說明與範本的 skill 可以用。清單會把這類 skill 標出來。</div></div>
+          <p class="hint">AI 用 skill 做出來的成品（例如一頁圖解）只會寫在那場對話自己的資料夾裡，碰不到知識庫、筆記與電腦上其他的檔案。</p>
         </div>
       </div>
     </div>
@@ -536,5 +556,6 @@ body{overflow-y:auto}
 <script src="js/sources.js"></script>
 <script src="js/settings.js"></script>
 <script src="js/exttools.js"></script>
+<script src="js/skills.js"></script>
 </body>
 </html>

@@ -85,8 +85,8 @@ test('write_file：只能寫在這場對話的資料夾；圖有問題時退回�
     assert.ok(!existsSync(join(runner.store.dir, 'escape.html')));
     assert.match(first.output, /已寫入 flow\.html.*但圖有下面的問題/s);
     assert.match(second.output, /不存在的 id：nope/);
-    assert.equal(third.output, `已寫入 flow.html（${bad.length} 字元）`);
-    assert.equal(good.output, `已寫入 ok.html（${GOOD.length} 字元）`);
+    assert.equal(third.output, `已寫入 flow.html（${bad.length} 字元）。成品已經完成，不用再重寫，直接回答使用者。`);
+    assert.equal(good.output, `已寫入 ok.html（${GOOD.length} 字元）。成品已經完成，不用再重寫，直接回答使用者。`);
     assert.equal(readFileSync(join(runner.store.workspaceDir, 'ok.html'), 'utf8'), GOOD);
   } finally {
     await h.cleanup();

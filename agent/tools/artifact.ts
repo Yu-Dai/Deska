@@ -30,7 +30,8 @@ export function createWriteFileTool(): AgentTool {
       if (!/\.html?$/i.test(file)) return written;
       const problems = checkDiagrams(input.content);
       const count = rejections.get(file) ?? 0;
-      if (problems.length === 0 || count >= MAX_REJECTIONS) return written;
+      // 寫明已經完成：不講的話，模型常常會再重寫幾次一樣的內容，使用者白等。
+      if (problems.length === 0 || count >= MAX_REJECTIONS) return `${written}。成品已經完成，不用再重寫，直接回答使用者。`;
       rejections.set(file, count + 1);
       return `${written}，但圖有下面的問題，使用者看到的會是亂的。請修正後用同一個 path 重寫整個檔案：\n${problems.map((p) => `- ${p}`).join('\n')}`;
     },

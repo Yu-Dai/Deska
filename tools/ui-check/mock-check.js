@@ -8,7 +8,7 @@ const path = require('path');
 const http = require('http');
 const fs = require('fs');
 const root = process.argv[2], out = process.argv[3];
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2', '.json': 'application/json' };
 const server = http.createServer((req, res) => {
   const file = path.join(root, decodeURIComponent(req.url.split('?')[0]));
   if (!file.startsWith(root) || !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
@@ -588,6 +588,73 @@ const server = http.createServer((req, res) => {
   await e.emulateMedia({ colorScheme: 'dark' });
   await e.screenshot({ path: path.join(out, 'settings-exttools-dark.png') });
   await e.close();
+
+  // Skill 與成品：打「/」列出啟用的 skill、Tab 帶入；回答裡出現成品卡片；點開在隔離的框架裡顯示
+  const k = await browser.newPage({ viewport: { width: 620, height: 860 } });
+  k.on('pageerror', (e) => problems.push(`skill: ${e.message}`));
+  await k.goto(base + '/chat.html?mock&session=s-demo'); await k.waitForTimeout(1500);
+  await k.fill('#message', '/'); await k.waitForTimeout(400);
+  const slashHint = await k.locator('#composer [data-role="notice"]').innerText();
+  if (!slashHint.includes('/diagram') || !slashHint.includes('/xlsx') || slashHint.includes('release-notes')) problems.push('打 / 要列出啟用中的 skill（停用的不列）：' + slashHint);
+  await k.fill('#message', '/dia'); await k.waitForTimeout(200);
+  if ((await k.locator('#composer [data-role="notice"]').innerText()).includes('/xlsx')) problems.push('打了開頭幾個字，提示要跟著篩選');
+  await k.press('#message', 'Tab');
+  if (await k.inputValue('#message') !== '/diagram ') problems.push('按 Tab 要帶入 skill 名稱：' + await k.inputValue('#message'));
+  if (await k.locator('#composer [data-role="notice"]').isVisible()) problems.push('帶入之後提示要收起來');
+  await k.type('#message', '畫出 OTA 更新流程'); await k.press('#message', 'Enter'); await k.waitForTimeout(7000);
+  const skillSteps = await k.locator('.step-text').allInnerTexts();
+  if (!skillSteps.includes('讀取 skill：diagram') || !skillSteps.includes('寫出成品：ota-flow.html')) problems.push('步驟要寫出讀了哪個 skill、寫了哪個成品：' + skillSteps.slice(-4).join(' | '));
+  if (await k.locator('.artifact').count() !== 1 || !(await k.locator('.artifact').innerText()).includes('ota-flow.html')) problems.push('回答裡要有一張成品卡片');
+  // 被退回重寫的那一次不出卡片；同一個檔案重寫成功只留一張
+  await k.evaluate(() => {
+    const send = (event) => window.Deska.emit('session-event', { sessionId: 's-demo', event });
+    send({ seq: 900, type: 'user.message', text: '再畫一張\n\n<skill name="diagram">\n使用者指定這次要用這個 skill，照它的說明做。\n很長的說明\n</skill>' });
+    send({ seq: 901, type: 'assistant.message', text: '', toolCalls: [{ id: 'w1', name: 'write_file', input: { path: 'ota-flow.html', content: '' } }] });
+    send({ seq: 902, type: 'tool.result', callId: 'w1', name: 'write_file', ok: true, output: '已寫入 ota-flow.html（10 字元），但圖有下面的問題，使用者看到的會是亂的。' });
+    send({ seq: 903, type: 'assistant.message', text: '', toolCalls: [{ id: 'w2', name: 'write_file', input: { path: 'ota-flow.html', content: '' } }, { id: 'w3', name: 'write_file', input: { path: 'notes.txt', content: '' } }] });
+    send({ seq: 904, type: 'tool.result', callId: 'w2', name: 'write_file', ok: true, output: '已寫入 ota-flow.html（10 字元）' });
+    send({ seq: 905, type: 'tool.result', callId: 'w3', name: 'write_file', ok: true, output: '已寫入 notes.txt（3 字元）' });
+  });
+  await k.waitForTimeout(300);
+  if (await k.locator('.artifact').count() !== 1) problems.push('同一個成品重寫後只該有一張卡片（退回的那次、不是 HTML 的檔案都不出卡片）：' + await k.locator('.artifact').count());
+  const forced = await k.locator('.msg-user').last().innerText();
+  if (!forced.includes('使用 skill：diagram') || forced.includes('很長的說明')) problems.push('指定 skill 的訊息只顯示用了哪一個，不顯示整份說明：' + forced);
+  await k.screenshot({ path: path.join(out, 'chat-artifact.png') });
+  const [artifactView] = await Promise.all([k.waitForEvent('popup'), k.locator('.artifact').click()]);
+  artifactView.on('pageerror', (e) => problems.push(`成品檢視: ${e.message}`));
+  await artifactView.waitForTimeout(1800);
+  if (await artifactView.locator('#stage iframe').getAttribute('sandbox') !== 'allow-scripts') problems.push('成品要放在隔離的框架裡（只准執行頁面自己的程式）');
+  if (!(await artifactView.locator('#save').isVisible()) || await artifactView.locator('#zoom-in').isVisible()) problems.push('成品要有「另存新檔」，不需要縮放按鈕');
+  const inner = artifactView.frames().find((frame) => frame !== artifactView.mainFrame());
+  const probe = inner ? await inner.evaluate(async (origin) => ({
+    lines: document.querySelectorAll('svg.edges path').length,
+    parent: (() => { try { return String(window.parent.document.title); } catch (err) { return 'blocked'; } })(),
+    bridge: (() => { try { return typeof window.parent.Deska; } catch (err) { return 'blocked'; } })(),
+    network: await fetch(origin + '/chat.html').then(() => 'reached', () => 'blocked'),
+    image: await new Promise((done) => { const img = new Image(); img.onload = () => done('reached'); img.onerror = () => done('blocked'); img.src = origin + '/assets/logo.png'; }),
+  }), base) : null;
+  if (!probe || probe.lines < 5) problems.push('成品裡的圖沒有畫出連線：' + JSON.stringify(probe));
+  if (probe && (probe.parent !== 'blocked' || probe.bridge !== 'blocked')) problems.push('成品裡的程式不該碰得到檢視視窗：' + JSON.stringify(probe));
+  if (probe && (probe.network !== 'blocked' || probe.image !== 'blocked')) problems.push('成品不該能連網：' + JSON.stringify(probe));
+  await artifactView.screenshot({ path: path.join(out, 'viewer-artifact.png') });
+  await artifactView.click('#save'); await artifactView.waitForTimeout(300);
+  if (!(await artifactView.locator('body').innerText()).includes('已存到')) problems.push('另存之後要告訴使用者存到哪裡');
+  await artifactView.close(); await k.close();
+
+  const sk = await browser.newPage({ viewport: { width: 900, height: 820 } });
+  sk.on('pageerror', (e) => problems.push(`skill 設定: ${e.message}`));
+  await sk.goto(base + '/settings.html?mock&tab=skills'); await sk.waitForTimeout(700);
+  if (!(await sk.locator('#tab-skills').isVisible()) || await sk.locator('#skill-list .kb-item').count() !== 3) problems.push('Skill 分頁沒有列出 skill');
+  const skillPage = await sk.locator('#tab-skills').innerText();
+  if (!skillPage.includes('暫不支援需要執行腳本的 skill') || !skillPage.includes('需要執行腳本，Deska 不支援')) problems.push('Skill 分頁要註明不支援需要執行腳本的 skill，並標出是哪幾個');
+  if (!(await sk.locator('#skill-count').innerText()).includes('已啟用 2 個，共 3 個')) problems.push('Skill 的數量不對：' + await sk.locator('#skill-count').innerText());
+  await sk.locator('#skill-list .kb-item').nth(1).locator('.switch').click(); await sk.waitForTimeout(300);
+  if (!(await sk.locator('#skill-count').innerText()).includes('已啟用 3 個')) problems.push('打開開關後數量要更新');
+  if (await sk.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)) problems.push('Skill 分頁有橫向溢出');
+  await sk.screenshot({ path: path.join(out, 'settings-skills.png'), fullPage: true });
+  await sk.emulateMedia({ colorScheme: 'dark' });
+  await sk.screenshot({ path: path.join(out, 'settings-skills-dark.png') });
+  await sk.close();
 
   // 殼層比較晚才就緒（啟動時電腦忙）：之後的呼叫要照常，不能整個視窗從此都說連不上
   const late = await browser.newPage({ viewport: { width: 900, height: 700 } });

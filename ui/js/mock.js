@@ -128,6 +128,13 @@
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   // 示範用的外部工具（設定頁的「外部工具」分頁）
+  // 示範用的 skill 清單與一份成品（?skill：示範回答會寫出一頁圖解）
+  const skills = [
+    { name: 'diagram', description: '使用者要架構圖、流程圖、示意圖，或要把內容整理成一頁有圖有表的圖解時用。成品是一個可以打開看的 HTML 檔。', source: 'bundled', enabled: true, needsScripts: false },
+    { name: 'release-notes', description: '把改動整理成發行說明', source: 'user', enabled: false, needsScripts: false },
+    { name: 'xlsx', description: '讀寫試算表', source: 'user', enabled: true, needsScripts: true },
+  ];
+  const skillList = () => ({ ok: true, skills, folder: 'C:\\Users\\you\\AppData\\Local\\Deska\\skills' });
   const extTools = [{ id: 'jira', title: 'Jira', url: 'https://jira.example.com/jira-ai-hub-mcp/mcp', type: 'http', purpose: '公司的問題單、客訴、已知 bug', enabled: true, tokenSet: true, otherHeaders: [] }];
 
   async function play(sessionId, question) {
@@ -148,6 +155,16 @@
       await wait(600);
       send({ seq: ++seq, type: 'tool.result', callId: 'x' + (seq - 1), name: 'jira__search_issues', ok: true, output: '' });
       await wait(400);
+    }
+    if (query.has('skill') || /^\/diagram\b/.test(question)) {
+      // 示範用 skill 做出一份成品
+      send({ seq: ++seq, type: 'assistant.message', text: '', toolCalls: [{ id: 'x' + seq, name: 'load_skill', input: { name: 'diagram' } }] });
+      await wait(300);
+      send({ seq: ++seq, type: 'tool.result', callId: 'x' + (seq - 1), name: 'load_skill', ok: true, output: '' });
+      send({ seq: ++seq, type: 'assistant.message', text: '', toolCalls: [{ id: 'x' + seq, name: 'write_file', input: { path: 'ota-flow.html', content: '' } }] });
+      await wait(500);
+      send({ seq: ++seq, type: 'tool.result', callId: 'x' + (seq - 1), name: 'write_file', ok: true, output: '已寫入 ota-flow.html（3019 字元）' });
+      await wait(300);
     }
     const reply = '<think>查到了，**整理成一句話**回答。\n\n- 先講結論\n- 再標來源</think>這是示範回覆：實際使用時，這裡會是根據知識庫內容寫出的答案，並標出來源頁面。';
     for (let i = 0; i < reply.length; i += 4) { send({ type: 'text.delta', text: reply.slice(i, i + 4) }); await wait(40); }
@@ -182,6 +199,17 @@
       const tools = query.has('ext') ? extTools.filter((tool) => tool.enabled).map((tool) => ({ id: tool.id, title: tool.title, purpose: tool.purpose })) : [];
       return { ok: true, choices, tools, last: lastScope.filter((name) => name.startsWith('!') || choices.some((choice) => choice.name === name)) };
     },
+    skill_list: async () => skillList(),
+    skill_toggle: async (name, enabled) => { skills.find((skill) => skill.name === name).enabled = enabled; return skillList(); },
+    skill_refresh: async () => skillList(),
+    skill_open_folder: async () => ({ ok: false, message: '示範模式沒有資料夾可以開' }),
+    open_artifact: async () => {
+      const demo = await fetch('assets/demo-artifact.json').then((response) => response.json());
+      localStorage.setItem('deska-view', JSON.stringify({ kind: 'html', title: demo.title, content: demo.content, canSave: true, canReveal: true }));
+      window.open('viewer.html?mock', 'deska-viewer');
+      return { ok: true, message: '' };
+    },
+    save_artifact: async () => ({ ok: true, message: '已存到 C:\\Users\\you\\Desktop\\ota-flow.html' }),
     ext_list: async () => ({ ok: true, tools: extTools }),
     ext_parse: async (text) => {
       try {

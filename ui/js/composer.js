@@ -151,10 +151,37 @@
       say('');
     }
 
-    text.addEventListener('input', resize);
+    // 開頭打「/」：列出啟用中的 skill，按 Tab 帶入第一個。訊息以「/名稱」開頭就是指定這次要用那個 skill。
+    const slash = { skills: null, found: [], showing: false };
+    async function slashHint() {
+      const typed = /^\/([A-Za-z0-9_-]*)$/.exec(text.value);
+      if (!typed) {
+        if (slash.showing) { slash.showing = false; slash.found = []; say(''); }
+        return;
+      }
+      if (slash.skills === null || typed[1] === '') {
+        const result = await window.Deska.call('skill_list').catch(() => null);
+        slash.skills = result && result.ok ? result.skills.filter((skill) => skill.enabled) : [];
+        if (!/^\/[A-Za-z0-9_-]*$/.test(text.value)) return slashHint();
+      }
+      const now = /^\/([A-Za-z0-9_-]*)$/.exec(text.value)[1];
+      slash.found = slash.skills.filter((skill) => skill.name.startsWith(now));
+      slash.showing = true;
+      say(slash.found.length > 0
+        ? `按 Tab 帶入　${slash.found.map((skill) => `/${skill.name}（${skill.description.slice(0, 22)}${skill.description.length > 22 ? '…' : ''}）`).join('　')}`
+        : (slash.skills.length > 0 ? '沒有這個名稱的 skill。' : '目前沒有啟用的 skill。') + '可以在設定的「Skill」分頁查看。');
+    }
+
+    text.addEventListener('input', () => { resize(); slashHint(); });
     text.addEventListener('keydown', (event) => {
       // 注音、倉頡等輸入法選字時的 Enter 不是送出。
       if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === 'Tab' && slash.showing && slash.found.length > 0) {
+        event.preventDefault();
+        text.value = `/${slash.found[0].name} `;
+        slashHint();
+        return;
+      }
       if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); submit(); }
       else if (event.key === 'Escape' && options.onEscape) { event.preventDefault(); options.onEscape(); }
     });

@@ -85,3 +85,14 @@
 - `tools/mcpprobe.ts`：設定頁「測試連線」用。從標準輸入讀一筆伺服器設定，連一次、列出工具，印一行 JSON。
 - 新增 `test/exttools.test.ts` 與 `test/fixtures/http-mcp.mjs`（網址型的測試伺服器）。
 
+
+## Skill：可以停用、附帶檔案、用「/名稱」指定
+
+- `src/core/config.ts`、`src/core/agent.ts`：新增 `skillsDisabled`，列在裡面的 skill 不放進系統提示，`load_skill` 也讀不到。
+- `src/core/skills.ts`：
+  - `loadSkillIndex(skillsDirs, disabled)`：跳過停用的。
+  - `skillText()`：skill 資料夾裡有 `assets/` 時，讀取 skill 的當下把它複製到那場對話 workspace 的 `<skill 名稱>/`，並在說明後面告訴模型可以用相對路徑引用。
+  - `applySlashSkill()`：訊息以「/名稱」開頭、而且那個 skill 啟用中，就把它的說明直接附在訊息後面（`<skill name="…">` 區塊），等於使用者指定這次要用它。
+- `src/server.ts`：收到訊息時先套用 `applySlashSkill()`。
+
+Deska 自己的部分不在骨幹裡：`tools/artifact.ts`（只能寫進那場對話 workspace 的 `write_file`，HTML 會先檢查圖有沒有亂掉）、`tools/diagramcheck.ts`、`skills/`（隨附的 skill）。

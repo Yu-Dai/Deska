@@ -4,6 +4,11 @@
   const DRAFT_RENDER_INTERVAL_MS = 120;
   const STICK_TO_BOTTOM_PX = 80;
   const ATTACHMENT_BLOCK = /<attachment name="([^"]*)"[^>]*>\n[\s\S]*?\n<\/attachment>/g;
+  // 訊息以「/skill 名稱」開頭時，問答服務會把那個 skill 的說明附在訊息後面給模型看；畫面上只顯示用了哪一個。
+  const SKILL_BLOCK = /<skill name="([^"]*)">\n[\s\S]*?\n<\/skill>/g;
+  // 圖有問題、被退回重寫的那一次不算成品（見 agent/tools/artifact.ts）。
+  const ARTIFACT_REJECTED = '但圖有下面的問題';
+  const ARTIFACT_FILE = /\.html?$/i;
   const ATTACHMENT_SAVED = /\[附件 (.+?) 共 \d+ 字元，已存到 workspace[^\]]*\]/g;
   const TURN_END_TEXT = {
     max_steps: '步數達到上限，還沒做完。可以請它繼續。',
@@ -22,6 +27,8 @@
     // 查詢結果太長時會先存成暫存檔，模型再分段讀回來。這不是在讀你電腦上的其他檔案，所以不顯示路徑。
     read_file: (input) => (/tool-results/.test(input.path || '') ? '續讀較長的查詢結果' : `讀取附件：${String(input.path || '').split(/[\\/]/).pop()}`),
     list_dir: () => '列出附件',
+    load_skill: (input) => `讀取 skill：${input.name || ''}`,
+    write_file: (input) => `寫出成品：${String(input.path || '').split(/[\\/]/).pop()}`,
   };
 
   const el = (id) => document.getElementById(id);
@@ -29,7 +36,7 @@
   const scroll = el('scroll');
   const state = { sessionId: null, lastSeq: 0, running: false, loading: false, queue: [], imageBase: '', imageToken: '',
     draft: null, draftText: '', draftTimer: null, steps: new Map(), subs: new Map(),
-    pending: null, pendingLabel: '', pendingSince: 0, think: null, reads: [], external: new Map(), question: '', hinted: new Set() };
+    pending: null, pendingLabel: '', pendingSince: 0, think: null, reads: [], external: new Map(), writes: new Map(), question: '', hinted: new Set() };
   const SLOW_SECONDS = 45;
   const THINK_OPEN = /<think>/i;
   const THINK_BLOCK = /<think>([\s\S]*?)(<\/think>|$)/gi;
@@ -158,9 +165,11 @@
   function showUser(event) {
     state.reads = [];
     state.external = new Map();
-    state.question = String(event.text || '').replace(ATTACHMENT_BLOCK, '').trim();
+    state.question = String(event.text || '').replace(ATTACHMENT_BLOCK, '').replace(SKILL_BLOCK, '').trim();
     const names = [];
+    const used = [];
     const text = event.text
+      .replace(SKILL_BLOCK, (match, name) => { used.push(name); return ''; })
       .replace(ATTACHMENT_BLOCK, (match, name) => { names.push(name); return ''; })
       .replace(ATTACHMENT_SAVED, (match, name) => { names.push(name); return ''; })
       .trim();
@@ -174,6 +183,7 @@
       }
       bubble.appendChild(chips);
     }
+    for (const name of used) bubble.appendChild(node('div', 'msg-skill', `使用 skill：${name}`));
     if (event.images && event.images.length > 0) bubble.appendChild(images(event.images).firstChild);
     append(node('div', 'msg')).appendChild(bubble);
     // 使用者剛送出訊息：不管原本捲到哪裡，都捲到最下面，才看得到接下來的等待狀態與回答。
@@ -359,9 +369,11 @@
       const row = node('div', 'step');
       row.append(icon('i-search'), node('span', 'step-text', describeCall(call)));
       state.steps.set(call.id, append(row));
+      if (call.name === 'write_file' && call.input && ARTIFACT_FILE.test(String(call.input.path || ''))) state.writes.set(call.id, String(call.input.path));
     }
     const calls = event.toolCalls || [];
-    setPending(calls.length === 0 ? null : calls.every((call) => externalOf(call.name)) ? '正在查詢外部工具' : '正在查詢知識庫');
+    const making = calls.length > 0 && calls.every((call) => call.name === 'write_file' || call.name === 'load_skill');
+    setPending(calls.length === 0 ? null : making ? '正在製作成品' : calls.every((call) => externalOf(call.name)) ? '正在查詢外部工具' : '正在查詢知識庫');
   }
 
   // ---- 這一輪讀過的頁面：列在回答下面，附入庫日期，太久以前的標示出來 ----
@@ -585,7 +597,30 @@
       }
     }
     if (event.images && event.images.length > 0) append(images(event.images));
-    setPending('模型正在閱讀查到的內容');
+    const written = state.writes.get(event.callId);
+    state.writes.delete(event.callId);
+    // 檔名用工具回報的（相對於那場對話的資料夾）：模型偶爾會寫絕對路徑。
+    const saved = /^已寫入 (.+?)（\d+ 字元）/.exec(String(event.output || ''));
+    if (written && event.ok && saved && !String(event.output).includes(ARTIFACT_REJECTED)) showArtifact(saved[1]);
+    setPending(written ? '模型正在整理回答' : '模型正在閱讀查到的內容');
+  }
+
+  // ---- 成品：模型寫出來的一頁 HTML。對話裡是一張卡片，點了在檢視視窗打開 ----
+  function showArtifact(path) {
+    // 同一個檔案重寫過：只留最新的一張。
+    for (const old of thread.querySelectorAll('.artifact')) if (old.dataset.path === path) old.remove();
+    const card = node('button', 'artifact');
+    card.type = 'button';
+    card.dataset.path = path;
+    const text = node('span', 'artifact-text');
+    text.append(node('b', '', path.split('/').pop()), node('span', '', '成品　點一下打開'));
+    card.append(icon('i-file'), text);
+    const sessionId = state.sessionId;
+    card.addEventListener('click', async () => {
+      const result = await Deska.call('open_artifact', { sessionId, path }).catch((err) => ({ ok: false, message: err.message }));
+      if (!result.ok) SAM.toast(result.message || '打不開這個成品', 8000);
+    });
+    append(card);
   }
 
   function showAlert(kind, text) {
@@ -632,6 +667,7 @@
   }
 
   function reset(sessionId) {
+    state.writes = new Map();
     endDraft();
     state.pending = null;
     state.pendingLabel = '';
