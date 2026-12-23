@@ -236,7 +236,7 @@ function termsReport(mounts, kbs, terms, { scope, where, limit, offset }) {
   out.push('');
   if (found.total > offset + shown.length) out.push(`還有 ${found.total - offset - shown.length} 筆：再呼叫一次並加上 offset=${offset + shown.length}，或改用更精確的關鍵字。`);
   const first = shown[0];
-  if (scope === 'wiki') out.push(`下一步：ReadWiki(kb=${q(first.kb)}, pages=[${q(first.id)}]) 讀取頁面全文。`);
+  if (scope === 'wiki') out.push(`下一步：ReadWiki(kb=${q(first.kb)}, pages=[${q(first.id)}]) 讀取頁面全文。不要只看標題挑第一筆：「命中」那一行和問題有關的頁面都要讀，答案常常寫在標題不像的頁面內文裡。`);
   else {
     const at = first.hits[0]?.line ?? 1;
     out.push(`下一步：FetchRaw(kb=${q(first.kb)}, path=${q(first.path)}, start_line=${Math.max(1, at - 10)}, end_line=${at + 30}) 讀取命中位置前後的內容。`);

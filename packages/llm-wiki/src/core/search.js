@@ -1,10 +1,16 @@
 // 關鍵字搜尋：沒有 embedding，靠正規化後的子字串比對。
-// 排序：標題、keywords、aliases 命中在前，其次 summary，最後內文。
+// 排序：命中的詞越多、越稀有的頁面越前面；同一個詞命中在標題、關鍵字比命中在內文高一點。
 
 import { LIMITS } from './constants.js';
 import { normalizeText } from './text.js';
 
-const WEIGHT = { titleExact: 15, title: 10, tagExact: 12, tag: 8, summary: 4, body: 1 };
+// 一個詞在一頁裡只算命中位置最好的那一處（標題、關鍵字、摘要、內文），不把每一處加起來：
+// 加起來的話，標題像的頁面會比「答案寫在內文」的頁面高出一二十倍，後者永遠排在最後。
+// 標題仍然比內文高一點（查名稱時標題命中的那頁通常就是要的），但差距在兩倍以內。
+const WEIGHT = { titleExact: 3, title: 2.5, tagExact: 3, tag: 2.5, summary: 2, body: 1.5 };
+// 內文出現很多次再加一點，最多加到這個數。
+const BODY_REPEAT_BONUS = 0.1;
+const BODY_REPEAT_MAX = 5;
 
 function snippet(body, term) {
   // 優先取內文行，標題行排最後
@@ -22,29 +28,46 @@ function snippet(body, term) {
   return null;
 }
 
-function scorePage(page, terms) {
-  const title = normalizeText(page.title);
-  const tags = [...page.keywords, ...page.aliases].map(normalizeText);
-  const summary = normalizeText(page.summary);
-  const body = normalizeText(page.body);
+/** 把一頁的各個欄位正規化好，搜尋時每個詞都要用。 */
+function fieldsOf(page) {
+  return {
+    title: normalizeText(page.title),
+    tags: [...page.keywords, ...page.aliases].map(normalizeText),
+    summary: normalizeText(page.summary),
+    body: normalizeText(page.body),
+  };
+}
+
+function hasTerm(f, term) {
+  return f.title.includes(term) || f.tags.some((t) => t.includes(term)) || f.summary.includes(term) || f.body.includes(term);
+}
+
+/** rarity：每個詞的稀有程度（到處都有的詞分數低，只有少數頁面有的詞分數高）。 */
+function scorePage(page, f, terms, rarity) {
   let score = 0;
   const matched = [];
   const where = new Set();
   let snip = null;
+  let snipRarity = 0;
   for (const term of terms) {
-    let s = 0;
-    if (title === term) { s += WEIGHT.titleExact; where.add('title'); }
-    else if (title.includes(term)) { s += WEIGHT.title; where.add('title'); }
-    if (tags.includes(term)) { s += WEIGHT.tagExact; where.add('keywords'); }
-    else if (tags.some((t) => t.includes(term))) { s += WEIGHT.tag; where.add('keywords'); }
-    if (summary.includes(term)) { s += WEIGHT.summary; where.add('summary'); }
-    if (body.includes(term)) {
-      const count = Math.min(body.split(term).length - 1, 5);
-      s += WEIGHT.body + count * 0.2;
+    let best = 0;
+    if (f.title === term) { best = Math.max(best, WEIGHT.titleExact); where.add('title'); }
+    else if (f.title.includes(term)) { best = Math.max(best, WEIGHT.title); where.add('title'); }
+    if (f.tags.includes(term)) { best = Math.max(best, WEIGHT.tagExact); where.add('keywords'); }
+    else if (f.tags.some((t) => t.includes(term))) { best = Math.max(best, WEIGHT.tag); where.add('keywords'); }
+    if (f.summary.includes(term)) { best = Math.max(best, WEIGHT.summary); where.add('summary'); }
+    let repeat = 0;
+    if (f.body.includes(term)) {
+      best = Math.max(best, WEIGHT.body);
+      repeat = Math.min(f.body.split(term).length - 1, BODY_REPEAT_MAX) * BODY_REPEAT_BONUS;
       where.add('body');
-      snip ??= snippet(page.body, term);
+      // 命中的那一句取最稀有的詞所在的那一行：它最能說明這一頁為什麼相關。
+      if (rarity.get(term) > snipRarity) {
+        const line = snippet(page.body, term);
+        if (line) { snip = line; snipRarity = rarity.get(term); }
+      }
     }
-    if (s > 0) { score += s; matched.push(term); }
+    if (best > 0) { score += rarity.get(term) * (best + repeat); matched.push(term); }
   }
   return { score, matched, where: [...where], snippet: snip };
 }
@@ -102,13 +125,17 @@ export function countByKb(hits) {
 export function searchWiki(indexes, terms, opts = {}) {
   const limit = opts.limit ?? LIMITS.searchDefaultLimit;
   const norm = [...new Set(terms.map((t) => normalizeText(t).trim()).filter(Boolean))];
+  const pages = indexes.flatMap((index) => index.pages.map((page) => ({ kb: index.kb, page, f: fieldsOf(page) })));
+  // 稀有程度：1 + ln(總頁數 / 有這個詞的頁數)。每一頁都有的詞是 1，越少頁面有的詞越高。
+  const rarity = new Map(norm.map((term) => {
+    const df = pages.filter(({ f }) => hasTerm(f, term)).length;
+    return [term, df > 0 ? 1 + Math.log(pages.length / df) : 0];
+  }));
   const hits = [];
-  for (const index of indexes) {
-    for (const page of index.pages) {
-      const r = scorePage(page, norm);
-      if (r.score > 0) {
-        hits.push({ kb: index.kb, id: page.id, title: page.title, summary: page.summary, score: Math.round(r.score * 10) / 10, matched: r.matched, where: r.where, snippet: r.snippet });
-      }
+  for (const { kb, page, f } of pages) {
+    const r = scorePage(page, f, norm, rarity);
+    if (r.score > 0) {
+      hits.push({ kb, id: page.id, title: page.title, summary: page.summary, score: Math.round(r.score * 10) / 10, matched: r.matched, where: r.where, snippet: r.snippet });
     }
   }
   hits.sort((a, b) => b.score - a.score || (`${a.kb}:${a.id}` < `${b.kb}:${b.id}` ? -1 : 1));
