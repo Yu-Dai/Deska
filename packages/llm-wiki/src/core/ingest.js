@@ -227,7 +227,7 @@ export function ingestStart(root, sourceArg, opts = {}) {
     '   - 檔名只能用小寫英數加連字號，中文寫在 title。不要寫 updated 欄位。',
     ...(hasImages ? ['   - 來源裡有圖片。要把圖放進頁面時，路徑照來源裡的 assets/… 原樣複製，並寫 ![說明這張圖的內容](assets/…)。說明文字必填：你看不到圖，依圖片前後的文字與圖說來寫；前後文沒說明內容的圖就不要放。'] : []),
     '4. 寫完執行：kb ingest commit',
-    '   它會檢查所有頁面。有錯誤就照訊息修正，再執行一次 kb ingest commit，直到通過。',
+    '   它會檢查所有頁面；沒有通過時，訊息會寫出每一項要怎麼修正。',
     '不要修改 index.md、log.md、.kb/、raw/ 裡的任何檔案，也不要自己執行 git 指令。',
     '',
     `== 現有分類 ==`,

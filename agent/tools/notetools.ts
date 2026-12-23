@@ -511,7 +511,7 @@ export function createNoteTools(options: { notesDir: string }): AgentTool[] {
       const title = next.title.trim();
       if (!title) return '請填新的名稱，寫成「主題/頁面」。';
       const taken = pages.find((item) => item.key !== found.key && same(item.category, category) && same(item.title, title));
-      if (taken) return `${nameOf(taken)} 已經有一頁了。要把內容合併進去，用 append_note 把內容加到那一頁，再用 delete_note 刪掉這一頁。`;
+      if (taken) return `${nameOf(taken)} 已經有一頁了。要把內容合併進去：有章節的用 move_section 一個章節一個章節搬過去，沒有章節標題的內容用 append_note 照原文加過去，最後用 delete_note 刪掉這一頁。`;
       const from = nameOf(found);
       stage(changes, found, { category, title });
       saveChanges(ctx.workspaceDir, changes);

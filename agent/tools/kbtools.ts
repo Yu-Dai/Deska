@@ -207,7 +207,7 @@ export function createKbTools(options: KbToolOptions): AgentTool[] {
 
   const kb = defineTool({
     name: 'kb',
-    description: '執行 kb 指令（這裡沒有終端機，所有 kb 指令都用這個工具執行）。args 填「kb」後面的部分，例如 "ingest start raw/spec.md"、"ingest commit"、"resolve raw/spec.md#3.2"。回傳指令的完整輸出，裡面會寫下一步或怎麼修正；任務另有交代時以任務為準。',
+    description: '執行 kb 指令（這裡沒有終端機，所有 kb 指令都用這個工具執行）。args 填「kb」後面的部分，例如 "ingest commit"、"resolve raw/spec.md#3.2"、"search --grep uart_init --scope raw"。要用哪個指令，任務裡會寫。回傳指令的完整輸出，裡面會寫下一步或怎麼修正；任務另有交代時以任務為準。',
     risk: 'read',
     inputSchema: z.object({ args: z.string().describe('kb 後面的指令與參數，不要包含開頭的 kb') }),
     async execute(input: { args: string }, context) {
@@ -219,7 +219,7 @@ export function createKbTools(options: KbToolOptions): AgentTool[] {
       if (problem) throw new Error(problem);
       joinSplitPath(args, workspace);
       const { code, output } = await runKb(args, context.signal);
-      return `${output || '(沒有輸出)'}\n\n[kb 結束碼 ${code}${code === 0 ? '' : '：指令沒有成功，請照上面的訊息處理'}]`;
+      return `${output || '(沒有輸出)'}\n\n[kb 結束碼 ${code}${code === 0 ? '' : '：指令沒有成功。任務有交代沒成功時怎麼做就照任務；沒有交代才照上面的訊息處理'}]`;
     },
   });
 
@@ -251,7 +251,7 @@ export function createKbTools(options: KbToolOptions): AgentTool[] {
 
   const readPage = defineTool({
     name: 'read_page',
-    description: '讀取知識庫內的一個檔案：SCHEMA.md、index.md、wiki/ 的頁面。路徑從知識庫根目錄寫起（例如 SCHEMA.md、wiki/uart/baud-rate.md），不要寫絕對路徑。要看來源（raw/）的內容請用 kb 工具（ingest start、ingest part、resolve）。',
+    description: '讀取知識庫內的一個檔案：SCHEMA.md、index.md、wiki/ 的頁面。路徑從知識庫根目錄寫起（例如 SCHEMA.md、wiki/uart/baud-rate.md），不要寫絕對路徑。來源（raw/）的內容通常已經附在任務裡；還要看別段時用 kb 工具的 resolve（例如 resolve raw/spec.md#3.2）。',
     risk: 'read',
     inputSchema: z.object({ path: z.string().describe('例如 SCHEMA.md 或 wiki/uart/baud-rate.md') }),
     async execute(input: { path: string }) {

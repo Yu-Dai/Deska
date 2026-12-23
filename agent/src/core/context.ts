@@ -228,7 +228,7 @@ export function planCompaction(events: readonly AgentEvent[], limits: ContextLim
 
 export const COMPACTION_INSTRUCTIONS = [
   '你要把一段助理與使用者的工作紀錄濃縮成摘要，讓助理之後只看摘要也能接著做。',
-  '保留：使用者的目標與限制、已完成的事、做過的決定與原因、重要的檔案路徑與數值、尚未完成的事。',
+  '保留：使用者的目標與限制、已完成的事、做過的決定與原因、重要的檔案路徑、查過的頁面或資料的代號與出處、數值、尚未完成的事。',
   '省略：寒暄、重複內容、已經不重要的中間嘗試。',
   '直接輸出摘要內容，不要加開場白。',
 ].join('\n');

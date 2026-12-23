@@ -43,7 +43,7 @@ export default defineConfig({
   model: createDeskaModel(env),
   systemPrompt: SYSTEM_PROMPT,
   sessionsDir: env.DESKA_SESSIONS_DIR ?? './sessions-ingest',
-  // 不讓模型自己載入技能：需要的章節已經由殼層放進任務裡（見 shell/deska/skillparts.py）。
+  // 不讓模型自己載入技能：頁面範本、SCHEMA.md、來源內容都已經由 kb ingest start 的輸出與殼層放進任務裡（見 shell/deska/briefs.py）。
   skillsDirs: [],
   // 不提供骨幹內建的檔案工具。它們以「這段對話自己的暫存資料夾」為基準，系統提示也會寫出那個資料夾的路徑，
   // 模型會以為知識庫在那裡而去讀一個空資料夾。知識庫的檔案一律透過上面的自訂工具存取。
