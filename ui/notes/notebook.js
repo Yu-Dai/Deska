@@ -228,7 +228,7 @@ function renderNav() {
   if (searchResults) {
     nav.append(el('div', { class: 'nav-group', textContent: searchResults.length ? `找到 ${searchResults.length} 個頁面` : '找不到符合的頁面' }));
     for (const r of searchResults) {
-      nav.append(navItem(view.rel === r.rel, 'book', r.title, el('small', { textContent: r.category }), () => go({ type: 'note', rel: r.rel })));
+      nav.append(navItem(view.rel === r.rel, 'book', r.title, el('small', { textContent: r.count > 1 ? `${r.category}・${r.count} 處` : r.category }), () => openFound(r.rel)));
       if (r.snippet) nav.append(el('div', { class: 'nav-snippet', textContent: r.snippet }));
     }
     return;
@@ -372,6 +372,7 @@ function drawKbActions() {
 // ---------- 畫面骨架 ----------
 function frame({ title, meta, actions = [], band, notice, body, foot }) {
   main.textContent = '';
+  finder = null; // 搜尋列跟著畫面一起清掉了
   const expand = el('button', { class: 'iconbtn side-expand', 'aria-label': '展開側邊欄', html: icon('sidebar'), onclick: () => setCollapsed(false) });
   // 助理收起來的時候，每個畫面右上角都有一顆按鈕可以叫它出來
   const assist = el('button', { class: 'iconbtn assist-open', 'aria-label': '筆記助理', 'data-tip': '筆記助理 Ctrl+J', html: icon('spark'), onclick: () => setAssist(true) });
@@ -1007,6 +1008,84 @@ function renderReminders() {
   });
 }
 
+// ---------- 在這一頁裡尋找與取代 ----------
+// Ctrl+F 尋找、Ctrl+H 取代。標示與取代都由編輯器做（editor/index.js 的 find、replaceCurrent、replaceAll），這裡只管那一條搜尋列。
+let finder = null;       // 開著的搜尋列：{ bar, input, replaceInput, count, matchCase }
+let findWanted = '';     // 從「搜尋全部筆記」點進來：頁面打開後直接標出這個字
+
+function openFound(rel) {
+  const q = $('search').value.trim();
+  if (view.type === 'note' && view.rel === rel && open) return openFind({ query: q });
+  findWanted = q;
+  go({ type: 'note', rel });
+}
+
+function closeFind({ refocus = true } = {}) {
+  if (!finder) return;
+  finder.bar.remove();
+  finder = null;
+  open?.ed.clearFind();
+  if (refocus) open?.ed.focus();
+}
+
+function showFindCount(info = open?.ed.findInfo()) {
+  if (!finder || !info) return;
+  const has = Boolean(finder.input.value);
+  finder.count.textContent = !has ? '' : info.count ? `${info.index + 1} / ${info.count}` : '找不到';
+  finder.count.classList.toggle('is-none', has && !info.count);
+  for (const b of finder.bar.querySelectorAll('[data-needs-hit]')) b.disabled = !info.count;
+}
+
+function openFind({ replace = false, query } = {}) {
+  if (!open) return;
+  if (!finder) {
+    const input = el('input', { type: 'text', class: 'find-input', placeholder: '在這一頁裡找', 'aria-label': '在這一頁裡找', spellcheck: false });
+    const replaceInput = el('input', { type: 'text', class: 'find-input', placeholder: '換成', 'aria-label': '換成', spellcheck: false });
+    const count = el('span', { class: 'find-count', role: 'status' });
+    const search = () => showFindCount(open.ed.find(input.value, { matchCase: finder.matchCase }));
+    const step = (delta) => showFindCount(open.ed.findStep(delta));
+    const caseBtn = el('button', { class: 'iconbtn find-case', type: 'button', 'aria-label': '區分大小寫', 'aria-pressed': 'false', 'data-tip': '區分大小寫', textContent: 'Aa',
+      onclick: () => { finder.matchCase = !finder.matchCase; caseBtn.setAttribute('aria-pressed', String(finder.matchCase)); search(); } });
+    const toggle = el('button', { class: 'iconbtn', type: 'button', 'aria-label': '取代', 'aria-expanded': 'false', 'data-tip': '取代 Ctrl+H', html: icon('right'),
+      onclick: () => setReplace(replaceRow.hidden) });
+    const replaceRow = el('div', { class: 'find-row', hidden: true },
+      el('span', { class: 'find-pad' }), replaceInput,
+      el('button', { class: 'btn btn-sm', type: 'button', 'data-needs-hit': '', textContent: '取代', onclick: () => replaceOne() }),
+      el('button', { class: 'btn btn-sm', type: 'button', 'data-needs-hit': '', textContent: '全部取代', onclick: () => replaceEvery() }));
+    const setReplace = (on) => {
+      replaceRow.hidden = !on;
+      toggle.setAttribute('aria-expanded', String(on));
+      toggle.innerHTML = icon(on ? 'down' : 'right');
+    };
+    const replaceOne = () => showFindCount(open.ed.replaceCurrent(replaceInput.value));
+    const replaceEvery = () => {
+      const n = open.ed.replaceAll(replaceInput.value);
+      showFindCount();
+      if (n) toast(`已取代 ${n} 處`, { action: { label: '復原', run: () => { open?.ed.undo(); showFindCount(); } } });
+    };
+    const bar = el('div', { class: 'find-bar', role: 'search', 'aria-label': '在這一頁裡尋找與取代' },
+      el('div', { class: 'find-row' }, toggle, input, count, caseBtn,
+        el('button', { class: 'iconbtn', type: 'button', 'aria-label': '上一個', 'data-tip': '上一個 Shift+Enter', 'data-needs-hit': '', html: icon('up'), onclick: () => step(-1) }),
+        el('button', { class: 'iconbtn', type: 'button', 'aria-label': '下一個', 'data-tip': '下一個 Enter', 'data-needs-hit': '', html: icon('down'), onclick: () => step(1) }),
+        el('button', { class: 'iconbtn', type: 'button', 'aria-label': '關閉', 'data-tip': '關閉 Esc', html: icon('close'), onclick: () => closeFind() })),
+      replaceRow);
+    input.addEventListener('input', search);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey ? -1 : 1); } });
+    replaceInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.ctrlKey ? replaceEvery() : replaceOne(); } });
+    bar.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFind(); } });
+    main.append(bar);
+    finder = { bar, input, replaceInput, count, matchCase: false, setReplace, search };
+  }
+  if (replace) finder.setReplace(true);
+  // 沒指定要找什麼：選著一小段字就拿它來找
+  const picked = String(window.getSelection() || '').trim();
+  const text = query ?? (picked && picked.length <= 80 && !picked.includes('\n') && main.contains(window.getSelection().anchorNode) ? picked : null);
+  if (text != null) finder.input.value = text;
+  finder.search();
+  finder.input.focus();
+  finder.input.select();
+}
+
 // ---------- 筆記 ----------
 async function copyNote(rel) {
   try {
@@ -1055,6 +1134,7 @@ async function renderNoteView(rel) {
         touch();
         undoBtn.disabled = !ed.canUndo();
         redoBtn.disabled = !ed.canRedo();
+        showFindCount();   // 內容改了，找到的數量可能跟著變
       },
     });
   } catch (e) {
@@ -1062,6 +1142,8 @@ async function renderNoteView(rel) {
   }
   if (at !== drawn || view.rel !== rel) return ed.destroy();
   open = { rel, meta, ed, dirty: false, timer: null, stamp: note.stamp };
+  if (findWanted) openFind({ query: findWanted });
+  findWanted = '';
 }
 
 // 把已經存檔的筆記交給 AI 再整理一次：結果先進預覽，存檔才會蓋掉原本的
@@ -1177,6 +1259,18 @@ document.addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.key === '\\') {
     e.preventDefault();
     setCollapsed(!collapsed());
+  }
+  if (e.key === 'Escape' && finder && !e.target.closest?.('dialog, [role="menu"]')) {
+    e.preventDefault();
+    closeFind();
+  }
+  // 尋找：Ctrl+F 找這一頁（沒有開著頁面就找全部）、Ctrl+H 取代、Ctrl+Shift+F 找全部筆記
+  const key = e.ctrlKey && !e.altKey && !e.metaKey ? e.key.toLowerCase() : '';
+  if (key === 'f' || key === 'h') {
+    if (e.target.closest?.('dialog')) return;
+    e.preventDefault();
+    if (view.type === 'note' && open && !(key === 'f' && e.shiftKey)) openFind({ replace: key === 'h' });
+    else if (key === 'f') { setCollapsed(false); $('search').focus(); $('search').select(); }
   }
   // 待整理：左右鍵換頁（正在打字、開著選單或對話框時不搶）
   if (view.type === 'pending' && pendingTurn && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.ctrlKey && !e.altKey && !e.metaKey

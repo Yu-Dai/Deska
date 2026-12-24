@@ -41,6 +41,9 @@
 .milkdown .ProseMirror :is(h4, h5, h6) { font-size: 15px; margin: 16px 0 6px; }
 .milkdown .ProseMirror p { font-size: 15px; line-height: 1.8; padding: 3px 0; }
 .milkdown .ProseMirror a { color: var(--blue-strong); }
+/* 尋找：找到的地方，以及目前停在的那一個 */
+.milkdown .ProseMirror .find-hit { background: color-mix(in srgb, var(--blue) 26%, transparent); border-radius: 2px; }
+.milkdown .ProseMirror .find-hit.is-current { background: color-mix(in srgb, var(--warn) 62%, var(--surface)); outline: 2px solid var(--warn); }
 .milkdown .ProseMirror mark { background: color-mix(in srgb, var(--warn) 28%, var(--surface)); color: inherit; padding: 0 2px; border-radius: 2px; }
 .milkdown .ProseMirror code { font-size: .9em; border-radius: 4px; }
 .milkdown .ProseMirror blockquote { margin: 10px 0; padding: 8px 14px; border-radius: 0 8px 8px 0; background: var(--blue-tint); border-left: 4px solid var(--blue); }

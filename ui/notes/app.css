@@ -152,7 +152,19 @@ body.is-resizing iframe, body.is-resizing .main { pointer-events: none; }
 .side-foot [data-tip]:hover::after, .side-foot [data-tip]:focus-visible::after { top: auto; bottom: calc(100% + 6px); right: auto; left: 0; }
 .side-foot #btnSettings[data-tip]:hover::after, .side-foot #btnSettings[data-tip]:focus-visible::after { left: auto; right: 0; }
 
-.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
+/* 在這一頁裡尋找與取代：浮在頁面右上角，不擠到內容 */
+.find-bar { position: absolute; top: 64px; right: 24px; z-index: 6; display: flex; flex-direction: column; gap: 6px; padding: 8px; max-width: calc(100% - 32px); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-box); box-shadow: var(--shadow); }
+.find-row { display: flex; align-items: center; gap: 4px; }
+.find-row[hidden] { display: none; }
+.find-input { width: 220px; min-width: 80px; flex: 1; height: 30px; border: 1px solid var(--line-strong); border-radius: var(--r-control); padding: 0 8px; font-size: 13.5px; background: var(--surface); color: var(--ink); }
+.find-input:focus { outline: 2px solid var(--blue); border-color: var(--blue); }
+.find-count { min-width: 52px; text-align: center; font-size: 12.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.find-count.is-none { color: var(--bad); }
+.find-case { font-size: 12.5px; font-weight: 600; }
+.find-case[aria-pressed='true'] { background: var(--blue-tint); color: var(--blue); }
+.find-pad { width: 32px; flex: none; }
+.find-bar .iconbtn .icon { width: 15px; height: 15px; }
 .topbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 24px; background: var(--surface); border-bottom: 1px solid var(--line); min-height: 57px; }
 .topbar .meta { color: var(--ink-2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .band { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 24px; background: var(--blue-tint); border-bottom: 1px solid var(--line); }

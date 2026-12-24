@@ -396,6 +396,71 @@ const ROOT = path.join(__dirname, '..', '..');
     if (!(await notebook.locator('.assist-open').isVisible())) problems.push('助理收起來時，右上角要有按鈕可以再叫出來');
 
     // 設定頁的筆記分頁。
+
+    // 在一頁裡尋找與取代，以及從「搜尋全部筆記」點進去直接標出來
+    {
+      const rel = await notebook.evaluate(async () => {
+        const rel = await api.writeNote({ title: '尋找測試', category: 'IT', tags: [], summary: '', md: '# Alpha 設定\n\n第一段有 alpha，也有 **Al**pha 跨粗體。\n\n- 清單裡的 ALPHA\n- 另一行沒有\n\n| 欄 | 值 |\n| --- | --- |\n| alpha | 1 |\n' });
+        await reload();
+        go({ type: 'note', rel });
+        return rel;
+      });
+      await notebook.waitForSelector('.sheet .ProseMirror', { timeout: 8000 });
+      await notebook.waitForFunction(() => open && open.ed, null, { timeout: 8000 });
+      await notebook.keyboard.press('Control+f');
+      await notebook.waitForSelector('.find-bar .find-input', { timeout: 3000 }).catch(() => problems.push('按 Ctrl+F 沒有出現搜尋列'));
+      await notebook.keyboard.type('alpha');
+      await notebook.waitForTimeout(200);
+      const hits = () => notebook.locator('.sheet .find-hit').count();
+      const count = () => notebook.locator('.find-count').innerText();
+      // 跨粗體的那一個會被切成兩段標示，所以畫面上的標示數可能比找到的數量多
+      if (await count() !== '1 / 5') problems.push('尋找的數量不對（不分大小寫應該 5 個）：' + await count());
+      if ((await hits()) < 5 || (await notebook.locator('.sheet .find-hit.is-current').count()) < 1) problems.push('找到的地方沒有標出來');
+      await shot(notebook, 'notes-find.png');
+      await notebook.keyboard.press('Enter');
+      if (await count() !== '2 / 5') problems.push('按 Enter 沒有跳到下一個：' + await count());
+      await notebook.keyboard.press('Shift+Enter');
+      await notebook.keyboard.press('Shift+Enter');
+      if (await count() !== '5 / 5') problems.push('按 Shift+Enter 沒有往回繞到最後一個：' + await count());
+      await notebook.click('.find-case');
+      if (!(await count()).endsWith('/ 2')) problems.push('區分大小寫後應該剩 2 個：' + await count());
+      await notebook.click('.find-case');
+      // 取代一個、全部取代、復原
+      await notebook.keyboard.press('Control+h');
+      await notebook.locator('.find-bar .find-input').nth(1).fill('beta');
+      await notebook.locator('.find-bar .find-input').nth(1).press('Enter');
+      await notebook.waitForTimeout(200);
+      if (!(await count()).endsWith('/ 4')) problems.push('取代一個之後應該剩 4 個：' + await count());
+      await notebook.click('.find-bar button:has-text("全部取代")');
+      await notebook.waitForTimeout(300);
+      if (await count() !== '找不到') problems.push('全部取代之後不應該還找得到：' + await count());
+      const replaced = await notebook.evaluate(() => open.ed.getMarkdown());
+      if (/alpha/i.test(replaced) || (replaced.match(/beta/g) || []).length !== 5 || !replaced.includes('| beta | 1 |') || !replaced.includes('# beta 設定')) problems.push('全部取代後的內容不對：' + replaced);
+      if (!(await notebook.locator('.toast').last().innerText()).includes('已取代 4 處')) problems.push('全部取代後沒有說換了幾處');
+      await notebook.locator('.toast button:has-text("復原")').last().click();
+      await notebook.waitForTimeout(300);
+      if (!(await count()).endsWith('/ 4')) problems.push('全部取代後按復原，應該一次全部回來：' + await count());
+      await notebook.waitForTimeout(1500);   // 等自動存檔
+      const saved = fs.readFileSync(path.join(info.notes, rel), 'utf8');
+      if ((saved.match(/beta/g) || []).length !== 1 || saved.includes('find-hit')) problems.push('尋找的標示不該寫進檔案，取代的結果要存檔：' + saved);
+      await notebook.keyboard.press('Escape');
+      if (await notebook.locator('.find-bar').count() || await hits()) problems.push('按 Esc 沒有關掉搜尋列並清掉標示');
+      // 搜尋全部筆記：結果寫出有幾處，點進去直接標出來
+      await notebook.evaluate(() => go({ type: 'pending' }));
+      await notebook.keyboard.press('Control+Shift+f');
+      if (!(await notebook.evaluate(() => document.activeElement.id === 'search'))) problems.push('Ctrl+Shift+F 沒有跳到「搜尋全部筆記」');
+      await notebook.keyboard.type('ALPHA');
+      await notebook.waitForSelector('.nav-snippet', { timeout: 5000 }).catch(() => problems.push('搜尋全部筆記沒有結果'));
+      const row = notebook.locator('#nav .nav-item', { hasText: '尋找測試' });
+      if (!(await row.innerText()).includes('4 處')) problems.push('搜尋結果沒有寫出有幾處：' + await row.innerText());
+      await row.click();
+      await notebook.waitForSelector('.sheet .find-hit', { timeout: 8000 }).catch(() => problems.push('從搜尋結果點進頁面，沒有標出找的字'));
+      if ((await notebook.inputValue('.find-bar .find-input')) !== 'ALPHA') problems.push('從搜尋結果點進頁面，搜尋列沒有帶入找的字');
+      await shot(notebook, 'notes-find-all.png');
+      await notebook.keyboard.press('Escape');
+      await notebook.fill('#search', '');
+      await notebook.evaluate(async (rel) => { await api.deleteNote(rel); await reload(); go({ type: 'pending' }); }, rel);
+    }
     const settings = await open('settings', info.base + '/settings.html?dev', { width: 920, height: 760 });
     await settings.waitForTimeout(800);
     await settings.click('#tabbtn-notes');

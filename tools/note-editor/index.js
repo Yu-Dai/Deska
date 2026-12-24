@@ -135,6 +135,63 @@ function newBlocksPlugin(getOldKeys) {
 // ---------- 貼圖後游標的位置 ----------
 // 貼上或拖進來的圖片一放進內容，游標就移到圖片後面，接著打的字才會在圖片下方（跟 Outlook 一樣）。
 // 圖片是最後一個區塊時，順便在後面補一個空段落讓游標有地方去。
+// ---------- 在這一頁裡尋找與取代 ----------
+// 找到的地方用裝飾標出來（不改內容）；取代走編輯器自己的修改流程，所以可以復原，也會照常存檔。
+const findKey = new PluginKey('qn-find');
+const NOT_TEXT = '\ufffc'; // 一段文字中間的圖片之類：佔一個位置，但不會被找到
+
+// 一個段落（或標題、表格的一格、程式碼區塊）算一個範圍，中間有粗體之類的格式也找得到；不會跨段落。
+function findMatches(doc, query, matchCase) {
+  const matches = [];
+  if (!query) return matches;
+  const needle = matchCase ? query : query.toLowerCase();
+  doc.descendants((node, pos) => {
+    if (!node.isTextblock) return true;
+    let text = '';
+    node.forEach((child) => { text += child.isText ? child.text : NOT_TEXT.repeat(child.nodeSize); });
+    const hay = matchCase ? text : text.toLowerCase();
+    // 轉小寫後長度會變的文字（極少數語言）位置會對不上：這種段落改用原文比對
+    const source = hay.length === text.length ? hay : text;
+    for (let at = source.indexOf(needle); at >= 0; at = source.indexOf(needle, at + needle.length)) {
+      matches.push({ from: pos + 1 + at, to: pos + 1 + at + needle.length });
+    }
+    return false;
+  });
+  return matches;
+}
+
+function findPlugin() {
+  const empty = { query: '', matchCase: false, matches: [], current: -1 };
+  return $prose(() => new Plugin({
+    key: findKey,
+    state: {
+      init: () => empty,
+      apply(tr, value) {
+        const next = tr.getMeta(findKey);
+        if (next) {
+          const matches = findMatches(tr.doc, next.query, next.matchCase);
+          const current = matches.length ? Math.min(Math.max(next.current ?? 0, 0), matches.length - 1) : -1;
+          return { query: next.query, matchCase: next.matchCase, matches, current };
+        }
+        if (!tr.docChanged || !value.query) return value;
+        // 內容改了：重新找一次。目前那一個盡量留在原本的位置附近
+        const matches = findMatches(tr.doc, value.query, value.matchCase);
+        const was = value.current >= 0 ? tr.mapping.map(value.matches[value.current].from) : 0;
+        let current = matches.findIndex((m) => m.from >= was);
+        if (current < 0) current = matches.length ? 0 : -1;
+        return { ...value, matches, current };
+      },
+    },
+    props: {
+      decorations(state) {
+        const { matches, current } = findKey.getState(state);
+        if (!matches.length) return null;
+        return DecorationSet.create(state.doc, matches.map((m, i) => Decoration.inline(m.from, m.to, { class: i === current ? 'find-hit is-current' : 'find-hit' })));
+      },
+    },
+  }));
+}
+
 function cursorAfterImagePlugin(added) {
   return $prose(() => new Plugin({
     key: new PluginKey('qnCursorAfterImage'),
@@ -286,7 +343,8 @@ async function create({ element, markdown = '', oldMarkdown = '', placeholder: h
     .use(toggleHighlight)
     .use(highlightKeymap)
     .use(newBlocksPlugin(() => oldKeys))
-    .use(cursorAfterImagePlugin(added));
+    .use(cursorAfterImagePlugin(added))
+    .use(findPlugin());
   // 空白段落在 Markdown 裡沒有對應的寫法。預設會寫成 <br />，別的軟體打開會看到一堆標籤，所以關掉：空白段落不存。
   builder.editor.remove(remarkPreserveEmptyLinePlugin);
   if (readonly) builder.setReadonly(true);
@@ -313,6 +371,24 @@ async function create({ element, markdown = '', oldMarkdown = '', placeholder: h
   });
 
   const stopTopBar = scrollableTopBar(element);
+
+  // 尋找：把目前那一個捲到看得見的地方。不動游標，使用者在搜尋框打字時焦點才不會被搶走
+  const findState = () => findKey.getState(view().state);
+  const findInfo = () => { const s = findState(); return { count: s.matches.length, index: s.current }; };
+  const showCurrent = () => {
+    const v = view();
+    const s = findState();
+    if (s.current < 0) return;
+    // 程式碼區塊裡的字是另一個元件畫的，標不出顏色，但一樣捲得到
+    const node = v.dom.querySelector('.find-hit.is-current') || v.domAtPos(s.matches[s.current].from).node;
+    (node.nodeType === 1 ? node : node.parentElement)?.scrollIntoView({ block: 'center', behavior: 'instant' });
+  };
+  const setFind = (query, matchCase, current) => {
+    const v = view();
+    v.dispatch(v.state.tr.setMeta(findKey, { query, matchCase, current }).setMeta('addToHistory', false));
+    showCurrent();
+    return findInfo();
+  };
 
   const run = (command) => {
     const v = view();
@@ -354,6 +430,42 @@ async function create({ element, markdown = '', oldMarkdown = '', placeholder: h
         } else failed += 1;
       }
       return failed;
+    },
+    // ---- 尋找與取代 ----
+    // 回傳 { count: 找到幾個, index: 目前是第幾個（從 0 算，沒有是 -1） }
+    find(query, { matchCase = false } = {}) {
+      const v = view();
+      // 從游標的位置往後找第一個，而不是每次都跳回最上面
+      const from = v.state.selection.from;
+      const at = findMatches(v.state.doc, query, matchCase).findIndex((m) => m.to >= from);
+      return setFind(query, matchCase, Math.max(at, 0));
+    },
+    findStep(delta) {
+      const s = findState();
+      if (!s.matches.length) return findInfo();
+      return setFind(s.query, s.matchCase, (s.current + delta + s.matches.length) % s.matches.length);
+    },
+    findInfo,
+    clearFind: () => setFind('', false, -1),
+    // 把目前那一個換成 text，然後跳到下一個
+    replaceCurrent(text) {
+      const v = view();
+      const s = findState();
+      if (s.current < 0) return findInfo();
+      const m = s.matches[s.current];
+      v.dispatch(text ? v.state.tr.insertText(text, m.from, m.to) : v.state.tr.delete(m.from, m.to));
+      showCurrent();
+      return findInfo();
+    },
+    // 全部換掉，回傳換了幾個。算成一次修改，按一次復原就全部回來
+    replaceAll(text) {
+      const v = view();
+      const s = findState();
+      if (!s.matches.length) return 0;
+      const tr = v.state.tr;
+      for (const m of [...s.matches].reverse()) text ? tr.insertText(text, m.from, m.to) : tr.delete(m.from, m.to);
+      v.dispatch(tr);
+      return s.matches.length;
     },
     destroy: () => { stopTopBar(); return builder.destroy(); },
   };

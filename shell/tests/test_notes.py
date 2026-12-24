@@ -881,3 +881,16 @@ def test_note_image_opens_in_the_viewer():
     assert missing["ok"] is False and "gone.png" in missing["message"]
     assert show("file:///etc/passwd")["ok"] is False
     assert show("")["ok"] is False
+
+
+def test_search_finds_words_with_formatting_inside_and_names_with_underscores(tmp_path):
+    """搜尋全部筆記：字中間有粗體也找得到；底線不會被當成記號吃掉；回報有幾處。"""
+    from deska.notes.store import Store, md_to_search_text
+
+    assert md_to_search_text("**Al**pha 與 `TP_I2C_SDA`、TP\\_RESET、*斜體*、2 * 3") == "Alpha 與 TP_I2C_SDA、TP_RESET、斜體、2 * 3"
+    store = Store(tmp_path)
+    store.write_note({"title": "腳位", "category": "硬體", "md": "# 腳位\n\n**Al**pha 接 TP\\_I2C\\_SDA\n\n| 名稱 | 值 |\n| --- | --- |\n| alpha | TP_I2C_SDA |\n"})
+    store.write_note({"title": "別的", "category": "硬體", "md": "沒有相關內容"})
+    assert [(r["title"], r["count"]) for r in store.search("alpha")] == [("腳位", 2)]
+    assert [(r["title"], r["count"]) for r in store.search("tp_i2c_sda")] == [("腳位", 2)]
+    assert store.search("不存在的字") == []

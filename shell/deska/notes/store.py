@@ -88,6 +88,19 @@ def md_to_text(markdown: Any) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def md_to_search_text(markdown: Any) -> str:
+    """搜尋用的文字：盡量和畫面上看到的一樣。粗體之類的記號直接拿掉（不換成空白），字中間有格式也找得到；
+    底線留著，TP_I2C_SDA 這種名稱才找得到。"""
+    text = IMAGE_MD.sub(" ", str(markdown or ""))
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"^\s*(#{1,6}|>+|[-*+]|\d+\.)\s+", " ", text, flags=re.MULTILINE)
+    text = re.sub(r"^\s*\|?[\s:|-]+\|?\s*$", " ", text, flags=re.MULTILINE)
+    text = re.sub(r"\\([\\`*_{}\[\]()#+\-.!|~=<>])", r"\1", text)      # 編輯器存檔時加的跳脫符號
+    text = re.sub(r"\*\*|~~|==|`|(?<![\w*])\*(?=\S)|(?<=\S)\*(?![\w*])", "", text)
+    text = text.replace("|", " ")
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def images_in(markdown: Any) -> list[str]:
     """內容裡用到的圖片檔名，照出現順序，不重複。"""
     return list(dict.fromkeys(match.group(2) for match in IMAGE_MD.finditer(str(markdown or ""))))
@@ -431,11 +444,11 @@ class Store:
             return []
         found = []
         for note in self.list_notes():
-            text = md_to_text(self.read_note(note["rel"])["md"])
+            text = md_to_search_text(self.read_note(note["rel"])["md"])
             index = text.lower().find(query)
             if index < 0 and query not in note["title"].lower():
                 continue
-            found.append({**note, "snippet": "" if index < 0 else text[max(0, index - 24):index + 56]})
+            found.append({**note, "snippet": "" if index < 0 else text[max(0, index - 24):index + 56], "count": text.lower().count(query)})
         return found
 
     # ---------- 整理：寫入、紀錄、復原 ----------
