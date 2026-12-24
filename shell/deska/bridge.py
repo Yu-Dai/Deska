@@ -39,7 +39,7 @@ class Api:
             log.exception("delete_session 失敗")
             return {"ok": False, "message": f"刪除時發生未預期的錯誤：{err}"}
 
-    def interrupt(self, session_id: str) -> bool:
+    def interrupt(self, session_id: str) -> dict[str, Any]:
         return self._core.interrupt(str(session_id))
 
     def session_state(self, session_id: str) -> dict[str, Any]:

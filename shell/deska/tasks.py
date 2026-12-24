@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import logging
 import re
 import shutil
 import threading
@@ -23,7 +24,9 @@ STATUS_RUNNING = "running"
 STATUS_DONE = "done"
 STATUS_FAILED = "failed"
 STATUS_STOPPED = "stopped"
+log = logging.getLogger("deska")
 RECONNECT_DELAY_SECONDS = 1.0
+STOP_GRACE_SECONDS = 8.0   # 按了停止回答後，等問答服務自己停下來多久；超過就強制結束它
 PREVIEW_CHARS = 140
 _SESSION_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 # 模型沒回應或回應中斷時的重試只在這一層（服務那邊不重試），兩層都重試會讓等待時間相乘。
@@ -141,6 +144,38 @@ class Coordinator:
 
     def interrupt(self, session_id: str) -> bool:
         return self.client().interrupt(session_id)
+
+    def stop_answer(self, session_id: str, grace: float = STOP_GRACE_SECONDS) -> dict[str, Any]:
+        """使用者按了停止回答。先請問答服務停；grace 秒內沒有停下來，就結束它的行程再重新啟動（forced）。
+
+        強制的那條路正常不該走到：走到時把當下的狀況記進紀錄檔，那是查「為什麼停不下來」唯一的線索。
+        回傳 {"stopped": 有沒有停下來, "forced": 是不是用強制的, "message": 要給使用者看的說明}。"""
+        asked: Any = False
+        try:
+            asked = self.interrupt(session_id)
+        except (ServiceError, ApiError, OSError) as err:
+            asked = f"錯誤：{err}"
+        task = self.task(session_id)
+        deadline = time.monotonic() + grace
+        while task is not None and task.status == STATUS_RUNNING and time.monotonic() < deadline:
+            time.sleep(0.1)
+        if task is None or task.status != STATUS_RUNNING:
+            return {"stopped": True, "forced": False, "message": ""}
+        try:
+            described: Any = self.client().get_session(session_id)
+            described = {key: described.get(key) for key in ("status", "canResume", "lastTurnEnd")}
+        except (ServiceError, ApiError, OSError) as err:
+            described = f"讀不到：{err}"
+        log.warning("停止回答沒有生效，改用強制的：對話 %s；停止要求的回覆 %s；%.0f 秒後仍在進行；服務看到的狀態 %s；最後收到的事件序號 %d；草稿 %d 字",
+                    session_id, asked, grace, described, task.last_seq, len(task.draft))
+        self._finish(task, STATUS_STOPPED, _REASON_TEXT["interrupted"])   # 先標成已停止：重啟時才不會被當成要接續的
+        self.restart_service()
+        # 行程是被結束的，紀錄裡那一輪沒有結尾；請新的服務補上，重新讀取這段對話時才會是「已停止」
+        self.interrupt(session_id)
+        # 沒有人在跟這段對話的事件了，補上的結尾不會被讀到；記下現在到第幾筆，下一個問題才不會把它當成自己那一輪的結束
+        task.last_seq = max((event.get("seq", 0) for event in self.client().history(session_id)["events"]), default=task.last_seq)
+        return {"stopped": True, "forced": True,
+                "message": "問答服務沒有回應停止的要求，已經強制重新啟動它，這段對話停在目前的地方。這不是正常情況，方便的話請到設定頁「關於與支援」匯出診斷資料。"}
 
     def delete_session(self, session_id: str) -> tuple[bool, str]:
         """刪除一段對話的紀錄（訊息、附圖、暫存的查詢結果）。正在回答的對話要先停止。"""

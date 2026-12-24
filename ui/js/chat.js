@@ -660,8 +660,9 @@
   }
   setInterval(() => { checkQuiet(); }, QUIET_CHECK_MS);
 
-  // 停止回答：按下去馬上有反應；停止的結果不只等推送過來的通知，等不到就自己重新讀一次。
-  const STOP_WAIT_MS = 3000;
+  // 停止回答：按下去馬上有反應。殼層會等問答服務停下來，停不下來就強制結束它再重新啟動，所以這個呼叫可能要十幾秒。
+  // 結果不只等推送過來的通知，等不到就自己重新讀一次。
+  const STOP_WAIT_MS = 1500;
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   async function stopAnswer() {
     const sessionId = state.sessionId;
@@ -670,12 +671,14 @@
     el('btn-stop').disabled = true;
     el('working-text').textContent = '正在停止…';
     try {
-      await Deska.call('interrupt', sessionId).catch(() => false);
+      const result = await Deska.call('interrupt', sessionId).catch((err) => ({ stopped: false, forced: false, message: `停止時發生錯誤：${err.message}` }));
       const deadline = Date.now() + STOP_WAIT_MS;
       while (state.sessionId === sessionId && state.running && Date.now() < deadline) await sleep(150);
       if (state.sessionId !== sessionId) return;
       if (state.running) await load(sessionId);   // 沒等到通知：直接讀現在的狀況（可能早就結束了，只是畫面沒跟上）
-      if (state.sessionId === sessionId && state.running) showAlert('warn', '已經要求停止，但問答服務還沒有停下來。可以再按一次；還是不行的話，從系統匣結束 Deska 再重新開啟。');
+      if (state.sessionId !== sessionId) return;
+      if (result && result.message) showAlert('warn', result.message);
+      if (state.running) showAlert('warn', '已經要求停止，但這段對話還是顯示進行中。可以再按一次；還是不行的話，從系統匣結束 Deska 再重新開啟。');
     } finally {
       state.stopping = false;
       el('btn-stop').disabled = false;

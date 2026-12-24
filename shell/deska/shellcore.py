@@ -512,13 +512,13 @@ class ShellCore:
             "pushStuckSeconds": round(self.outbox.stuck_seconds()),
         }
 
-    def interrupt(self, session_id: str) -> bool:
+    def interrupt(self, session_id: str) -> dict[str, Any]:
+        """停止回答。回傳 {"stopped", "forced", "message"}；停不下來時會強制重新啟動問答服務（見 Coordinator.stop_answer）。"""
         try:
-            return self.coordinator.interrupt(session_id)
-        except (ServiceError, ApiError, OSError):
-            return False
-
-    # ---- 事件 ----
+            return self.coordinator.stop_answer(session_id)
+        except (ServiceError, ApiError, OSError) as err:
+            log.exception("停止回答失敗")
+            return {"stopped": False, "forced": True, "message": f"停止沒有成功：{err}"}
 
     def _on_session_event(self, session_id: str, event: dict[str, Any]) -> None:
         if event.get("type") == "subagent.event":

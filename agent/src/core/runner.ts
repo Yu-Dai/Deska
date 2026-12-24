@@ -113,7 +113,16 @@ export class SessionRunner {
   }
 
   interrupt(): boolean {
-    if (!this.#abort) return false;
+    if (!this.#abort) {
+      // 這裡沒有正在跑的一輪，紀錄卻停在「開始了、沒有結束」：上一個行程在途中被結束了。
+      // 補上結束，否則這段對話會一直顯示成進行中，而且沒有東西可以停。
+      if (this.store.lockOwnerPid() === null && this.status === 'interrupted') {
+        this.#emit({ type: 'turn.finished', reason: 'interrupted' });
+        this.#syncMeta();
+        return true;
+      }
+      return false;
+    }
     this.#abort.abort();
     for (const waiter of this.#approvals.values()) waiter.reject(abortError());
     this.#approvals.clear();

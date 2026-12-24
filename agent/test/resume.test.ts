@@ -93,3 +93,28 @@ test('訂閱時帶序號，只會重播該序號之後的事件', async () => {
     await h.cleanup();
   }
 });
+
+test('行程在回答途中被結束：之後按停止會補上結尾，這段對話不再顯示成未完成', async () => {
+  const h = await createHarness([{ text: '新的回答' }]);
+  try {
+    const store = SessionStore.create(h.agent.config.sessionsDir, { title: 'killed', modelId: 'fake-model' });
+    store.append({ type: 'user.message', text: '問題' });
+    store.append({ type: 'turn.started' });
+    const runner = h.agent.getSession(store.id);
+    assert.ok(runner);
+    assert.equal(runner.status, 'interrupted');
+
+    assert.equal(runner.interrupt(), true);
+    const last = runner.store.events.at(-1) as EventOf<'turn.finished'>;
+    assert.equal(last.type, 'turn.finished');
+    assert.equal(last.reason, 'interrupted');
+    assert.equal(runner.status, 'idle');
+    assert.equal(runner.interrupt(), false); // 已經有結尾了，沒有東西可以停
+
+    runner.sendMessage('再問一次');
+    await runner.whenSettled();
+    assert.equal(runner.store.events.at(-1)?.type, 'turn.finished');
+  } finally {
+    await h.cleanup();
+  }
+});

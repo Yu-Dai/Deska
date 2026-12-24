@@ -384,3 +384,48 @@ def test_follow_up_on_a_conversation_opened_from_history_is_followed_to_the_end(
     assert rig.finished == [(session_id, STATUS_DONE, "第 2 次回答")]
     assert [event["text"] for event in rig.events if event["type"] == "user.message"] == ["再追問"], "不重播上一輪的事件"
     assert [event["text"] for event in rig.events if event["type"] == "assistant.message"] == ["第 2 次回答"]
+
+
+def test_a_stop_that_is_ignored_ends_the_service_instead(rig_factory, monkeypatch):
+    """問答服務不理會停止的要求時（原因不明，只在使用者的電腦上出現過）：結束它的行程再重新啟動，
+    這段對話要真的停下來、紀錄裡有結尾，之後還能繼續問。"""
+    def responder(body, index):
+        return {"text": "寫到一半", "hang": 60} if index == 0 else {"text": "第二次的回答"}
+
+    rig = rig_factory(responder)
+    session_id = rig.coordinator.submit("x")
+    while not rig.fake.requests:
+        threading.Event().wait(0.05)
+    threading.Event().wait(1.0)
+    real_interrupt = rig.coordinator.interrupt
+    ignored = []
+    monkeypatch.setattr(rig.coordinator, "interrupt", lambda sid: ignored.append(sid) or True)   # 服務說「好」但什麼都沒做
+    old_pid = rig.service._process.pid
+
+    def restarted():
+        monkeypatch.setattr(rig.coordinator, "interrupt", real_interrupt)
+    original_restart = rig.coordinator.restart_service
+    monkeypatch.setattr(rig.coordinator, "restart_service", lambda: (original_restart(), restarted()))
+
+    result = rig.coordinator.stop_answer(session_id, grace=1.0)
+    assert result["stopped"] and result["forced"] and "強制" in result["message"]
+    assert ignored == [session_id]
+    assert rig.service._process.pid != old_pid
+    assert rig.finished[-1][:2] == (session_id, STATUS_STOPPED)
+    history = rig.coordinator.client().history(session_id)
+    assert history["events"][-1]["type"] == "turn.finished" and history["events"][-1]["reason"] == "interrupted"
+    assert history["session"]["status"] == "idle"
+    rig.done.clear()
+    rig.coordinator.submit("再問一次", session_id=session_id)
+    rig.wait()
+    assert rig.finished[-1] == (session_id, STATUS_DONE, "第二次的回答")
+
+
+def test_a_stop_that_works_does_not_restart_the_service(rig_factory):
+    rig = rig_factory(lambda body, index: {"text": "寫到一半", "hang": 60})
+    session_id = rig.coordinator.submit("x")
+    while not rig.fake.requests:
+        threading.Event().wait(0.05)
+    old_pid = rig.service._process.pid
+    assert rig.coordinator.stop_answer(session_id) == {"stopped": True, "forced": False, "message": ""}
+    assert rig.service._process.pid == old_pid
