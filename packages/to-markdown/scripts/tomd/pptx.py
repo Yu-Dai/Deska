@@ -689,7 +689,8 @@ def convert(path, out_dir, options):
             out.append("**SmartArt 文字：** " + "、".join(slide.smartart))
             source_texts.extend(slide.smartart)
         pictures, tree, unclear = slide.layout(titles[0] if titles else None)
-        if unclear:
+        if unclear and number not in rendered:
+            # 有整頁截圖的投影片，圖片怎麼疊、各在哪裡直接看截圖就知道，不需要提醒
             unclear_slides.append(number)
         if tree:
             out.append("**版面配置**（由上到下，同一列由左到右）：\n" + "\n".join(_layout_lines(tree)))
@@ -743,7 +744,7 @@ def convert(path, out_dir, options):
     if unclear_slides:
         pages = "、".join(map(str, unclear_slides[:20])) + ("…" if len(unclear_slides) > 20 else "")
         result.notices.append(
-            "這份簡報有 %d 張投影片的圖片互相重疊或沒有位置資料（第 %s 張），"
+            "這份簡報有 %d 張投影片的圖片互相重疊或沒有位置資料（第 %s 張），而且這幾張沒有投影片截圖，"
             "轉出的「版面配置」無法完整表達這些圖片的相對位置。請提醒使用者打開輸出檔確認這幾張投影片；"
             "如果位置關係很重要，請使用者在 PowerPoint 用「另存新檔」存成 PDF，再把那個 PDF 拿來轉。"
             % (len(unclear_slides), pages))
