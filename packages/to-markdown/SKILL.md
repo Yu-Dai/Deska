@@ -1,6 +1,7 @@
 ---
 name: to-markdown
 description: 把辦公文件轉成給 LLM 閱讀的 Markdown，用於建立知識庫。只要使用者要把 xlsx、csv、docx、pptx、pdf 或信件（Outlook 的 msg、eml）轉成 Markdown，或提到轉檔、轉 md、建知識庫、整理 register table、protocol 文件、簡報、教學文件、把信件放進知識庫，就使用。轉檔前必須先問使用者要用快速還是精準方式，不可以自己決定。
+version: 1.0.0
 ---
 
 # ToMarkdown
@@ -14,6 +15,16 @@ description: 把辦公文件轉成給 LLM 閱讀的 Markdown，用於建立知�
 3. **不要打開 `config.json`。** 裡面有金鑰。要知道設定狀態，看腳本印出的訊息。
 
 以下 `SKILL_DIR` 代表這個 SKILL.md 所在的資料夾，執行指令時換成實際路徑。
+
+## 隨附的腳本
+
+全部是 Python 與 PowerShell 原始碼，沒有執行檔，金鑰不寫在程式裡。副檔名會被標記的有三個：
+
+- `to_markdown.cmd`：啟動檔，只負責呼叫 `scripts/to_markdown.py`。
+- `scripts/tomd/export_slides.ps1`：用本機的 PowerPoint 把投影片匯出成截圖，不連網。
+- `tools/build_runtime.ps1`：替需要轉 PDF 的內網電腦準備執行環境，會從 python.org 與 PyPI 下載。由使用者自己執行，轉檔時不會用到，你不要執行。
+
+只有精準方式會連網，連到使用者自己在 `config.json` 填的看圖模型端點。
 
 ## 流程
 
