@@ -520,19 +520,34 @@ def _render(path, assets, numbers, width, warnings):
     os.makedirs(assets.dir_path, exist_ok=True)
     env = dict(os.environ, TOMD_PPTX=os.path.abspath(path),
                TOMD_OUT=os.path.abspath(assets.dir_path),
-               TOMD_SLIDES=",".join(str(n) for n in numbers), TOMD_WIDTH=str(width))
+               TOMD_SLIDES=",".join(str(n) for n in numbers), TOMD_WIDTH=str(width),
+               TOMD_SCRIPT=_PS_SCRIPT)
+    failed = False
     try:
-        with open(_PS_SCRIPT, encoding="utf-8") as handle:
-            script = handle.read()
+        # 讓 PowerShell 自己把腳本檔讀進來執行。不從標準輸入餵：那樣是一行一行當成互動輸入處理，
+        # 跨好幾行的 try/finally 區塊可能根本沒被執行，而且不會回報錯誤。也不用 -File：公司電腦常禁止執行腳本檔。
         done = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", "-"],
-            input=script, env=env, capture_output=True, text=True, timeout=600)
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             "& ([scriptblock]::Create([IO.File]::ReadAllText($env:TOMD_SCRIPT, [Text.Encoding]::UTF8)))"],
+            stdin=subprocess.DEVNULL, env=env, capture_output=True, text=True, errors="replace", timeout=600)
         if done.returncode != 0:
-            detail = (done.stderr or done.stdout or "").strip().splitlines()
-            warnings.append("PowerPoint 匯出截圖失敗：%s" % (detail[-1] if detail else "未知原因"))
+            failed = True
+            detail = [line.strip() for line in (done.stderr or done.stdout or "").splitlines() if line.strip()]
+            # PowerShell 的錯誤訊息第一行是原因，後面幾行是發生的位置
+            warnings.append("PowerPoint 匯出截圖失敗：%s" % (detail[0] if detail else "未知原因（結束代碼 %d）" % done.returncode))
     except (OSError, subprocess.SubprocessError) as error:
+        failed = True
         warnings.append("無法呼叫 PowerPoint 匯出截圖：%s" % error)
-    return _rendered(assets, numbers)
+    rendered = _rendered(assets, numbers)
+    missing = [n for n in numbers if n not in rendered]
+    if missing and not failed:
+        warnings.append("PowerPoint 沒有回報錯誤，但有 %d 張投影片的截圖沒有產生（第 %s 張）"
+                        % (len(missing), _numbers_text(missing)))
+    return rendered
+
+
+def _numbers_text(numbers, limit=20):
+    return "、".join(map(str, numbers[:limit])) + ("…" if len(numbers) > limit else "")
 
 
 def _rendered(assets, numbers):
@@ -627,6 +642,7 @@ def convert(path, out_dir, options):
     charts = 0
     unclear_slides = []
     overlay_slides = []       # 圖片上疊有標註，但沒有整頁截圖可以看
+    missing_slides = []       # 應該有整頁截圖卻沒有產生
     for number, slide in enumerate(slides, 1):
         titles = [s for s in slide.shapes if s["ph"] in ("title", "ctrTitle") and s["paras"]]
         heading = "## Slide %d" % number
@@ -637,6 +653,10 @@ def convert(path, out_dir, options):
         out.append(heading)
         if number in rendered:
             out.append("![slide-%02d](%s)" % (number, rendered[number]))
+        elif number in wanted and options.get("slide_images", True):
+            # 應該有截圖卻沒有：寫在這一頁上，讀輸出檔的人才知道這頁少了東西，不會以為本來就只有這些
+            out.append("> [這張投影片有圖片或圖解，應該附整頁截圖，但截圖沒有產生；圖片之間的位置關係與疊在圖上的標註在這裡看不到]")
+            missing_slides.append(number)
 
         slide_start = len(out)
         for shape in slide.shapes:
@@ -713,6 +733,13 @@ def convert(path, out_dir, options):
         {"slides": len(slides), "visual_slides": len(wanted), "screenshots": len(rendered),
          "links": len({link for slide in slides for link in slide.found_links})},
         source_texts)
+    if missing_slides:
+        reason = next((w for w in warnings if "截圖" in w), "")
+        result.notices.append(
+            "這份簡報有 %d 張投影片應該附整頁截圖，但沒有產生（第 %s 張）。%s"
+            "請把這件事和原因告訴使用者。要補上截圖，可以排除原因後重新轉檔，"
+            "或請使用者在 PowerPoint 用「另存新檔」存成 PDF，再把那個 PDF 拿來轉。"
+            % (len(missing_slides), _numbers_text(missing_slides), ("原因：%s。" % reason.rstrip("。")) if reason else "原因不明。"))
     if unclear_slides:
         pages = "、".join(map(str, unclear_slides[:20])) + ("…" if len(unclear_slides) > 20 else "")
         result.notices.append(
