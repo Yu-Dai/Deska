@@ -40,6 +40,14 @@ def _exposed(locked: bool = True) -> Callable[[Callable[..., Any]], Callable[...
     return wrap
 
 
+def _group(group: Any) -> dict[str, Any]:
+    """整理預覽送回來的那一組內容：缺東西就明講，不要到後面才出錯。"""
+    if (not isinstance(group, dict) or not isinstance(group.get("source"), str) or not isinstance(group.get("images"), list)
+            or not isinstance(group.get("originals"), dict) or not str(group.get("title") or "").strip()):
+        raise ValueError("重新整理需要的資料不完整，請取消後重新整理一次。")
+    return group
+
+
 class NotesApi:
     def __init__(self, core: NotesCore) -> None:
         # 底線開頭：pywebview 只會把不是底線開頭的成員暴露給頁面。
@@ -86,9 +94,11 @@ class NotesApi:
 
     @_exposed(locked=False)
     def remerge(self, group: dict[str, Any], options: dict[str, Any] | None = None) -> dict[str, Any]:
-        if not isinstance(group, dict) or not isinstance(group.get("items"), list) or not isinstance(group.get("images"), list):
-            raise ValueError("重新整理需要的資料不完整，請取消後重新整理一次。")
-        return self._core.remerge(group, options)
+        return self._core.remerge(_group(group), options)
+
+    @_exposed()
+    def place(self, group: dict[str, Any]) -> dict[str, Any]:
+        return self._core.place(_group(group))
 
     @_exposed()
     def commit(self, items: list[dict[str, Any]], page_ids: list[str]) -> list[dict[str, str]]:

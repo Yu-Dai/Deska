@@ -76,6 +76,7 @@
     requestOrganize: method('request_organize'),
     organize: method('organize'),
     remerge: method('remerge'),
+    place: method('place'),
     commit: method('commit'),
     cancelOrganize: method('cancel_organize'),
     kbTargets: method('kb_targets'),

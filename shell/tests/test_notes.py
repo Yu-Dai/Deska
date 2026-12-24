@@ -14,7 +14,7 @@ from deska import settings as settings_module
 from deska.notes import modelclient
 from deska.notes.htmlmd import html_to_markdown
 from deska.notes.modelclient import ModelError
-from deska.notes.organizer import Organizer, from_markers, parse_json, rewrite_limit, strip_fence, to_markers
+from deska.notes.organizer import Organizer, from_markers, parse_json, strip_fence, to_markers
 from deska.notes.store import Store, format_note_file, image_md, md_to_text, parse_note_file, safe_name
 from deska.settings import ModelSettings as Settings
 from fake_note_model import FakeOpenAI
@@ -264,22 +264,28 @@ class ModelClientTest(unittest.TestCase):
             modelclient.chat(Settings(), [])
 
 
-def scripted(route: dict, merges: dict[str, str]):
-    """假的模型：分派階段回 route，合併階段依主題回 merges 裡的內容。"""
+def scripted(about: dict, replies: dict[str, str]):
+    """假的模型：取名稱與找提醒的請求回 about；整理內文的請求，回 replies 裡第一個「關鍵字出現在題目裡」的內容。
+    兩個請求是同時送的，先後不一定，所以測試用 asked() 依種類找，不依順序。"""
     calls: list[dict] = []
 
     def chat(settings, messages):
         system, user = messages[0]["content"], messages[1]["content"]
         text = user if isinstance(user, str) else user[0]["text"]
         calls.append({"system": system, "text": text, "images": 0 if isinstance(user, str) else len(user) - 1})
-        if "歸檔助手" in system:
-            return "好的，結果如下：\n```json\n" + json.dumps(route, ensure_ascii=False) + "\n```"
-        for title, reply in merges.items():
-            if f"主題「{title}」" in text:
+        if "頁面的名稱" in system:
+            return "好的，結果如下：\n```json\n" + json.dumps(about, ensure_ascii=False) + "\n```"
+        for key, reply in replies.items():
+            if key in text:
                 return reply
-        raise AssertionError("沒有準備這個主題的回覆")
+        raise AssertionError("沒有準備這段內容的回覆")
 
     return chat, calls
+
+
+def asked(calls: list[dict], naming: bool) -> dict:
+    """naming=True 找取名稱的那個請求，False 找整理內文的。"""
+    return next(call for call in calls if ("頁面的名稱" in call["system"]) == naming)
 
 
 class OrganizerTest(unittest.TestCase):
@@ -289,111 +295,91 @@ class OrganizerTest(unittest.TestCase):
         self.store = Store(Path(self.temp.name))
         self.settings = Settings(base_url="http://x/v1", model="m")
 
-    def test_where_it_goes_can_be_chosen_before_organizing(self) -> None:
-        """開始前就指定歸到哪裡：模型分到別的地方也會被放回指定的頁面或主題，不用整理完再改一次。"""
+    def test_organizing_reads_only_this_time_and_makes_one_new_page(self) -> None:
+        """整理只看這次的隨手記：筆記本裡有再多頁面，也不會送給模型，所以不會越用越慢。"""
         store = self.store
-        store.write_note({"title": "週會", "category": "會議", "tags": [], "summary": "", "md": "## 上週\n\n- 舊的決議"})
-        store.write_note({"title": "VPN", "category": "IT", "tags": [], "summary": "", "md": "舊的 vpn 筆記"})
-        page = store.list_pages()[0]
-        write_page(store, page["id"], "vpn 帳號下週換\n\n報表 12/20 前交")
-        route = {"groups": [
-            {"title": "VPN", "category": "IT", "tags": ["vpn"], "summary": "", "digest": "換帳號", "items": [{"page": page["id"], "text": "vpn 帳號下週換"}]},
-            {"title": "Q1 報表", "category": "專案", "digest": "交期", "items": [{"page": page["id"], "text": "報表 12/20 前交"}]},
-        ]}
-
-        # 指定頁面：兩組併成一組，全部進那一頁
-        chat, calls = scripted(route, {"週會": "## 上週\n\n- 舊的決議\n\n## 這週\n\n- vpn 帳號下週換\n- 報表 12/20 前交"})
-        results = Organizer(store, self.settings, chat).run(store.list_pages(), target={"title": "週會"})["results"]
-        self.assertEqual([(r["title"], r["category"], r["isNew"]) for r in results], [("週會", "會議", False)])
-        self.assertIn("歸到同一個主題「週會」", calls[0]["text"])
-        self.assertIn("vpn 帳號下週換", calls[1]["text"])
-        self.assertIn("報表 12/20 前交", calls[1]["text"])
-        self.assertEqual(len(calls), 2, "只合併一次")
-
-        # 指定主題：頁面由模型決定，但都放在這個主題；別的主題的頁面不給模型看
-        route["groups"][0]["title"] = "VPN 帳號"
-        chat, calls = scripted(route, {"VPN 帳號": "換帳號", "Q1 報表": "交期"})
-        results = Organizer(store, self.settings, chat).run(store.list_pages(), target={"category": "會議"})["results"]
-        self.assertEqual([(r["title"], r["category"]) for r in results], [("VPN 帳號", "會議"), ("Q1 報表", "會議")])
-        self.assertIn("分類「會議」的主題「週會」", calls[0]["text"])
-        self.assertNotIn("主題「VPN」", calls[0]["text"])
-
-    def test_existing_page_is_chosen_by_number_not_by_copying_its_name(self) -> None:
-        """現有頁面用編號選：名稱裡有括號也不會被抄錯而多出一頁；編號不存在時報錯，不默默開新頁。"""
-        store = self.store
-        store.write_note({"title": "[新人 Onboard]簡易觀念與工具連結", "category": "新人 Onboard", "tags": [], "summary": "入門", "md": "舊內容"})
-        page = store.list_pages()[0]
-        write_page(store, page["id"], "燒錄要下特定指令")
-        route = {"groups": [{"existing": 1, "title": "[新人 Onboard] [新人 Onboard]簡易觀念與工具連結", "category": "別的",
-                             "digest": "燒錄", "items": [{"page": page["id"], "text": "燒錄要下特定指令"}]}]}
-        chat, calls = scripted(route, {})
-        groups = Organizer(store, self.settings, chat).route(store.list_pages(), store.list_notes())
-        self.assertEqual([(g["title"], g["category"]) for g in groups], [("[新人 Onboard]簡易觀念與工具連結", "新人 Onboard")])
-        self.assertIn("1. 分類「新人 Onboard」的主題「[新人 Onboard]簡易觀念與工具連結」：入門", calls[0]["text"])
-
-        route["groups"][0]["existing"] = 7
-        chat, calls = scripted(route, {})
-        with self.assertRaisesRegex(ModelError, "編號 7"):
-            Organizer(store, self.settings, chat).route(store.list_pages(), store.list_notes())
-
-    def test_route_restores_lost_lines_and_images(self) -> None:
-        store = self.store
+        store.write_note({"title": "VPN", "category": "IT", "tags": ["vpn"], "summary": "舊摘要", "md": "很長的舊筆記，不該送給模型"})
+        store.write_note({"title": "週會", "category": "會議", "tags": [], "summary": "每週的決議", "md": "## 上週\n\n- 舊的決議"})
         first = store.list_pages()[0]
-        image = write_page(store, first["id"], "vpn 連不上 重開 gp\n還是不行就 ipconfig /flushdns\nQ1 報表 12/20 前交", images=1)[0]
-        route = {"groups": [
-            {"title": "VPN", "category": "IT", "tags": ["vpn"], "summary": "s", "digest": "d", "items": [{"page": first["id"], "text": "vpn 連不上 重開 gp"}, {"page": "不存在", "text": "x"}], "images": ["假的.png"]},
-            {"title": "vpn", "category": "IT", "items": [{"page": first["id"], "text": "Q1 報表 12/20 前交"}]},
-        ]}
-        chat, calls = scripted(route, {})
-        groups = Organizer(store, self.settings, chat).route(store.list_pages(), [])
-        self.assertEqual(len(groups), 1, "同名主題（不分大小寫）合併")
-        texts = "\n".join(item["text"] for item in groups[0]["items"])
-        self.assertIn("ipconfig /flushdns", texts, "模型漏掉的行要補回去")
-        self.assertEqual(groups[0]["images"], [image], "模型漏掉的圖要補回去，不存在的圖要丟掉")
-        self.assertIn(f"[圖片: {image}]", calls[0]["text"], "送給模型的是圖片記號")
-        self.assertNotIn("](", calls[0]["text"])
-        self.assertEqual(calls[0]["images"], 1, "圖片有送給模型")
-        self.settings.supports_images = False
-        Organizer(store, self.settings, chat).route(store.list_pages(), [])
-        self.assertEqual(calls[1]["images"], 0)
-
-    def test_run_new_and_merge_guards(self) -> None:
-        store = self.store
-        old_md = "## 排除步驟\n\n1. 重開 GlobalProtect。\n2. 執行 `ipconfig /flushdns`，再重新連線一次確認。\n\n![1.00](../../assets/old.png \"舊圖\")"
-        store.write_note({"title": "VPN", "category": "IT", "tags": ["vpn"], "summary": "舊摘要", "md": old_md})
-        page = store.list_pages()[0]
-        image = write_page(store, page["id"], "jira 要連 vpn 才能進\n\n報表 12/20 前交", images=1)[0]
-        route = {"groups": [
-            {"title": "VPN", "category": "別的", "tags": ["jira"], "summary": "", "digest": "Jira 需要 VPN", "items": [{"page": page["id"], "text": "jira 要連 vpn 才能進"}], "images": [image]},
-            {"title": "Q1 報表", "category": "專案", "items": [{"page": page["id"], "text": "報表 12/20 前交"}]},
-        ]}
-        chat, calls = scripted(route, {"VPN": "只剩一句", "Q1 報表": "# Q1 報表\n\n## 時程\n\n- 12/20 前交 **報表**\n\n[圖片: 亂編的.png]"})
+        write_page(store, first["id"], "jira 要連 vpn 才能進")
+        second = store.add_page()
+        image = write_page(store, second["id"], "報表 12/20 前交", images=1)[0]
+        about = {"title": "VPN", "summary": "Jira 與報表的雜記", "tags": ["jira"], "reminders": []}
+        chat, calls = scripted(about, {"jira": "# 雜記\n\n## Jira\n\n- 要連 vpn 才能進\n\n## 報表\n\n- 12/20 前交 **報表**\n\n[圖片: 亂編的.png]"})
         progress: list[str] = []
         result = Organizer(store, self.settings, chat).run(store.list_pages(), 4, "", lambda payload: progress.append(payload["message"]))
-        vpn, report = result["results"]
-        self.assertTrue(vpn["fallback"], "模型把舊筆記縮水時不採用")
-        self.assertTrue(vpn["md"].startswith(old_md), "舊筆記原樣保留，圖片的寫法也不變")
-        self.assertIn("jira 要連 vpn 才能進", vpn["md"])
-        self.assertTrue(vpn["md"].endswith(image_md(image)), "圖片不可漏")
-        self.assertEqual((vpn["isNew"], vpn["category"], vpn["tags"], vpn["summary"], vpn["oldMd"]), (False, "IT", ["vpn", "jira"], "舊摘要", old_md))
-        self.assertEqual((report["isNew"], report["rel"]), (True, None))
-        self.assertEqual(report["md"], "## 時程\n\n- 12/20 前交 **報表**", "一級標題與模型自己編的圖片要拿掉")
-        self.assertIn("可自行補充", calls[1]["system"])
-        self.assertIn("# 現有筆記", calls[1]["text"])
-        self.assertIn("[圖片: old.png]", calls[1]["text"], "現有筆記的圖片也換成記號再送給模型")
-        self.assertEqual(len(progress), 3)
-        self.assertEqual(store.read_note("notes/IT/VPN.md")["md"], old_md, "預覽階段不寫入")
+        self.assertEqual(len(calls), 2, "一次整理內文、一次取名稱與找提醒，沒有別的請求")
+        for call in calls:
+            for known in ("很長的舊筆記", "舊的決議", "週會", "舊摘要"):
+                self.assertNotIn(known, call["text"], "現有的頁面不送給模型")
+        self.assertIn("可自行補充", asked(calls, False)["system"])
+        self.assertIn("jira 要連 vpn 才能進\n\n報表 12/20 前交", asked(calls, False)["text"], "一起整理的幾頁合成一份")
+        self.assertEqual(len(result["results"]), 1)
+        self.assertEqual(sorted(result["pageIds"]), sorted([first["id"], second["id"]]))
+        page = result["results"][0]
+        self.assertEqual((page["isNew"], page["rel"], page["category"], page["oldMd"], page["fallback"]), (True, None, "未分類", "", False),
+                         "沒有指定就是還沒分類的新頁面，放哪裡由使用者決定")
+        self.assertEqual(page["title"], "VPN（2）", "建議的名稱和現有頁面一樣時要錯開，免得存檔蓋到那一頁")
+        self.assertEqual((page["summary"], page["tags"]), ("Jira 與報表的雜記", ["jira"]))
+        self.assertEqual(page["md"], f"## Jira\n\n- 要連 vpn 才能進\n\n## 報表\n\n- 12/20 前交 **報表**\n\n{image_md(image)}",
+                         "一級標題與模型自己編的圖片拿掉；模型漏掉的圖片補在最後")
+        self.assertEqual(progress, ["正在整理 2 頁隨手記"])
+        self.assertEqual(store.read_note("notes/IT/VPN.md")["md"], "很長的舊筆記，不該送給模型", "預覽階段不寫入")
 
-        good = f"## 排除步驟\n\n1. 重開 GlobalProtect。\n2. 執行 `ipconfig /flushdns`，再重新連線一次確認。\n3. Jira 需要連上 VPN 才能進入。\n\n[圖片: old.png]\n\n[圖片: {image}]"
-        chat, calls = scripted(route, {"VPN": f"```markdown\n{good}\n```"})
-        merged = Organizer(store, self.settings, chat).merge(route["groups"][0] | {"tags": [], "summary": "", "digest": ""}, 5, "整理成條列")
-        self.assertFalse(merged["fallback"])
-        self.assertEqual(merged["md"], good.replace("[圖片: old.png]", '![1.00](../../assets/old.png "舊圖")').replace(f"[圖片: {image}]", image_md(image)))
+    def test_putting_it_on_an_existing_page_needs_no_model(self) -> None:
+        """整理好的內容換地方放：接在現有頁面的最後、或改成新頁面，都不再問模型。"""
+        store = self.store
+        old_md = "## 排除步驟\n\n1. 重開 GlobalProtect。\n\n![1.00](../../assets/old.png \"舊圖\")"
+        store.write_note({"title": "VPN", "category": "IT", "tags": ["vpn"], "summary": "舊摘要", "md": old_md})
+        page = store.list_pages()[0]
+        write_page(store, page["id"], "jira 要連 vpn 才能進")
+        chat, calls = scripted({"title": "Jira 連線", "summary": "Jira 需要 VPN", "tags": [], "reminders": []}, {"jira": "Jira 要先連上 VPN 才能進。"})
+        organizer = Organizer(store, self.settings, chat)
+        new = organizer.run(store.list_pages())["results"][0]
+        self.assertEqual((new["title"], new["md"]), ("Jira 連線", "Jira 要先連上 VPN 才能進。"))
+        calls.clear()
+
+        onto = organizer.place({**new["group"], "into": "VPN"}, new["group"]["body"])
+        self.assertEqual(calls, [], "換地方放不問模型")
+        self.assertEqual((onto["isNew"], onto["rel"], onto["title"], onto["category"], onto["tags"], onto["summary"], onto["oldMd"]),
+                         (False, "notes/IT/VPN.md", "VPN", "IT", ["vpn"], "舊摘要", old_md), "頁面原本的名稱、主題、標籤都不動")
+        self.assertEqual(onto["md"], f"{old_md}\n\n## Jira 連線\n\nJira 要先連上 VPN 才能進。", "原本的內容一字不改，這次的接在最後，自成一節")
+        self.assertEqual(onto["digest"], "Jira 需要 VPN")
+        with_heading = organizer.place({**new["group"], "into": "VPN"}, "## 連線\n\n要先連 VPN")
+        self.assertTrue(with_heading["md"].endswith("舊圖\")\n\n## 連線\n\n要先連 VPN"), "本來就有小節標題就不另外加")
+
+        back = organizer.place({**onto["group"], "into": "", "title": "Jira", "category": "IT"}, onto["group"]["body"])
+        self.assertEqual((back["isNew"], back["rel"], back["title"], back["category"], back["md"]), (True, None, "Jira", "IT", "Jira 要先連上 VPN 才能進。"))
+        self.assertEqual(calls, [])
+
+        # 換一種整理方式：同一組隨手記再整理一次，放回使用者選的地方
+        chat, calls = scripted({}, {"jira": "```markdown\n- Jira：先連 VPN\n```"})
+        again = Organizer(store, self.settings, chat).merge(onto["group"], 5, "整理成條列")
+        self.assertEqual(len(calls), 1, "名稱與提醒沿用，不用再問")
         self.assertIn("【使用者指定的整理方式】\n整理成條列", calls[0]["system"])
+        self.assertEqual((again["rel"], again["md"]), ("notes/IT/VPN.md", f"{old_md}\n\n## Jira 連線\n\n- Jira：先連 VPN"))
+        chat, _ = scripted({}, {"jira": "<h2>時程</h2><ul><li>12/20 前交 <strong>報表</strong></li></ul>"})
+        self.assertEqual(Organizer(store, self.settings, chat).merge(new["group"])["md"], "## 時程\n\n- 12/20 前交 **報表**", "模型回 HTML 時轉成 Markdown")
+        chat, _ = scripted({}, {"jira": "  "})
+        with self.assertRaises(ModelError):
+            Organizer(store, self.settings, chat).merge(new["group"])
 
-        chat, _ = scripted(route, {"Q1 報表": "<h2>時程</h2><ul><li>12/20 前交 <strong>報表</strong></li></ul>"})
-        self.assertEqual(Organizer(store, self.settings, chat).merge(route["groups"][1] | {"tags": [], "summary": "", "digest": "", "images": []})["md"],
-                         "## 時程\n\n- 12/20 前交 **報表**", "模型回 HTML 時轉成 Markdown")
+    def test_where_it_goes_can_be_chosen_before_organizing(self) -> None:
+        store = self.store
+        store.write_note({"title": "週會", "category": "會議", "tags": [], "summary": "", "md": "## 上週\n\n- 舊的決議"})
+        page = store.list_pages()[0]
+        write_page(store, page["id"], "vpn 帳號下週換")
+        about = {"title": "VPN 帳號", "summary": "換帳號", "tags": [], "reminders": []}
+        chat, _ = scripted(about, {"vpn": "- vpn 帳號下週換"})
+        organizer = Organizer(store, self.settings, chat)
+        onto = organizer.run(store.list_pages(), target={"title": "週會"})["results"][0]
+        self.assertEqual((onto["rel"], onto["isNew"], onto["md"]), ("notes/會議/週會.md", False, "## 上週\n\n- 舊的決議\n\n## VPN 帳號\n\n- vpn 帳號下週換"))
+        topic = organizer.run(store.list_pages(), target={"category": "會議"})["results"][0]
+        self.assertEqual((topic["isNew"], topic["title"], topic["category"]), (True, "VPN 帳號", "會議"))
+        named = organizer.run(store.list_pages(), target={"title": "還沒有的頁面", "category": "IT"})["results"][0]
+        self.assertEqual((named["isNew"], named["title"], named["category"]), (True, "還沒有的頁面", "IT"))
+        chat, _ = scripted({"title": "", "reminders": "亂給"}, {"vpn": "內容"})
+        self.assertEqual(Organizer(store, self.settings, chat).run(store.list_pages())["results"][0]["title"], "vpn 帳號下週換", "模型沒取名稱時用第一行")
 
     def test_images_stay_where_the_user_put_them(self) -> None:
         store = self.store
@@ -402,27 +388,30 @@ class OrganizerTest(unittest.TestCase):
         sized = f'![0.50](../../assets/{first} "登入")'
         store.update_page(page["id"], f"登入畫面\n\n{sized}\n\n==錯誤訊息==\n\n{image_md(second)}")
         text = f"登入畫面\n\n[圖片: {first}]\n\n==錯誤訊息==\n\n[圖片: {second}]"
-        # 模型只照抄原文（含圖片記號），沒有另外列 images：圖片要跟著記號歸到這個主題。
-        route = {"groups": [{"title": "登入問題", "category": "IT", "items": [{"page": page["id"], "text": text}]}]}
-        chat, calls = scripted(route, {"登入問題": f"登入畫面\n\n[圖片: {first}]\n\n==錯誤訊息=="})
+        chat, calls = scripted({"title": "登入問題"}, {"登入畫面": f"登入畫面\n\n[圖片: {first}]\n\n==錯誤訊息=="})
         result = Organizer(store, self.settings, chat).run(store.list_pages())["results"][0]
         self.assertEqual(result["group"]["images"], [first, second])
-        self.assertIn(text, calls[1]["text"], "送給模型的原文裡，圖片在原本的位置")
-        self.assertNotIn("# 另外要放進筆記的圖片", calls[1]["text"])
+        self.assertIn(text, asked(calls, False)["text"], "送給模型的原文裡，圖片在原本的位置")
+        self.assertEqual((asked(calls, False)["images"], asked(calls, True)["images"]), (2, 0), "圖片只給整理內文的請求看")
+        self.assertNotIn("[圖片", asked(calls, True)["text"])
         self.assertEqual(result["md"], f"登入畫面\n\n{sized}\n\n==錯誤訊息==\n\n{image_md(second)}", "圖片的大小與說明照使用者原本的；模型漏掉的圖片補在最後")
+        self.settings.supports_images = False
+        chat, calls = scripted({"title": "登入問題"}, {"登入畫面": "登入畫面"})
+        Organizer(store, self.settings, chat).run(store.list_pages())
+        self.assertEqual(asked(calls, False)["images"], 0)
 
     def test_refine_an_existing_note(self) -> None:
         store = self.store
         old_md = "## 步驟\n\n1. 重開 GlobalProtect\n\n![1.00](../../assets/a.png)\n\n我自己後來加的 還沒整理的一段話 內容很長很長很長"
         rel = store.write_note({"title": "VPN", "category": "IT", "tags": ["vpn"], "summary": "摘要", "md": old_md})
-        chat, calls = scripted({}, {"VPN": "## 步驟\n\n1. 重開 GlobalProtect\n2. 我自己後來加的，還沒整理的一段話，內容很長很長很長。"})
+        chat, calls = scripted({}, {"主題「VPN」": "## 步驟\n\n1. 重開 GlobalProtect\n2. 我自己後來加的，還沒整理的一段話，內容很長很長很長。"})
         organizer = Organizer(store, self.settings, chat)
         result = organizer.refine(store.read_note(rel), 2)
         self.assertEqual((result["rel"], result["isNew"], result["fallback"], result["oldMd"], result["tags"]), (rel, False, False, old_md, ["vpn"]))
         self.assertTrue(result["md"].endswith("\n\n![1.00](../../assets/a.png)"), "模型漏掉的圖片補回去")
         self.assertIn("# 目前的筆記", calls[0]["text"])
         self.assertIn("修正語句", calls[0]["system"])
-        chat, _ = scripted({}, {"VPN": "太短"})
+        chat, _ = scripted({}, {"主題「VPN」": "太短"})
         organizer = Organizer(store, self.settings, chat)
         short = organizer.refine(store.read_note(rel), 1)
         self.assertEqual((short["fallback"], short["md"]), (True, old_md), "不該刪內容的整理程度，結果縮水就不採用")
@@ -440,15 +429,15 @@ class OrganizerTest(unittest.TestCase):
         write_page(store, page["id"], "下週三 15:00 跟 Amy 開會\n月底前交報告\n有空再看文件")
         year = datetime.now().year + 1
         past = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%d")
-        route = {"groups": [{"title": "Q1", "category": "專案", "items": [{"page": page["id"], "text": "下週三 15:00 跟 Amy 開會\n月底前交報告\n有空再看文件"}], "reminders": [
+        about = {"title": "Q1", "reminders": [
             {"title": "跟 Amy 開會", "date": f"{year}-03-04", "time": "15:00", "text": "下週三 15:00 跟 Amy 開會"},
             {"title": "交報告", "date": f"{year}-03-31", "time": "", "text": "月底前交報告"},
             {"title": "日期亂寫", "date": "下週", "time": "10:00"},
             {"title": "已經過了", "date": past, "time": "10:00"},
             {"title": "太遠", "date": "2099-01-01", "time": "10:00"},
             "不是物件",
-        ]}]}
-        chat, calls = scripted(route, {"Q1": "內容"})
+        ]}
+        chat, calls = scripted(about, {"Amy": "內容"})
         result = Organizer(store, self.settings, chat).run(store.list_pages())
         found = result["results"][0]["reminders"]
         self.assertEqual([(item["title"], item["due"], item["timeGuessed"], item["past"]) for item in found], [
@@ -456,8 +445,8 @@ class OrganizerTest(unittest.TestCase):
             ("交報告", f"{year}-03-31T09:00", True, False),
             ("已經過了", f"{past}T10:00", False, True),
         ], "日期看不懂或離譜的丟掉；沒寫時間的用早上 9 點；過期的標出來")
-        self.assertIn("今天是 ", calls[0]["text"])
-        self.assertIn("記錄日期：", calls[0]["text"])
+        self.assertIn("今天是 ", asked(calls, True)["text"])
+        self.assertIn("記錄日期：", asked(calls, True)["text"])
         self.assertEqual(store.list_reminders(), [], "預覽階段不加入提醒")
 
         item = result["results"][0]
@@ -470,20 +459,6 @@ class OrganizerTest(unittest.TestCase):
         manual = store.add_reminder({"title": "自己加的", "due": f"{year}-01-01T09:00"})
         store.undo()
         self.assertEqual([entry["id"] for entry in store.list_reminders()], [manual["id"]], "復原整理時，那次加入的提醒一起拿掉")
-
-    def test_append_only_for_long_notes(self) -> None:
-        store = self.store
-        long_md = "## 舊\n\n" + "字" * 400
-        store.write_note({"title": "長筆記", "category": "A", "md": long_md})
-        self.settings.max_output_tokens = 500
-        self.assertEqual(rewrite_limit(self.settings), 300)
-        chat, calls = scripted({}, {"長筆記": "新的一段"})
-        group = {"title": "長筆記", "category": "A", "tags": [], "summary": "", "digest": "", "items": [{"page": "p", "text": "新的一段"}], "images": []}
-        merged = Organizer(store, self.settings, chat).merge(group)
-        self.assertTrue(merged["md"].startswith(long_md))
-        self.assertTrue(merged["md"].endswith("新增\n\n新的一段"))
-        self.assertNotIn("# 現有筆記", calls[0]["text"], "太長的筆記不整份送給模型重寫")
-        self.assertIn("小節：舊", calls[0]["text"])
 
     def test_helpers(self) -> None:
         self.assertEqual(strip_fence("```markdown\n## a\n\n```py\nx\n```\n```"), "## a\n\n```py\nx\n```")
@@ -538,9 +513,8 @@ def test_notes_run_inside_the_shell(tmp_path):
 
     def responder(body):
         system = body["messages"][0]["content"]
-        if "歸檔" in system:
-            page_id = core.notes.store.list_pages()[0]["id"]
-            return json.dumps({"groups": [{"title": "VPN", "category": "IT", "items": [{"page": page_id, "text": "vpn 連不上"}]}]}, ensure_ascii=False)
+        if "頁面的名稱" in system:
+            return json.dumps({"title": "VPN", "summary": "連線問題", "tags": [], "reminders": []}, ensure_ascii=False)
         return "## 現象\n\nvpn 連不上"
 
     fake = FakeOpenAI(responder)
@@ -571,8 +545,16 @@ def test_notes_run_inside_the_shell(tmp_path):
         result = notes.organize(None, None)
         assert result["ok"], result
         item = result["data"]["results"][0]
-        assert (item["title"], item["category"]) == ("VPN", "IT"), item
-        assert notes.commit([{"rel": None, "title": item["title"], "category": item["category"], "md": item["md"], "reminders": []}], result["data"]["pageIds"])["ok"]
+        assert (item["title"], item["category"], item["isNew"]) == ("VPN", "未分類", True), item
+        assert len(fake.requests) == 2, "整理只送兩個請求：內文、名稱與提醒"
+        # 使用者在預覽裡改放到別的主題、再改成接在現有頁面：都不用再問模型
+        assert notes.commit([{"rel": None, "title": "舊頁面", "category": "IT", "md": "原本的內容", "reminders": []}], [])["ok"]
+        moved = notes.place({**item["group"], "into": "舊頁面"})
+        assert moved["ok"], moved
+        assert moved["data"]["md"] == "原本的內容\n\n## 現象\n\nvpn 連不上" and moved["data"]["rel"] == "notes/IT/舊頁面.md"
+        assert notes.place({"title": "少了東西"})["ok"] is False
+        assert len(fake.requests) == 2
+        assert notes.commit([{"rel": None, "title": item["title"], "category": "IT", "md": item["md"], "reminders": []}], result["data"]["pageIds"])["ok"]
         assert (folder / "notes" / "IT" / "VPN.md").exists()
         assert fake.requests[0]["body"]["model"] == "m"
 
@@ -825,6 +807,45 @@ def test_organizing_can_be_cancelled_while_the_model_is_silent():
     finally:
         threading.Thread(target=fake.close, daemon=True).start()   # 假端點那邊還在裝睡，不等它
     assert took < 5 and len(fake.requests) == 1
+
+
+def test_cancel_stops_both_requests_of_one_organizing(tmp_path):
+    """整理時內文和名稱兩個請求同時在跑：按取消要兩個都停，不能有一個繼續等到模型回來。"""
+    import threading
+
+    fake = FakeOpenAI(lambda body: "很快就寫完的內文" if "頁面的名稱" not in body["messages"][0]["content"] else {"stall": 8})
+    store = Store(tmp_path)
+    write_page(store, store.list_pages()[0]["id"], "vpn 連不上")
+    organizer = Organizer(store, Settings(base_url=fake.url, model="m"))
+    organizer.cancel = modelclient.Cancel()
+    threading.Timer(1.0, organizer.cancel.stop).start()
+    started = time.monotonic()
+    try:
+        with unittest.TestCase().assertRaisesRegex(modelclient.Cancelled, "已取消整理"):
+            organizer.run(store.list_pages())
+        took = time.monotonic() - started
+    finally:
+        threading.Thread(target=fake.close, daemon=True).start()
+    assert took < 5, "先完成的那個請求不能把另一個的連線記錄洗掉"
+    assert len(fake.requests) == 2
+
+
+def test_one_failed_request_does_not_wait_for_the_other(tmp_path):
+    """兩個請求裡有一個出錯：錯誤直接報出來，不等另一個慢慢跑完。"""
+    fake = FakeOpenAI(lambda body: {"stall": 8} if "頁面的名稱" not in body["messages"][0]["content"] else {"status": 401, "body": "bad key"})
+    store = Store(tmp_path)
+    write_page(store, store.list_pages()[0]["id"], "vpn 連不上")
+    organizer = Organizer(store, Settings(base_url=fake.url, model="m"))
+    organizer.cancel = modelclient.Cancel()
+    started = time.monotonic()
+    try:
+        with unittest.TestCase().assertRaises(ModelError) as caught:
+            organizer.run(store.list_pages())
+        took = time.monotonic() - started
+    finally:
+        threading_close = __import__("threading").Thread(target=fake.close, daemon=True)
+        threading_close.start()
+    assert took < 5 and not isinstance(caught.exception, modelclient.Cancelled), caught.exception
 
 
 def test_note_image_opens_in_the_viewer():

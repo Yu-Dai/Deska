@@ -34,11 +34,10 @@ def responder(body):
     system = body["messages"][0]["content"]
     if "筆記助理" in system:
         return assistant_reply(body)
-    if "歸檔" in system:
-        page = core.notes.store.list_pages()[0]
-        return {"reasoning": "使用者記了 VPN 連不上的處理方式，還有一筆和 Amy 確認帳號的待辦。現有主題裡沒有 VPN，應該開一個新主題放在 IT 底下。", "slow": 2.5, "content": json.dumps({"groups": [{"title": "VPN 連線", "category": "IT", "summary": "VPN 連不上時的處理", "tags": ["vpn"],
-                                       "items": [{"page": page["id"], "text": page["md"]}],
-                                       "reminders": [{"title": "跟 Amy 確認 VPN 帳號", "date": DUE_DAY, "time": "15:00"}]}]}, ensure_ascii=False)}
+    if "頁面的名稱" in system:
+        return {"reasoning": "使用者記了 VPN 連不上的處理方式，還有一筆和 Amy 確認帳號的待辦。名稱用 VPN 連線，待辦有明確的日期，列成提醒。", "slow": 2.5,
+                "content": json.dumps({"title": "VPN 連線", "summary": "VPN 連不上時的處理", "tags": ["vpn"],
+                                       "reminders": [{"title": "跟 Amy 確認 VPN 帳號", "date": DUE_DAY, "time": "15:00"}]}, ensure_ascii=False)}
     return "## 現象\n\nVPN 連不上，重開 GlobalProtect 之後恢復。\n\n## 待辦\n\n- [ ] 跟 Amy 確認 VPN 帳號"
 
 

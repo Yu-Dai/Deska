@@ -67,7 +67,7 @@ const ROOT = path.join(__dirname, '..', '..');
     await shot(notebook, 'notes-preview.png');
     // 新頁面改名、換主題都只是改歸類：不用再請 AI 整理，預覽裡的內容留著。
     const band = await notebook.locator('.band').innerText();
-    if (!band.includes('新頁面') || !band.includes('主題')) problems.push('預覽上方應該顯示歸到哪個頁面與主題：' + band);
+    if (!band.includes('新頁面') || !band.includes('未分類')) problems.push('整理完應該是還沒分類的新頁面，放哪裡由使用者選：' + band);
     await notebook.evaluate(() => retarget('VPN 連線問題', '網路'));
     await notebook.waitForTimeout(400);
     if (await notebook.locator('#workStat').count()) problems.push('新頁面改名不應該再請 AI 整理');
@@ -228,30 +228,28 @@ const ROOT = path.join(__dirname, '..', '..');
     await notebook.waitForTimeout(1200);
     if (!fs.existsSync(path.join(info.notes, 'notes', '會議', '週會.md'))) problems.push('新增主題沒有建立主題與第一個頁面');
     await shot(notebook, 'notes-topics.png');
-    // 整理出好幾個頁面時可以只丟掉其中一個：它用到的隨手記留著，其他的照常。
+    // 整理好的內容改成接在現有頁面的最後：不問、不請 AI，原本的內容不動；再改回新頁面，內容還是這次整理的那一份。
     await notebook.evaluate(() => {
-      const one = (title, page) => ({ title, category: 'IT', isNew: true, md: title + ' 的內容', oldMd: '', tags: [], summary: '', digest: '', reminders: [],
-        group: { title, category: 'IT', items: [{ page, text: title }], images: [], tags: [], summary: '', digest: '', reminders: [], originals: {} } });
-      P = { results: [one('甲頁面', 'p1'), one('乙頁面', 'p2')], pageIds: ['p1', 'p2'], cur: 0, level: 1, custom: '' };
+      const group = { title: '乙頁面', category: '未分類', source: '乙', images: [], originals: {}, tags: [], summary: '乙的摘要', reminders: [], into: '', body: '乙頁面 的內容' };
+      P = { results: [{ title: '乙頁面', category: '未分類', isNew: true, rel: null, md: '乙頁面 的內容', oldMd: '', tags: [], summary: '', digest: '', reminders: [], group }], pageIds: [], cur: 0, level: 1, custom: '' };
       view = { type: 'preview' };
       render();
     });
     await notebook.waitForTimeout(500);
-    await shot(notebook, 'notes-preview-many.png');
-    await notebook.click('text=這個先不存');
-    await notebook.locator('.dialog button[type=submit]').click();
-    await notebook.waitForTimeout(400);
-    const left = await notebook.evaluate(() => [P.results.map((r) => r.title).join(), P.pageIds.join()]);
-    if (left[0] !== '乙頁面' || left[1] !== 'p2') problems.push('「這個先不存」之後剩下的頁面或隨手記不對：' + JSON.stringify(left));
-    // 改歸到別的頁面要請 AI 重新整理：先問，取消就什麼都不做。
-    await notebook.evaluate(() => { retarget('VPN 連線'); });
-    await notebook.waitForSelector('.dialog', { timeout: 5000 }).catch(() => problems.push('改歸到現有頁面前應該先問要不要請 AI 重新整理'));
-    await shot(notebook, 'notes-retarget-ask.png');
-    await notebook.keyboard.press('Escape');
-    await notebook.waitForTimeout(300);
-    if (await notebook.locator('#workStat').count() || (await notebook.evaluate(() => P.results[0].title)) !== '乙頁面') problems.push('取消改歸類後不應該開始整理，也不應該改到歸類');
+    const before = fs.readFileSync(path.join(info.notes, 'notes', 'IT', 'VPN 連線.md'), 'utf8');
+    await notebook.evaluate(() => retarget('VPN 連線'));
+    await notebook.waitForTimeout(700);
+    if (await notebook.locator('.dialog').count() || await notebook.locator('#workStat').count()) problems.push('改成接在現有頁面不應該再問、也不應該請 AI 整理');
+    const onto = await notebook.evaluate(() => ({ isNew: P.results[0].isNew, rel: P.results[0].rel, md: P.results[0].md, band: document.querySelector('.band').innerText }));
+    if (onto.isNew || !onto.rel || !onto.md.endsWith('## 乙頁面\n\n乙頁面 的內容') || !onto.md.includes('現象') || !onto.band.includes('接在這個頁面的最後')) problems.push('接在現有頁面的結果不對：' + JSON.stringify(onto).slice(0, 300));
+    await shot(notebook, 'notes-append.png');
+    if (fs.readFileSync(path.join(info.notes, 'notes', 'IT', 'VPN 連線.md'), 'utf8') !== before) problems.push('還沒按存檔，現有頁面就被改了');
+    await notebook.evaluate(() => retarget('丙頁面', '會議'));
+    await notebook.waitForTimeout(700);
+    const back = await notebook.evaluate(() => [P.results[0].isNew, P.results[0].title, P.results[0].category, P.results[0].md].join('|'));
+    if (back !== 'true|丙頁面|會議|乙頁面 的內容') problems.push('從現有頁面改回新頁面後不對：' + back);
     // 另存時主題用選的。
-    await notebook.evaluate(() => { P.results[0].isNew = false; P.results[0].rel = null; render(); });
+    await notebook.evaluate(() => { Object.assign(P.results[0], { isNew: false, rel: null, refine: true }); render(); });
     await notebook.click('text=另存成新頁面');
     await notebook.waitForSelector('.dialog .select', { timeout: 5000 }).catch(() => problems.push('另存時主題應該用選的'));
     await notebook.locator('.dialog .select').click();
@@ -271,7 +269,7 @@ const ROOT = path.join(__dirname, '..', '..');
     await notebook.waitForTimeout(200);
     await shot(notebook, 'notes-pick-target.png');
     const targets = await notebook.locator('.menu').innerText().catch(() => '');
-    for (const expected of ['讓 AI 決定', '主題「IT」', 'VPN 連線', '週會']) if (!targets.includes(expected)) problems.push(`指定歸類的清單少了「${expected}」`);
+    for (const expected of ['整理完再決定', '主題「IT」', 'VPN 連線', '週會']) if (!targets.includes(expected)) problems.push(`指定歸類的清單少了「${expected}」`);
     await notebook.keyboard.press('Escape');
     await notebook.keyboard.press('Escape');
     await notebook.waitForTimeout(300);

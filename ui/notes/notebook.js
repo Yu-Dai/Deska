@@ -418,7 +418,7 @@ function renderPending() {
     el('div', { class: 'card pend-card' },
       el('div', { class: 'card-head' }, pager, pick, el('span', { class: 'grow' }),
         el('button', { class: 'btn btn-sm', textContent: '不整理，直接歸檔', 'data-tip': '原樣存成筆記本裡的頁面，不經過 AI', onclick: () => fileAsIs(p) }),
-        el('button', { class: 'btn btn-sm', textContent: '整理到指定的地方', 'data-tip': '先選好要放進哪個主題或哪個頁面，再請 AI 整理', onclick: () => startOrganize({ scope: 'page', pageId: p.id, pick: true }) }),
+        el('button', { class: 'btn btn-sm', textContent: '整理到指定的地方', 'data-tip': '先選好要放進哪個主題或接在哪個頁面，整理完就直接在那裡', onclick: () => startOrganize({ scope: 'page', pageId: p.id, pick: true }) }),
         el('button', { class: 'btn btn-sm', textContent: '只整理這一頁', onclick: () => startOrganize({ scope: 'page', pageId: p.id }) })),
       renderNoteMd(p.md, lib.dataDir)));
   frame({
@@ -426,9 +426,9 @@ function renderPending() {
     meta: picked.length ? `${list.length} 頁，已勾選 ${picked.length} 頁` : `${list.length} 頁`,
     actions: picked.length
       ? [el('button', { class: 'btn btn-sm', textContent: '取消勾選', onclick: () => { pendingPicked.clear(); render(); } }),
-        el('button', { class: 'btn', textContent: `整理全部（${list.length} 頁）`, onclick: () => startOrganize({ scope: 'all' }) }),
-        el('button', { class: 'btn btn-primary', textContent: `整理勾選的 ${picked.length} 頁`, onclick: () => startOrganize({ scope: 'picked', pageIds: picked.map((x) => x.id) }) })]
-      : [el('button', { class: 'btn btn-primary', textContent: `整理全部（${list.length} 頁）`, onclick: () => startOrganize({ scope: 'all' }) })],
+        el('button', { class: 'btn', textContent: `整理全部（${list.length} 頁）`, 'data-tip': TOGETHER, onclick: () => startOrganize({ scope: 'all' }) }),
+        el('button', { class: 'btn btn-primary', textContent: `整理勾選的 ${picked.length} 頁`, 'data-tip': picked.length > 1 ? TOGETHER : '', onclick: () => startOrganize({ scope: 'picked', pageIds: picked.map((x) => x.id) }) })]
+      : [el('button', { class: 'btn btn-primary', textContent: `整理全部（${list.length} 頁）`, 'data-tip': list.length > 1 ? TOGETHER : '', onclick: () => startOrganize({ scope: 'all' }) })],
     body: box,
   });
 }
@@ -510,6 +510,8 @@ function occupied() {
   return busy || !!ready;
 }
 
+const TOGETHER = '一起整理的幾頁會合成一份，存成同一個頁面。要分開放就一頁一頁整理';
+
 // 不整理，直接歸檔：這一頁隨手記原樣存成筆記本裡的頁面，不經過 AI。名稱和現有頁面一樣就附在那一頁的最後。
 const firstLine = (md) => (md.split('\n').map((line) => line.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/^[\s#>*\-+\d.[\]x]+/i, '').replace(/[*_`~]/g, '').trim()).find(Boolean) || '').slice(0, 30);
 async function fileAsIs(page) {
@@ -537,17 +539,17 @@ async function fileAsIs(page) {
   }
 }
 
-// 開始前先指定要歸到哪裡：省掉整理完才改歸類、又要等一次
+// 開始前先指定要放到哪裡：整理完直接就在對的地方，不用再選一次
 async function pickTarget() {
   const v = await showDialog({
     title: '整理到哪裡',
-    message: '指定主題時，要併入這個主題的哪個頁面、或另開新頁面由 AI 決定。指定頁面時，內容全部併進那一頁。',
-    fields: [{ name: 'to', label: '歸到', value: '', choices: [
-      { value: '', label: '讓 AI 決定' },
+    message: '選主題：整理成新頁面，放在這個主題。選頁面：整理好的內容接在那一頁的最後。',
+    fields: [{ name: 'to', label: '放到', value: '', choices: [
+      { value: '', label: '整理完再決定' },
       ...(lib.notes.length ? [{ separator: true }] : []),
-      ...categories().map((c) => ({ value: 'c:' + c, label: `主題「${c}」`, hint: '頁面由 AI 決定' })),
+      ...categories().map((c) => ({ value: 'c:' + c, label: `主題「${c}」`, hint: '存成新頁面' })),
       ...(lib.notes.length ? [{ separator: true }] : []),
-      ...lib.notes.map((n) => ({ value: 'p:' + n.title, label: n.title, hint: `併入這個頁面・${n.category}` })),
+      ...lib.notes.map((n) => ({ value: 'p:' + n.title, label: n.title, hint: `接在這個頁面的最後・${n.category}` })),
     ] }],
     confirmText: '開始整理',
   });
@@ -585,7 +587,7 @@ async function startOrganize({ scope, pageId, pick, pageIds: chosen }) {
 function stash() {
   if (pv && P) P.results[P.cur].edited = pv.getMarkdown();
 }
-// 重新產生一份整理結果：隨手記整理出來的用原本那一組內容再併一次；「AI 重新整理」的就再整理一次那份筆記
+// 重新產生一份整理結果：隨手記整理出來的用原本那一組內容再整理一次，放回同一個地方；「AI 重新整理」的就再整理一次那份筆記
 const again = (r, options, group) => (r.refine ? api.refine(r.srcRel || r.rel, options) : api.remerge(group || { ...r.group, reminders: r.reminders || [] }, options));
 const anyDirty = () => P.results.some((r) => r.dirty);
 const confirmRedo = () => !anyDirty() || showDialog({ title: '重新整理會蓋掉你的修改', message: '你在預覽裡改過的文字會被新的整理結果取代。', confirmText: '重新整理', danger: true });
@@ -615,33 +617,27 @@ function setTopic(category) {
 }
 
 async function retarget(title, category) {
+  // 換個地方放不用再請 AI 整理：新頁面改名直接改；換到現有頁面就把整理好的內容接在那一頁最後。
   const r = P.results[P.cur];
   if (sameTitle(title, r.title)) return r.isNew ? setTopic(category) : undefined;
-  const taken = lib.notes.some((n) => sameTitle(n.title, title)) || P.results.some((x, i) => i !== P.cur && sameTitle(x.title, title));
-  if (r.isNew && !r.saveAs && !taken) {
-    // 本來就是新頁面，只是換個名稱：內容和已經改過的地方都留著，不用再請 AI 整理
-    stash();
+  const existing = lib.notes.some((n) => sameTitle(n.title, title));
+  stash();
+  if (r.isNew && !existing) {
     r.title = title;
     r.category = category || r.category;
     r.group = { ...r.group, title, category: r.category };
     return render();
   }
-  // 其他情況都要請 AI 再整理一次：先問，免得只是選來看看就開始跑
-  const into = lib.notes.some((n) => sameTitle(n.title, title)) || P.results.some((x, i) => i !== P.cur && sameTitle(x.title, title));
-  const ok = await showDialog({ title: `改歸到「${title}」？`, confirmText: '請 AI 重新整理',
-    message: (into ? '要請 AI 把這次的內容併進這個頁面，需要等一下。' : '要請 AI 只用這次的內容重新整理成新頁面，需要等一下。') + (anyDirty() ? '你在預覽裡改過的文字會被新的整理結果取代。' : '') });
-  if (!ok) return render();
-  const other = P.results.findIndex((x, i) => i !== P.cur && sameTitle(x.title, title));
-  if (other >= 0) {
-    // 這次整理裡已經有同一個主題：兩份合成一份
-    const o = P.results[other];
-    const group = { ...o.group, items: [...o.group.items, ...r.group.items], images: [...o.group.images, ...r.group.images],
-      reminders: [...(o.reminders || []), ...(r.reminders || [])], originals: { ...o.group.originals, ...r.group.originals } };
-    P.results.splice(P.cur, 1);
-    P.cur = other > P.cur ? other - 1 : other;
-    return redo(P.cur, group);
+  // 接在現有頁面時，預覽裡是「那一頁原本的內容＋這次的內容」，改過的字沒辦法帶到另一個地方
+  if (!r.isNew && r.dirty && !(await showDialog({ title: '換地方會蓋掉你的修改', message: '你在預覽裡改過的文字不會帶過去。', confirmText: '換地方', danger: true }))) return render();
+  try {
+    const group = { ...r.group, body: r.isNew ? (r.edited ?? r.md) : r.group.body, into: existing ? title : '', reminders: r.reminders || [],
+      ...(existing ? {} : { title, category: category || (r.isNew ? r.category : r.group.category) }) };
+    P.results[P.cur] = await api.place(group);
+  } catch (e) {
+    fail(e);
   }
-  redo(P.cur, { ...r.group, title, category: category || r.group.category, reminders: r.reminders || [] });
+  render();
 }
 
 async function changeLevel(level) {
@@ -668,19 +664,6 @@ async function changeLevel(level) {
   }
 }
 
-// 好幾個頁面裡只有這一個不要：拿掉它，它用到的隨手記留在待整理，其他的照常存檔
-async function dropCurrent() {
-  const r = P.results[P.cur];
-  if (!(await showDialog({ title: `「${r.title}」先不存？`, message: '這個頁面不會存檔，它用到的隨手記會留在「待整理的隨手記」，之後可以再整理。其他頁面照常存檔。', confirmText: '這個先不存' }))) return;
-  stash();
-  const used = new Set(r.group.items.map((item) => item.page));
-  for (const page of lib.pages) if ((page.images || []).some((name) => r.group.images.includes(name))) used.add(page.id);
-  P.pageIds = P.pageIds.filter((id) => !used.has(id));
-  P.results.splice(P.cur, 1);
-  P.cur = Math.min(P.cur, P.results.length - 1);
-  render();
-}
-
 // 另存：整理結果存成獨立的新頁面，原本的頁面不動
 async function saveAsNew() {
   const r = P.results[P.cur];
@@ -702,14 +685,14 @@ function renderPreview() {
   const many = P.results.length > 1;
 
   const topic = createSelect({
-    label: '歸到哪個頁面',
+    label: '放到哪個頁面',
     value: r.title,
     options: () => [
       ...(lib.notes.some((n) => sameTitle(n.title, r.title)) ? [] : [{ value: r.title, label: r.title, hint: r.saveAs ? '另存的新頁面' : '新頁面' }]),
-      ...lib.notes.map((n) => ({ value: n.title, label: n.title, hint: n.category })),
+      ...lib.notes.map((n) => ({ value: n.title, label: n.title, hint: `接在最後・${n.category}` })),
       { separator: true },
       { value: '', label: '建立新頁面', action: async () => {
-        const v = await showDialog({ title: '建立新頁面', message: r.isNew ? '' : '只會放這次整理的新內容，需要請 AI 再整理一次。', fields: [{ name: 'title', label: '頁面名稱', value: r.isNew ? r.title : '' }, topicField(r.category)], confirmText: '歸到這個新頁面' });
+        const v = await showDialog({ title: '建立新頁面', message: r.isNew ? '' : '只放這次整理的內容，原本選的頁面不動。', fields: [{ name: 'title', label: '頁面名稱', value: r.isNew ? r.title : '' }, topicField(r.category)], confirmText: '存成這個新頁面' });
         if (v && v.title) retarget(v.title, v.category);
       } },
     ],
@@ -750,22 +733,21 @@ function renderPreview() {
     } })));
     band.append(tabs);
   }
-  band.append(...[...(r.refine ? [el('span', { class: 'lbl', textContent: r.title })] : [el('span', { class: 'lbl', textContent: '歸到頁面' }), topic.el]),
-    el('span', { class: 'badge' + (r.isNew ? ' is-new' : ''), textContent: r.saveAs ? '另存成新頁面' : r.refine ? '重新整理整個頁面' : r.isNew ? '新頁面' : '併入現有頁面' }),
+  band.append(...[...(r.refine ? [el('span', { class: 'lbl', textContent: r.title })] : [el('span', { class: 'lbl', textContent: '放到頁面' }), topic.el]),
+    el('span', { class: 'badge' + (r.isNew ? ' is-new' : ''), textContent: r.saveAs ? '另存成新頁面' : r.refine ? '重新整理整個頁面' : r.isNew ? '新頁面' : '接在這個頁面的最後' }),
     ...(r.isNew ? [el('span', { class: 'lbl', textContent: '主題' }), home] : [home]),
     // 提醒區塊在筆記下方，這裡放一個捷徑，免得沒看到
     r.reminders?.length ? el('button', { class: 'btn btn-sm', html: icon('bell'), onclick: () => document.querySelector('.rem-box')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }, `找到 ${r.reminders.length} 筆提醒，存檔前請確認`) : null,
     el('span', { class: 'grow' }), el('span', { class: 'lbl', textContent: '整理方式' }), level.el].filter(Boolean)); // append 會把 null 印成字，先濾掉
 
   const host = el('div');
-  const msg = r.saveAs ? '會存成獨立的新頁面，原本的頁面不動。可以直接點進去修改。' : r.isNew ? '這是新頁面，內容全部是這次整理出來的。可以直接點進去修改。'
-    : r.refine ? '這是 AI 重新整理後的樣子，左邊有綠線的是改過的段落。存檔前可以直接修改；不滿意就取消，原本的頁面不會變。' : '左邊有綠線的是這次新增或改過的段落。可以直接點進去修改。';
+  const msg = r.saveAs ? '會存成獨立的新頁面，原本的頁面不動。可以直接點進去修改。' : r.isNew ? '這是新頁面：上方可以改名稱、選主題，或改成接在現有的頁面。內容可以直接點進去修改。'
+    : r.refine ? '這是 AI 重新整理後的樣子，左邊有綠線的是改過的段落。存檔前可以直接修改；不滿意就取消，原本的頁面不會變。' : '這次的內容接在這個頁面的最後，左邊有綠線的就是。要和原本的內容融合，存檔後可以請筆記助理處理。';
   frame({
     title: '整理結果',
     meta: many ? `${P.results.length} 個頁面` : '',
     band,
-    notice: !r.fallback ? '' : r.refine ? 'AI 整理後的內容比原本少了很多，可能漏掉東西，所以沒有採用。下面是原本的內容，可以換一種整理方式再試。'
-      : 'AI 合併時漏了這個頁面原本的內容，所以沒有採用它的版本。原本的內容保持不變，新內容以原文附在最後，你可以自己調整位置。',
+    notice: r.fallback ? 'AI 整理後的內容比原本少了很多，可能漏掉東西，所以沒有採用。下面是原本的內容，可以換一種整理方式再試。' : '',
     body: el('div', {}, el('div', { class: 'sheet' }, el('div', { class: 'note' }, el('h1', { textContent: r.title })), host), reminderBox(r)),
     foot: el('div', { class: 'footbar' }, el('span', { class: 'msg', textContent: msg }), addAfterToggle(),
       el('button', { class: 'btn', textContent: '取消，先不整理', onclick: () => {
@@ -773,8 +755,7 @@ function renderPreview() {
         P = null;
         render();
       } }),
-      many && !r.refine ? el('button', { class: 'btn', textContent: '這個先不存', 'data-tip': '只丟掉這一個，其他的照常存檔', onclick: dropCurrent }) : null,
-      r.isNew ? null : el('button', { class: 'btn', textContent: '另存成新頁面', onclick: saveAsNew }),
+      !r.refine ? null : el('button', { class: 'btn', textContent: '另存成新頁面', onclick: saveAsNew }),
       el('button', { class: 'btn btn-primary', textContent: many ? `全部存檔（${P.results.length} 個頁面）` : '存檔', onclick: () => commit().catch(fail) })),
   });
   const at = drawn;

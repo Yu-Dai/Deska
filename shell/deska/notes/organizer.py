@@ -1,10 +1,12 @@
 """AI 整理流程。
 
-兩階段，讓中小型模型也穩定：
-  1. 分派（route）：隨手記的內容各自歸到哪個主題，一頁可以拆成多個主題；順便找出有明確日期的日程與待辦（提醒）。輸出 JSON。
-  2. 合併（merge）：逐主題把新內容併入現有筆記。輸出 Markdown。
+整理只看這一次的隨手記，不看筆記本裡現有的頁面，所以花的時間只跟這次寫了多少有關：
+  - 內文（_ask）：把隨手記整理成筆記內文。輸出 Markdown。
+  - 名稱與提醒（describe）：替這份筆記取名稱、寫一句摘要，找出有明確日期的日程與待辦。輸出 JSON。
+  兩個請求同時送出。
+放到哪裡（place）不經過模型：存成新頁面，或原樣接在使用者選的現有頁面最後。要和舊內容融合、搬動、重新分類，是筆記助理的事。
 另外有重新整理（refine）：把一份已經存檔的筆記交給模型再整理一次。
-模型不一定可靠，所以程式端另外把關：原文不可漏、圖片不可漏、舊筆記不可縮水。
+模型不一定可靠，所以程式端另外把關：圖片不可漏、重新整理時舊筆記不可縮水。
 提醒只是建議：模型列出來的要等使用者在預覽時確認才會加入，這裡不寫入任何東西。
 
 筆記與隨手記都是 Markdown。送給模型之前，圖片的寫法 ![…](…) 會先換成一行 [圖片: 檔名]（模型照抄這種記號比較不會出錯），
@@ -17,6 +19,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from typing import Any, Callable
 
@@ -26,14 +29,10 @@ from .modelclient import ModelError
 from ..settings import NOTE_LEVEL_CUSTOM as LEVEL_CUSTOM, NOTE_LEVEL_DEFAULT as LEVEL_DEFAULT, ModelSettings as Settings
 from .store import DUE_FORMAT, IMAGE_MARK, IMAGE_MD, Store, date_str, image_md, md_to_text
 
-# 現有筆記超過這個字數就不讓模型重寫，只附加新段落。有填 context length 或 max output tokens 時會再依它們縮小。
-REWRITE_LIMIT_CHARS = 8000
-REWRITE_CONTEXT_SHARE = 0.3  # 現有筆記最多佔 context length 的比例（一個字約當一個 token 估算）
-REWRITE_OUTPUT_SHARE = 0.6  # 合併後整份筆記要從輸出吐回來，最多佔 max output tokens 的比例
-SHRINK_RATIO = 0.7  # 合併結果比舊筆記短這麼多，就當成模型漏了內容
+SHRINK_RATIO = 0.7  # 重新整理的結果比原本短這麼多，就當成模型漏了內容
 MAX_IMAGES_PER_REQUEST = 12
 MAX_TAGS_PER_GROUP = 6
-MAX_TAGS_PER_NOTE = 8
+UNFILED = "未分類"  # 使用者還沒選主題的新頁面先放這裡
 FALLBACK_TITLE_CHARS = 24
 ERROR_PREVIEW_CHARS = 160
 DEFAULT_REMINDER_TIME = "09:00"  # 原文只有日期、沒寫時間時用這個時間提醒
@@ -49,27 +48,22 @@ LEVEL_RULES = {
     4: "【整理程度：可自行補充】可以濃縮改寫（所有事實必須保留），另外可以補充你確定的相關背景或說明。你補充的內容必須全部放在「> **AI 補充**」開頭的引用區塊裡，不可混進其他段落。",
 }
 
-ROUTE_SYSTEM = """你是筆記歸檔助手。使用者工作時在便利貼上隨手記東西，你要判斷每一頁的內容該歸到哪個「主題筆記」。
+DESCRIBE_SYSTEM = """使用者工作時在便利貼上隨手記東西。你要替這些內容取一個筆記頁面的名稱，並找出裡面有明確日期的日程與待辦。
 
 規則：
-1. 優先歸入「現有主題」：existing 填那個主題的編號（數字），title 與 category 可以留空，不要抄它的名稱。確實無關才建立新主題：existing 填 null，title 與 category 自己取。
-2. 主題是一個專案、系統、工具、議題或會議系列。不要用日期當主題。
-3. 一頁通常是一個主題。只有當一頁明顯寫了互不相干的事，才把它拆到不同主題。
-4. 不同頁寫的是同一件事，就歸到同一個主題。
-5. text 必須是從原文逐字複製的片段，不可改寫。每一頁的每一行都要出現在某個主題裡。
-6. category 盡量沿用現有分類，分類數量保持精簡。
-7. summary 是這份主題筆記在講什麼的一句話；digest 是這次新增了什麼的一句話。只描述事實。
-8. 原文裡單獨一行的 [圖片: 檔名] 代表那個位置有一張圖片。複製原文時連這一行一起複製，圖片要跟著它旁邊的文字歸到同一個主題；images 列出這個主題用到的圖片檔名。
-9. reminders 列出原文裡「有明確日期」的日程、會議、截止日與待辦：
+1. title 是這份筆記的名稱：它在講的專案、系統、工具、議題或會議，簡短具體。不要用日期當名稱。
+2. summary 用一句話寫這份筆記在講什麼。只描述事實。
+3. tags 是幾個關鍵詞，沒有就給空陣列。
+4. reminders 列出原文裡「有明確日期」的日程、會議、截止日與待辦：
    - date 寫成 YYYY-MM-DD。「明天」「下週三」「月底」這類相對日期，依該頁的記錄日期換算。
    - time 是 24 小時制的 HH:MM；原文沒寫幾點就填空字串，不要自己猜。
    - title 用一句話寫要做什麼或是什麼事；text 是對應的原文片段。
    - 沒有明確日期的事（例如「有空再看」「之後要問」「盡快」）不要列。已經發生過的事不要列。
    - 沒有就給空陣列。不確定就不要列。
-10. 使用繁體中文。
+5. 使用繁體中文，專有名詞維持原樣。
 
 只輸出 JSON，不要任何其他文字：
-{"groups":[{"existing":現有主題的編號或 null,"title":"主題名稱","category":"分類","tags":["標籤"],"summary":"…","digest":"…","items":[{"page":"頁面 id","text":"原文片段"}],"images":["圖片檔名"],"reminders":[{"title":"要做的事","date":"YYYY-MM-DD","time":"HH:MM","text":"原文片段"}]}]}"""
+{"title":"頁面名稱","summary":"…","tags":["標籤"],"reminders":[{"title":"要做的事","date":"YYYY-MM-DD","time":"HH:MM 或空字串","text":"原文片段"}]}"""
 
 MERGE_SYSTEM = """你是筆記整理員，負責把使用者的隨手記整理成筆記。你不是顧問，不要給建議。
 
@@ -198,29 +192,10 @@ def parse_reminders(raw: Any, now: datetime | None = None) -> list[dict[str, Any
     return list(unique.values())[:MAX_REMINDERS_PER_GROUP]
 
 
-def rewrite_limit(settings: Settings) -> int:
-    """現有筆記多長以內才交給模型重寫整份。"""
-    limit = REWRITE_LIMIT_CHARS
-    if settings.context_length:
-        limit = min(limit, int(settings.context_length * REWRITE_CONTEXT_SHARE))
-    if settings.max_output_tokens:
-        limit = min(limit, int(settings.max_output_tokens * REWRITE_OUTPUT_SHARE))
-    return limit
-
-
-def _fold(groups: list[dict[str, Any]], title: str, category: str) -> dict[str, Any]:
-    """好幾組併成一組：使用者指定全部歸到同一頁時用。"""
-    return {
-        "title": title,
-        "category": category,
-        "tags": list(dict.fromkeys(tag for group in groups for tag in group["tags"]))[:MAX_TAGS_PER_GROUP],
-        "summary": next((group["summary"] for group in groups if group["summary"]), ""),
-        "digest": "；".join(dict.fromkeys(group["digest"] for group in groups if group["digest"])),
-        "items": [item for group in groups for item in group["items"]],
-        "images": list(dict.fromkeys(name for group in groups for name in group["images"])),
-        "reminders": [item for group in groups for item in group["reminders"]],
-        "originals": {name: mark for group in groups for name, mark in (group.get("originals") or {}).items()},
-    }
+def _section(body: str, title: str) -> str:
+    """接到現有頁面最後的那一段。開頭不是小節標題就補一個，免得新內容看起來屬於那一頁原本的最後一節。"""
+    body = body.strip()
+    return body if body.startswith("## ") else f"## {title}\n\n{body}"
 
 
 class Organizer:
@@ -247,100 +222,18 @@ class Organizer:
             extra["cancel"] = self.cancel
         return self._chat(self.settings, [{"role": "system", "content": system}, {"role": "user", "content": content}], **extra)
 
-    def route(self, pages: list[dict[str, Any]], notes: list[dict[str, Any]], wish: str = "") -> list[dict[str, Any]]:
-        """頁面 → 主題群組（每個群組帶著要併入的原文與圖片）。"""
-        # 現有主題用編號讓模型選，不讓它抄名稱：名稱裡有括號或符號時，抄錯一個字就會被當成新主題。
-        existing = "\n".join(f"{number}. 分類「{note['category']}」的主題「{note['title']}」：{note['summary']}"
-                             for number, note in enumerate(notes, 1)) or "（目前沒有任何主題）"
-        blocks = []
-        texts: dict[str, str] = {}
-        originals: dict[str, str] = {}
-        for page in pages:
-            texts[page["id"]], found = to_markers(page["md"])
-            originals = {**found, **originals}
-            block = f"[頁面 id: {page['id']}]（記錄日期：{_day_label(_local_date(page.get('updated')))}）\n{texts[page['id']].strip()}"
-            if page["images"]:
-                block += f"\n這一頁的圖片檔名：{'、'.join(page['images'])}"
-            blocks.append(block)
-        all_images = [name for page in pages for name in page["images"]]
-        task = f"今天是 {_day_label(date_str())}。\n\n# 現有主題\n{existing}\n\n# 便利貼頁面\n\n" + "\n\n=====\n\n".join(blocks)
-        if wish:
-            task += f"\n\n# 使用者的指定\n{wish}"
-        data = parse_json(self.chat(ROUTE_SYSTEM, task, all_images))
-
-        page_ids = {page["id"] for page in pages}
-        groups: list[dict[str, Any]] = []
-        used_images: set[str] = set()
-        for raw in data.get("groups") if isinstance(data.get("groups"), list) else []:
-            if not isinstance(raw, dict):
-                continue
-            items = []
-            for item in raw.get("items") if isinstance(raw.get("items"), list) else []:
-                if isinstance(item, dict) and str(item.get("page")) in page_ids and str(item.get("text") or "").strip():
-                    items.append({"page": str(item["page"]), "text": str(item["text"]).strip()})
-            # 圖片跟著原文裡的記號走；模型另外列在 images 的也算。
-            marked = [name for item in items for name in _IMAGE_MARK.findall(item["text"])]
-            images = [name for name in [*marked, *_strings(raw.get("images"))] if name in all_images and name not in used_images]
-            images = list(dict.fromkeys(images))
-            if not items and not images:
-                continue
-            number = raw.get("existing")
-            if isinstance(number, str) and number.strip().isdigit():
-                number = int(number)
-            if isinstance(number, bool) or not isinstance(number, int):
-                number = None
-            if number is not None and not 1 <= number <= len(notes):
-                raise ModelError(f"AI 把內容歸到編號 {number} 的主題，但現有的主題只有 {len(notes)} 個。請再試一次。")
-            home = notes[number - 1] if number is not None else None
-            title = home["title"] if home else str(raw.get("title") or "").strip()
-            if not title:
-                continue
-            used_images.update(images)
-            groups.append({
-                "title": title,
-                "category": home["category"] if home else str(raw.get("category") or "未分類").strip(),
-                "tags": _strings(raw.get("tags"))[:MAX_TAGS_PER_GROUP],
-                "summary": str(raw.get("summary") or "").strip(),
-                "digest": str(raw.get("digest") or "").strip(),
-                "items": items,
-                "images": images,
-                "reminders": parse_reminders(raw.get("reminders")),
-            })
-
-        # 保險：每一頁的每一行、每一張圖都必須被分派到。漏掉的補進該頁所屬的主題。
-        for page in pages:
-            mine = [group for group in groups
-                    if any(item["page"] == page["id"] for item in group["items"]) or any(name in page["images"] for name in group["images"])]
-            covered = _norm("".join(item["text"] for group in mine for item in group["items"] if item["page"] == page["id"]))
-            text = texts[page["id"]]
-            lost_lines = [line for line in re.split(r"\r?\n", text) if _norm(line) and _norm(line) not in covered]
-            lost_images = [name for name in page["images"] if name not in used_images]
-            if not lost_lines and not lost_images:
-                continue
-            if mine:
-                home = mine[0]
-            else:
-                first_line = md_to_text(_IMAGE_MARK.sub("", text).strip().split("\n")[0])
-                home = {"title": (first_line or "未命名")[:FALLBACK_TITLE_CHARS], "category": "未分類", "tags": [], "summary": "", "digest": "", "items": [], "images": [], "reminders": []}
-                groups.append(home)
-            if lost_lines:
-                home["items"].append({"page": page["id"], "text": "\n".join(lost_lines)})
-            home["images"].extend(lost_images)
-            used_images.update(lost_images)
-
-        # 同名主題合併成一組
-        merged: list[dict[str, Any]] = []
-        for group in groups:
-            same = next((item for item in merged if item["title"].lower() == group["title"].lower()), None)
-            if same:
-                same["items"].extend(group["items"])
-                same["images"].extend(group["images"])
-                same["reminders"].extend(group["reminders"])
-            else:
-                merged.append(group)
-        for group in merged:
-            group["originals"] = {name: originals[name] for name in group["images"] if name in originals}
-        return merged
+    def describe(self, pages: list[dict[str, Any]], texts: dict[str, str]) -> dict[str, Any]:
+        """替這次的內容取頁面名稱、寫摘要，並找出要提醒的日程。只看這次的隨手記。"""
+        blocks = [f"（記錄日期：{_day_label(_local_date(page.get('updated')))}）\n{_IMAGE_MARK.sub('', texts[page['id']]).strip()}" for page in pages]
+        task = f"今天是 {_day_label(date_str())}。\n\n# 隨手記\n\n" + "\n\n=====\n\n".join(blocks)
+        data = parse_json(self.chat(DESCRIBE_SYSTEM, task))
+        first_line = md_to_text(_IMAGE_MARK.sub("", "\n".join(texts.values())).strip().split("\n")[0])
+        return {
+            "title": str(data.get("title") or "").strip() or (first_line or "未命名")[:FALLBACK_TITLE_CHARS],
+            "summary": str(data.get("summary") or "").strip(),
+            "tags": _strings(data.get("tags"))[:MAX_TAGS_PER_GROUP],
+            "reminders": parse_reminders(data.get("reminders")),
+        }
 
     def _ask(self, rule_level: int, custom: str, task: str, images: list[str]) -> str:
         """問模型並把回覆整理成乾淨的 Markdown 內文（圖片還是記號）。"""
@@ -350,66 +243,43 @@ class Organizer:
             out = html_to_markdown(out)  # 模型沒照規定、回了 HTML
         return _H1.sub("", out.strip() + "\n", count=1).strip()
 
+    def _free_title(self, title: str) -> str:
+        """新頁面的名稱不能和現有頁面一樣：一樣的話存檔時會蓋到那一頁。"""
+        candidate, number = title, 2
+        while self.store.find_note(candidate):
+            candidate = f"{title}（{number}）"
+            number += 1
+        return candidate
+
+    def write(self, group: dict[str, Any], level: int = LEVEL_DEFAULT, custom: str = "") -> str:
+        """請模型把這一組隨手記整理成筆記內文（圖片已換回原本的寫法）。"""
+        images = list(group["images"])
+        task = f"把下面的隨手記整理成筆記內文。\n\n# 隨手記\n{group['source']}"
+        out = self._ask(level, custom, task, images)
+        if not md_to_text(out) and not any(_has_image(out, name) for name in images):
+            raise ModelError("AI 沒有回傳整理後的內容。請再試一次。")
+        # 模型自己編的圖片先拿掉並收尾，再補上它漏掉的：順序反過來的話，中間會多出空行
+        lost = [IMAGE_MARK.format(name) for name in images if not _has_image(out, name)]
+        kept = from_markers(out, group["originals"], set(images)).strip()
+        return "\n\n".join(part for part in [kept, from_markers("\n\n".join(lost), group["originals"], set(images))] if part)
+
+    def place(self, group: dict[str, Any], body: str) -> dict[str, Any]:
+        """整理好的內文要放到哪裡，回傳預覽用的結果（還沒寫入磁碟）。不經過模型。
+
+        group["into"] 是使用者選的現有頁面：內文原樣接在那一頁的最後。沒選就是存成新頁面。"""
+        home = self.store.find_note(group["into"]) if group.get("into") else None
+        base = {"digest": group["summary"], "fallback": False, "reminders": [dict(item) for item in group.get("reminders") or [] if isinstance(item, dict)],
+                "group": {**group, "body": body}}
+        if home:
+            old_md = self.store.read_note(home["rel"])["md"]
+            return {**base, "rel": home["rel"], "title": home["title"], "category": home["category"], "tags": home["tags"], "summary": home["summary"],
+                    "isNew": False, "md": f"{old_md.rstrip()}\n\n{_section(body, group['title'])}".strip(), "oldMd": old_md}
+        return {**base, "rel": None, "title": group["title"], "category": group["category"], "tags": group["tags"], "summary": group["summary"],
+                "isNew": True, "md": body, "oldMd": ""}
+
     def merge(self, group: dict[str, Any], level: int = LEVEL_DEFAULT, custom: str = "") -> dict[str, Any]:
-        """把一組新內容併入主題，回傳預覽用的結果（還沒寫入磁碟）。"""
-        found = self.store.find_note(group["title"])
-        old_md = self.store.read_note(found["rel"])["md"] if found else ""
-        old_text = md_to_text(old_md)
-        old_marked, old_originals = to_markers(old_md)
-        new_originals = group.get("originals") if isinstance(group.get("originals"), dict) else {}
-        originals = {**{str(k): str(v) for k, v in new_originals.items()}, **old_originals}
-        images = set(group["images"])
-        allowed = images | set(old_originals)
-
-        # 不屬於這一組的圖片記號拿掉（同一頁的圖可能被分到別的主題）
-        source = "\n\n".join(item["text"] for item in group["items"])
-        source = _IMAGE_MARK.sub(lambda mark: mark.group(0) if mark.group(1) in images else "", source).strip()
-        extra = [IMAGE_MARK.format(name) for name in group["images"] if not _has_image(source, name)]
-        append_only = len(old_text) > rewrite_limit(self.settings)
-
-        image_note = f"\n\n# 另外要放進筆記的圖片（原樣使用這些記號，各佔一行）\n" + "\n".join(extra) if extra else ""
-        title = group["title"]
-        if not old_text:
-            task = f"把下面的隨手記整理成主題「{title}」的筆記內文。\n\n# 隨手記\n{source}{image_note}"
-        elif append_only:
-            heads = "、".join(_H2.findall(old_md))
-            task = f"主題「{title}」已有筆記（小節：{heads}）。只把下面的新隨手記整理成要附加的內容，不要重複輸出舊筆記。\n\n# 新隨手記\n{source}{image_note}"
-        else:
-            task = (f"把「新隨手記」併入主題「{title}」的「現有筆記」，輸出合併後的完整筆記內文。現有筆記的內容必須全部保留、不要改寫；"
-                    f"新內容放進相關的小節，沒有相關小節才新增。整理程度的規定只適用於新隨手記。\n\n# 現有筆記\n{old_marked}\n\n# 新隨手記\n{source}{image_note}")
-
-        out = self._ask(level, custom, task, group["images"])
-        added = f"## {date_str()} 新增"
-        fallback = False
-        if not old_text:
-            md = out
-        elif append_only:
-            md = f"{old_marked}\n\n{added}\n\n{out}"
-        elif len(md_to_text(out)) < len(old_text) * SHRINK_RATIO or any(not _has_image(out, name) for name in old_originals):
-            # 模型合併時疑似漏掉舊內容：不採用，保留舊筆記並把新內容原文附加。
-            md = f"{old_marked}\n\n{added}\n\n{source}"
-            fallback = True
-        else:
-            md = out
-
-        lost = [IMAGE_MARK.format(name) for name in group["images"] if not _has_image(md, name)]
-        md = from_markers("\n\n".join([md, *lost]), originals, allowed).strip()
-
-        tags = list(dict.fromkeys([*(found["tags"] if found else []), *group["tags"]]))[:MAX_TAGS_PER_NOTE]
-        return {
-            "rel": found["rel"] if found else None,
-            "title": found["title"] if found else title,
-            "category": found["category"] if found else group["category"],
-            "tags": tags,
-            "summary": group["summary"] or (found["summary"] if found else ""),
-            "digest": group["digest"],
-            "isNew": not found,
-            "md": md,
-            "oldMd": old_md,
-            "fallback": fallback,
-            "reminders": [dict(item) for item in group.get("reminders") or [] if isinstance(item, dict)],
-            "group": group,
-        }
+        """換一種整理方式：同一組隨手記請模型再整理一次，放回使用者選的地方。"""
+        return self.place(group, self.write(group, level, custom))
 
     def refine(self, note: dict[str, Any], level: int = LEVEL_DEFAULT, custom: str = "") -> dict[str, Any]:
         """把一份已經存檔的筆記（store.read_note 的結果）重新整理一次，回傳預覽用的結果（還沒寫入磁碟）。"""
@@ -432,32 +302,36 @@ class Organizer:
 
     def run(self, pages: list[dict[str, Any]], level: int = LEVEL_DEFAULT, custom: str = "", on_progress: Progress | None = None,
             target: dict[str, str] | None = None) -> dict[str, Any]:
-        """target：使用者開始前就指定要歸到哪裡。title 是頁面（全部併進這一頁），category 是主題（頁面由模型決定）。
-        指定是事後強制的，不靠模型聽話：模型分錯的也會被放回指定的地方。"""
+        """把選的隨手記整理成一份。target 是使用者開始前就指定的去處：title 是頁面（接在那一頁最後；沒有這一頁就用這個名稱開新頁面），
+        category 是主題（新頁面放在這個主題）。沒指定就是「未分類」的新頁面，使用者在預覽時再決定。"""
         progress = on_progress or (lambda _payload: None)
         pages = [page for page in pages if page["md"].strip()]
         if not pages:
             raise ModelError("沒有可以整理的內容。先在隨手記寫點東西。")
-        progress({"message": f"正在看 {len(pages)} 頁隨手記該歸到哪裡"})
-        notes = self.store.list_notes()
+        progress({"message": f"正在整理 {len(pages)} 頁隨手記"})
+        texts: dict[str, str] = {}
+        originals: dict[str, str] = {}
+        for page in pages:
+            texts[page["id"]], found = to_markers(page["md"])
+            originals = {**found, **originals}
+        images = list(dict.fromkeys(name for page in pages for name in page["images"]))
+        source = "\n\n".join(text.strip() for text in texts.values())
+        extra = [IMAGE_MARK.format(name) for name in images if not _has_image(source, name)]
+        group: dict[str, Any] = {"source": "\n\n".join([source, *extra]), "images": images,
+                                 "originals": {name: originals[name] for name in images if name in originals}}
+        # 兩個請求互不相干，同時送：等的時間是比較久的那一個（內文），不是兩個加起來
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="deska-note-organize") as pool:
+            writing = pool.submit(self.write, group, level, custom)
+            describing = pool.submit(self.describe, pages, texts)
+            for done in as_completed([writing, describing]):
+                if done.exception() is not None:
+                    if self.cancel is not None:
+                        self.cancel.stop()   # 一個失敗了，另一個不用等它跑完
+                    raise done.exception()
+            body, about = writing.result(), describing.result()
         want_title = str((target or {}).get("title") or "").strip()
         want_category = str((target or {}).get("category") or "").strip()
-        wish = ""
-        if want_title:
-            home = self.store.find_note(want_title)
-            want_category = home["category"] if home else want_category
-            wish = f"所有內容都歸到同一個主題「{want_title}」，不要拆開。"
-        elif want_category:
-            notes = [note for note in notes if note["category"] == want_category]
-            wish = f"category 一律用「{want_category}」。只能歸入上面列出的現有主題，或建立新主題。"
-        groups = self.route(pages, notes, wish)
-        if want_title and groups:
-            groups = [_fold(groups, want_title, want_category or groups[0]["category"])]
-        elif want_category:
-            for group in groups:
-                group["category"] = want_category
-        results = []
-        for index, group in enumerate(groups, start=1):
-            progress({"message": f"正在整理 {index}/{len(groups)}：{group['title']}"})
-            results.append(self.merge(group, level, custom))
-        return {"results": results, "pageIds": [page["id"] for page in pages]}
+        home = self.store.find_note(want_title) if want_title else None
+        group.update(about, title=want_title if want_title and not home else self._free_title(about["title"]),
+                     category=want_category or UNFILED, into=home["title"] if home else "")
+        return {"results": [self.place(group, body)], "pageIds": [page["id"] for page in pages]}

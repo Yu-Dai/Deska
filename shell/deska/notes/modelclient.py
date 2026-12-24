@@ -75,25 +75,29 @@ class EmptyReply(Truncated):
 
 
 class Cancel:
-    """讓別的執行緒可以中止進行中的請求：關掉連線，正在等資料的那一邊會立刻醒來。"""
+    """讓別的執行緒可以中止進行中的請求：關掉連線，正在等資料的那一邊會立刻醒來。
+    同一次整理可以同時有好幾個請求（各在自己的執行緒），取消時全部中止。"""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._socket: socket.socket | None = None
+        self._sockets: dict[int, socket.socket] = {}   # 執行緒 → 它目前那個請求的 socket
         self.stopped = False
 
     def attach(self, connection: http.client.HTTPConnection | None) -> None:
         # 現在就把 socket 記下來：收到回應的標頭後，http.client 會放掉它對 socket 的參照，之後就拿不到了。
         with self._lock:
-            self._socket = connection.sock if connection is not None else None
+            if connection is not None and connection.sock is not None:
+                self._sockets[threading.get_ident()] = connection.sock
+            else:
+                self._sockets.pop(threading.get_ident(), None)
         if self.stopped and connection is not None:
             self.stop()
 
     def stop(self) -> None:
         with self._lock:
             self.stopped = True
-            sock = self._socket
-        if sock is not None:
+            sockets = list(self._sockets.values())
+        for sock in sockets:
             with contextlib.suppress(OSError):
                 sock.shutdown(socket.SHUT_RDWR)
 

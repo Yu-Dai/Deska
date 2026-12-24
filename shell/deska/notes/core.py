@@ -286,10 +286,15 @@ class NotesCore:
         level, custom = self._options(options)
 
         def work() -> dict[str, Any]:
-            self.broadcast(EVENT_PROGRESS, {"message": f"正在重新整理：{group.get('title', '')}"})
+            self.broadcast(EVENT_PROGRESS, {"message": "正在用新的方式重新整理"})
             return self._organizer().merge(group, level, custom)
 
         return self._guarded(work)
+
+    def place(self, group: dict[str, Any]) -> dict[str, Any]:
+        """整理好的內容換個地方放（換頁面、改成新頁面）。不經過模型，所以不用排隊等。"""
+        with self.lock:
+            return Organizer(self.store, self._get_settings().organize_model()).place(group, str(group.get("body") or ""))
 
     def refine(self, rel: str, options: Any) -> dict[str, Any]:
         level, custom = self._options(options)

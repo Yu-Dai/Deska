@@ -156,7 +156,7 @@ $('btnOrganize').addEventListener('click', async () => {
   showMenu($('btnOrganize'), [
     { label: '整理這一頁', disabled: !hasContent(page()), onPick: () => organize('page') },
     { label: '整理這一頁到指定的地方', hint: '先選主題或頁面', disabled: !hasContent(page()), onPick: () => organize('page', true) },
-    { label: `整理全部（${n} 頁）`, disabled: !n, onPick: () => organize('all') },
+    { label: `整理全部（${n} 頁）`, hint: n > 1 ? '合成一份，存成同一個頁面' : '', disabled: !n, onPick: () => organize('all') },
   ], { align: 'right' });
 });
 $('btnMore').addEventListener('click', () => {
