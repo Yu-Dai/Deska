@@ -18,13 +18,14 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from tomd import csv_conv, docx, mdutil, pdf, pptx, vision, xlsx  # noqa: E402
+from tomd import csv_conv, docx, mail, mdutil, pdf, pptx, vision, xlsx  # noqa: E402
 
 CONVERTERS = {
     ".xlsx": xlsx.convert, ".xlsm": xlsx.convert, ".csv": csv_conv.convert,
     ".docx": docx.convert, ".docm": docx.convert,
     ".pptx": pptx.convert, ".pptm": pptx.convert, ".ppsx": pptx.convert,
     ".pdf": pdf.convert,
+    ".msg": mail.convert, ".eml": mail.convert,
 }
 # 舊格式不直接處理：請使用者自己用 Office 開啟後另存成新格式
 LEGACY = {
@@ -115,7 +116,7 @@ def ask_mode(config, files):
 def check(config, config_path):
     """回報環境與設定狀態，讓使用者（或 AI）決定能用哪種模式。不會印出金鑰。"""
     print("Python：%s" % sys.version.split()[0])
-    print("xlsx、csv、docx、pptx：可用")
+    print("xlsx、csv、docx、pptx、msg、eml：可用")
     try:
         pdf._load_libs()
         print("pdf：可用")
@@ -139,7 +140,7 @@ def main():
             stream.reconfigure(errors="replace")
 
     parser = argparse.ArgumentParser(
-        description="把 xlsx、csv、docx、pptx、pdf 轉成給 LLM 閱讀的 Markdown")
+        description="把 xlsx、csv、docx、pptx、pdf 與信件（msg、eml）轉成給 LLM 閱讀的 Markdown")
     parser.add_argument("inputs", nargs="*", help="檔案或資料夾，可以給多個")
     parser.add_argument("-o", "--out", default="md_out", help="輸出資料夾（預設 md_out）")
     parser.add_argument("--mode", choices=("fast", "flash", "precise"),

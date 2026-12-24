@@ -71,7 +71,7 @@ export function loadKb(root, opts = {}) {
   for (const rel of rawFiles) {
     const ext = path.extname(rel).toLowerCase();
     if (CONVERT_FIRST_EXTENSIONS.includes(ext)) {
-      err('raw-ext', rel, `raw/ 只收文字檔，「${ext}」要先轉檔`, 'PDF、Office 檔請先轉成 .md，把 .md 與圖片資料夾一起放進 raw/');
+      err('raw-ext', rel, `raw/ 只收文字檔，「${ext}」要先轉檔`, 'PDF、Office 檔、信件（.msg、.eml）請先轉成 .md，把 .md 與圖片資料夾一起放進 raw/');
       continue;
     }
     const f = readTextFile(path.join(root, rel));

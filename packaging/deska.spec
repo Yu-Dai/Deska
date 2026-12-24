@@ -81,7 +81,10 @@ analysis = Analysis(
     hiddenimports=["pystray._win32", "webview.platforms.winforms", "webview.platforms.edgechromium",
                    "pdfplumber", "pypdfium2", "PIL", "csv", "zipfile", "xml.etree.ElementTree", "collections", "argparse",
                    "urllib.request", "base64", "decimal", "fractions", "datetime", "html", "posixpath", "tempfile",
-                   "concurrent.futures", "threading", "hashlib", "struct", "json", "statistics", "subprocess", "shutil"],
+                   "concurrent.futures", "threading", "hashlib", "struct", "json", "statistics", "subprocess", "shutil",
+                   # 信件（.msg、.eml）轉檔用到的
+                   "email", "email.policy", "email.parser", "email.utils", "email.message", "email.contentmanager",
+                   "email.headerregistry", "html.parser", "urllib.parse", "zlib"],
     excludes=["tkinter", "pytest"],
 )
 pyz = PYZ(analysis.pure)

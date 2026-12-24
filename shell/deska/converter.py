@@ -33,7 +33,7 @@ log = logging.getLogger(__name__)
 
 MODE_FAST = "fast"
 MODE_PRECISE = "precise"
-CONVERTIBLE = {".pdf", ".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".pptm", ".ppsx", ".csv"}
+CONVERTIBLE = {".pdf", ".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".pptm", ".ppsx", ".csv", ".msg", ".eml"}
 LEGACY = {".xls": ".xlsx", ".xlsb": ".xlsx", ".ppt": ".pptx", ".pps": ".pptx", ".doc": ".docx", ".rtf": ".docx"}
 # 與 llm-wiki 認得的圖片格式相同。文件引用到的圖片，kb ingest start 會搬到知識庫的 assets/。
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
@@ -143,7 +143,7 @@ def classify(path: Path, in_folder: bool = False) -> Item:
         return Item(path, "skip", "空檔案")
     if _is_text(path):
         return Item(path, "text")
-    return Item(path, "skip", "不是 UTF-8 文字檔，也不是可以轉檔的格式（PDF、docx、xlsx、pptx、csv）")
+    return Item(path, "skip", "不是 UTF-8 文字檔，也不是可以轉檔的格式（PDF、docx、xlsx、pptx、csv、信件 msg 與 eml）")
 
 
 def scan(inputs: list[str]) -> list[Item]:
@@ -391,11 +391,23 @@ def precise_ready(model: ModelSettings) -> tuple[bool, str]:
     return True, ""
 
 
+# 圖片資料夾叫「檔名_assets」，檔名裡的空白、括號這類不能出現在 Markdown 圖片路徑裡的字元換成底線。
+# 規則由轉檔工具決定（tomd/mdutil.py 的 assets_dir_name），這裡要和它一樣；test_ingest 有一個測試在對照。
+_ASSET_FOLDER_SUFFIX = "_assets"
+_UNSAFE_IN_LINK = re.compile(r"[\s()<>\[\]#?%&\"']+")
+
+
+def asset_folder_name(stem: str) -> str:
+    return _UNSAFE_IN_LINK.sub("_", stem) + _ASSET_FOLDER_SUFFIX
+
+
 def _unique_name(folder: Path, name: str) -> str:
-    """同一批裡路徑相同時加上編號，避免互相覆蓋。name 可以含子資料夾。"""
+    """同一批裡路徑相同時加上編號，避免互相覆蓋。name 可以含子資料夾。
+
+    圖片資料夾的名稱也不能撞到（「a b.docx」和「a_b.docx」的圖片資料夾同名）。"""
     candidate, index = name, 2
     relative = Path(name)
-    while (folder / candidate).exists():
+    while (folder / candidate).exists() or (folder / candidate).with_name(asset_folder_name(Path(candidate).stem)).exists():
         candidate = relative.with_name(f"{relative.stem}-{index}{relative.suffix}").as_posix()
         index += 1
     return candidate
@@ -466,11 +478,11 @@ def prepare(items: list[Item], work_dir: Path, mode: str, model: ModelSettings, 
         folder = Path(item.rel).parent if item.rel else Path()
         name = _unique_name(out, (folder / produced.name).as_posix())
         (out / name).parent.mkdir(parents=True, exist_ok=True)
-        assets = target / f"{stem}_assets"
+        assets = target / asset_folder_name(stem)
         if assets.is_dir() and any(assets.iterdir()):
             # 圖片資料夾要和 .md 放在一起，kb ingest start 會把它搬到 assets/ 並改好路徑。
             # 同一個資料夾裡有同名不同格式的檔案時 .md 會加上編號，圖片資料夾跟著改名，文件裡的引用一起改。
-            placed = (out / name).with_name(Path(name).stem + "_assets")
+            placed = (out / name).with_name(asset_folder_name(Path(name).stem))
             if placed.name != assets.name:
                 produced.write_text(produced.read_text(encoding="utf-8").replace(f"({assets.name}/", f"({placed.name}/"), encoding="utf-8")
             shutil.move(str(assets), placed)
@@ -496,7 +508,6 @@ def prepare(items: list[Item], work_dir: Path, mode: str, model: ModelSettings, 
 # 連同一批的其他文件也過不了，而模型沒有辦法處理檔案。所以放進知識庫之前先轉成 PNG；
 # 轉不了的拿掉，並在文件裡原本的位置留一句說明。處理的是暫存區裡的複本。
 
-_ASSET_FOLDER_SUFFIX = "_assets"
 _VECTOR_DPI = 144   # EMF、WMF 是向量圖，預設的 72 dpi 畫出來字太小
 
 
@@ -523,7 +534,10 @@ def usable_images(folder: Path) -> list[str]:
     """把 folder 底下轉檔產生的圖片資料夾裡、知識庫不收的格式轉成 PNG，引用它的文件一起改。回傳要給使用者看的訊息。"""
     messages, converted = [], 0
     for assets in sorted(path for path in folder.rglob(f"*{_ASSET_FOLDER_SUFFIX}") if path.is_dir()):
+        # 圖片資料夾的名稱是從文件的檔名換算來的（空白換成底線），所以用同一個規則找回文件
         document = assets.with_name(assets.name[: -len(_ASSET_FOLDER_SUFFIX)] + ".md")
+        if not document.is_file():
+            document = next((path for path in sorted(assets.parent.glob("*.md")) if asset_folder_name(path.stem) == assets.name), document)
         strange = [path for path in sorted(assets.iterdir()) if path.is_file() and path.suffix.lower() not in IMAGE_EXTENSIONS]
         if not strange:
             continue

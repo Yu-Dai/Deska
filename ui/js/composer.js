@@ -6,7 +6,7 @@
 (function () {
   'use strict';
   const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
-  const NEEDS_CONVERSION = /\.(pdf|docx?|docm|xlsx?|xlsm|pptx?|pptm)$/i;
+  const NEEDS_CONVERSION = /\.(pdf|docx?|docm|xlsx?|xlsm|pptx?|pptm|msg|eml)$/i;
   const MAX_IMAGES = 8;
   const MAX_FILES = 10;
   const MAX_IMAGE_BYTES = 5 * 1024 * 1024;

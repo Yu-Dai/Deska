@@ -1,6 +1,6 @@
 ---
 name: to-markdown
-description: 把辦公文件轉成給 LLM 閱讀的 Markdown，用於建立知識庫。只要使用者要把 xlsx、csv、docx、pptx、pdf 轉成 Markdown，或提到轉檔、轉 md、建知識庫、整理 register table、protocol 文件、簡報、教學文件，就使用。轉檔前必須先問使用者要用快速還是精準方式，不可以自己決定。
+description: 把辦公文件轉成給 LLM 閱讀的 Markdown，用於建立知識庫。只要使用者要把 xlsx、csv、docx、pptx、pdf 或信件（Outlook 的 msg、eml）轉成 Markdown，或提到轉檔、轉 md、建知識庫、整理 register table、protocol 文件、簡報、教學文件、把信件放進知識庫，就使用。轉檔前必須先問使用者要用快速還是精準方式，不可以自己決定。
 ---
 
 # ToMarkdown
@@ -101,8 +101,11 @@ pptx 裡每張圖片都有座標，腳本會依座標輸出兩樣東西，不需
 | 格式 | 狀態 |
 |------|------|
 | xlsx、xlsm、csv、docx、docm、pptx、pptm | 可用，不需要安裝任何套件 |
+| msg（Outlook 的信件）、eml | 可用，不需要安裝任何套件。附件是上面這些格式或 PDF 時會一起轉好接在信後面 |
 | pdf | 可用，需要 PDF 套件；沒有時腳本會說明缺什麼 |
 | xls、ppt、doc 等舊格式 | **不支援。** 請使用者自己用 Excel、PowerPoint、Word 開啟，另存成 xlsx、pptx、docx 後再轉 |
+
+信件只寫寄件者與收件者的姓名，不寫信箱地址；回覆與轉寄帶著的舊信內容原樣保留；簽名檔的小圖示會篩掉；zip 這類不支援的附件只列檔名。
 
 pptx 含圖解、圖片、圖表或 SmartArt 的投影片會轉成整頁截圖，純文字與純表格的投影片不會。Windows 用本機的 PowerPoint；其他系統有 LibreOffice 與 PDF 套件時改用它們。失敗時只會有警告，文字內容照常輸出。
 

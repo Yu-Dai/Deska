@@ -125,11 +125,23 @@ def render_grid(grid, merges, col_label=None):
     return captions, header, rows
 
 
+_UNSAFE_IN_LINK = re.compile(r"[\s()<>\[\]#?%&\"']+")
+
+
+def assets_dir_name(stem):
+    """圖片資料夾的名稱：檔名加上 _assets。
+
+    檔名裡的空白與括號換成底線：Markdown 的圖片路徑不能有這些字元，
+    留著的話後面的工具（看圖、知識庫歸檔）會認不出這是一張圖。
+    """
+    return _UNSAFE_IN_LINK.sub("_", stem) + "_assets"
+
+
 class AssetWriter:
     """把圖片寫到 檔名_assets/ 資料夾。相同內容只存一份。"""
 
     def __init__(self, out_dir, stem):
-        self.dir_name = stem + "_assets"
+        self.dir_name = assets_dir_name(stem)
         self.dir_path = os.path.join(out_dir, self.dir_name)
         self._by_hash = {}
         self._count = 0

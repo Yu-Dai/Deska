@@ -351,6 +351,73 @@ def test_folder_keeps_structure_and_images_are_filed_with_the_document(lab, tmp_
     assert (kb_root / "raw" / "notes" / "img" / "unused.png").exists(), "沒被引用的圖片留在原地，入庫結束時由 Deska 清掉"
 
 
+def test_file_names_with_spaces_keep_their_pictures(lab, tmp_path):
+    """檔名有空白或括號時，圖片路徑不能帶著這些字元：帶著的話看圖與歸檔都認不出這是一張圖。"""
+    from deska import converter, paths
+    from deska.settings import ModelSettings
+
+    kb_root, _, _ = lab
+    sys_path_entry = str(paths.tomd_dir() / "scripts")
+    import sys
+    sys.path.insert(0, sys_path_entry)
+    try:
+        from tomd import mdutil
+    finally:
+        sys.path.remove(sys_path_entry)
+    for stem in ("driver guide (v2)", "a#b%c", "純中文", "x  y"):
+        assert converter.asset_folder_name(stem) == mdutil.assets_dir_name(stem), "要和轉檔工具的規則一樣"
+
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    import shutil as files
+    sample = paths.tomd_dir() / "tests" / "samples" / "driver_guide_demo.docx"
+    files.copy(sample, folder / "driver guide (v2).docx")
+    files.copy(sample, folder / "driver_guide_v2_.docx")
+    prepared = converter.prepare(converter.scan([str(folder)]), tmp_path / "work", "fast", ModelSettings())
+    assert sorted(prepared.sources) == ["docs/driver guide (v2).md", "docs/driver_guide_v2_-2.md"], "圖片資料夾會同名的兩份文件要錯開"
+    first = (prepared.folder / "docs" / "driver guide (v2).md").read_text(encoding="utf-8")
+    second = (prepared.folder / "docs" / "driver_guide_v2_-2.md").read_text(encoding="utf-8")
+    assert "](driver_guide_v2__assets/img-001.png)" in first
+    assert "](driver_guide_v2_-2_assets/img-001.png)" in second
+    files.copytree(prepared.folder, kb_root / "raw", dirs_exist_ok=True)
+    code, output = ingest.kb(str(kb_root), "ingest", "start", "raw/docs/driver guide (v2).md")
+    assert code == 0, output
+    assert len(list((kb_root / "assets").rglob("*.png"))) == 1, f"圖片要搬到 assets：{output[-300:]}"
+
+
+def test_mail_files_are_converted_with_their_pictures_and_attachments(lab, tmp_path):
+    """信件（Outlook 的 .msg 與 .eml）先轉成 Markdown：內文的圖跟著歸檔，附件接在信後面，不寫信箱地址。"""
+    from deska import converter, paths
+    from deska.settings import ModelSettings
+
+    kb_root, _, _ = lab
+    samples = paths.tomd_dir() / "tests" / "samples"
+    folder = tmp_path / "mails"
+    folder.mkdir()
+    import shutil as files
+    files.copy(samples / "mail_reply_demo.msg", folder / "RE 風扇轉速.msg")
+    files.copy(samples / "mail_report_demo.eml", folder / "週報.eml")
+
+    items = converter.scan([str(folder)])
+    assert {(item.rel, item.kind) for item in items} == {("mails/RE 風扇轉速.msg", "convert"), ("mails/週報.eml", "convert")}
+    prepared = converter.prepare(items, tmp_path / "work", "fast", ModelSettings())
+    assert sorted(prepared.sources) == ["mails/RE 風扇轉速.md", "mails/週報.md"], prepared.messages
+    assert not prepared.failed
+    reply = (prepared.folder / "mails" / "RE 風扇轉速.md").read_text(encoding="utf-8")
+    assert "# RE: 風扇全速時轉速不足" in reply and "- 寄件者：王小明" in reply
+    assert "| 100% | 4300 | 5000 ± 10% |" in reply, "內文的表格"
+    assert "## 附件：量測紀錄.csv" in reply and "| 100% | 4300 | 0.33 |" in reply, "附件轉好接在後面"
+    assert "### 附件：spec-summary.txt" in reply, "轉寄的信裡的附件"
+    assert "@" not in reply, "不寫信箱地址"
+    assert len(list((prepared.folder / "mails" / "RE_風扇轉速_assets").iterdir())) == 1, "簽名檔的商標不帶進來"
+    assert "](RE_風扇轉速_assets/img-001.png)" in reply, "檔名有空白時，圖片路徑不能有空白"
+
+    files.copytree(prepared.folder, kb_root / "raw", dirs_exist_ok=True)
+    code, output = ingest.kb(str(kb_root), "ingest", "start", "raw/mails/RE 風扇轉速.md")
+    assert code == 0, output
+    assert len(list((kb_root / "assets").rglob("*.png"))) == 1, "信裡的圖要搬到 assets"
+
+
 def test_images_in_a_folder_reach_assets_after_merge(lab, tmp_path):
     """選一個含圖片的資料夾，走完整理與合併：被文件引用的圖片要出現在知識庫的 assets，沒被引用的不能留下。"""
     import re
