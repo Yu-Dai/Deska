@@ -53,6 +53,8 @@ class FakeOpenAI:
                 text = reply.get("text", "")
                 for start in range(0, len(text), 8):
                     chunk({"content": text[start:start + 8]})
+                if reply.get("hang"):   # 回答寫到一半就不動了：連線開著，但不再送任何東西
+                    threading.Event().wait(reply["hang"])
                 for index, call in enumerate(calls):
                     chunk({"tool_calls": [{"index": index, "id": f"call_{len(outer.requests)}_{index}", "type": "function",
                                            "function": {"name": call["name"], "arguments": json.dumps(call.get("arguments", {}))}}]})

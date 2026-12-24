@@ -629,10 +629,58 @@
     append(box);
   }
 
+  const WORKING_TEXT = '正在處理這個問題，可以繼續做其他事';
   function setRunning(running) {
     state.running = running;
+    state.heardAt = Date.now();
     el('working').hidden = !running;
     el('composer').hidden = running;
+    if (!state.stopping) el('working-text').textContent = WORKING_TEXT;
+  }
+
+  // 回答進行中，畫面卻一陣子沒收到任何更新：自己去問殼層現在的狀況，不要只是乾等。
+  //   殼層那邊其實有進度（或已經結束）→ 畫面漏接了，重新讀一次這段對話
+  //   殼層那邊也沒有新的 → 是模型還沒輸出，把等了多久寫出來
+  const QUIET_CHECK_MS = 5000;
+  const QUIET_AFTER_MS = 20000;
+  async function checkQuiet() {
+    const sessionId = state.sessionId;
+    if (!sessionId || !state.running || state.loading || state.stopping) return;
+    const quiet = Date.now() - state.heardAt;
+    if (quiet < QUIET_AFTER_MS) return;
+    let now;
+    try { now = await Deska.call('session_state', sessionId); } catch (err) { return; }
+    if (state.sessionId !== sessionId || !state.running || state.loading || state.stopping || Date.now() - state.heardAt < QUIET_AFTER_MS) return;
+    if (!now.running || now.lastSeq > state.lastSeq || now.draftChars > state.draftText.length) {
+      await load(sessionId);
+      if (now.pushStuckSeconds) showAlert('warn', '畫面一度沒有跟上回答的進度，已經重新讀取。如果常常發生，請到設定頁的「關於與支援」匯出診斷資料。');
+      return;
+    }
+    el('working-text').textContent = `模型已經 ${Math.round(quiet / 1000)} 秒沒有新的輸出，可以繼續等，或按停止`;
+  }
+  setInterval(() => { checkQuiet(); }, QUIET_CHECK_MS);
+
+  // 停止回答：按下去馬上有反應；停止的結果不只等推送過來的通知，等不到就自己重新讀一次。
+  const STOP_WAIT_MS = 3000;
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  async function stopAnswer() {
+    const sessionId = state.sessionId;
+    if (!sessionId || state.stopping) return;
+    state.stopping = true;
+    el('btn-stop').disabled = true;
+    el('working-text').textContent = '正在停止…';
+    try {
+      await Deska.call('interrupt', sessionId).catch(() => false);
+      const deadline = Date.now() + STOP_WAIT_MS;
+      while (state.sessionId === sessionId && state.running && Date.now() < deadline) await sleep(150);
+      if (state.sessionId !== sessionId) return;
+      if (state.running) await load(sessionId);   // 沒等到通知：直接讀現在的狀況（可能早就結束了，只是畫面沒跟上）
+      if (state.sessionId === sessionId && state.running) showAlert('warn', '已經要求停止，但問答服務還沒有停下來。可以再按一次；還是不行的話，從系統匣結束 Deska 再重新開啟。');
+    } finally {
+      state.stopping = false;
+      el('btn-stop').disabled = false;
+      if (state.running) el('working-text').textContent = WORKING_TEXT;
+    }
   }
 
   function apply(event) {
@@ -798,11 +846,13 @@
   el('btn-new').addEventListener('click', () => load(null));
   el('btn-settings').addEventListener('click', () => Deska.call('open_settings', 'model'));
   el('empty-settings').addEventListener('click', () => Deska.call('open_settings', 'kb'));
-  el('btn-stop').addEventListener('click', () => { if (state.sessionId) Deska.call('interrupt', state.sessionId); });
+  el('btn-stop').addEventListener('click', stopAnswer);
 
   Deska.on('open-session', (payload) => load(payload.sessionId));
   Deska.on('session-event', (payload) => {
     if (payload.sessionId !== state.sessionId) return;
+    state.heardAt = Date.now();
+    if (state.running && !state.stopping && el('working-text').textContent !== WORKING_TEXT) el('working-text').textContent = WORKING_TEXT;
     if (state.loading) state.queue.push(payload.event);
     else apply(payload.event);
   });

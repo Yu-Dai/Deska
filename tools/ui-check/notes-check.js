@@ -302,6 +302,32 @@ const ROOT = path.join(__dirname, '..', '..');
     const notesBefore = readNotes();
     if (await notebook.locator('#assist').isVisible()) problems.push('筆記助理的面板一開始應該是收著的');
     await notebook.click('#btnAssist');
+    // 左側面板與筆記助理的寬度可以拖：拖完版面跟著變，重新整理後還記得，點兩下恢復預設。
+    {
+      const width = (sel) => notebook.evaluate((q) => Math.round(document.querySelector(q).getBoundingClientRect().width), sel);
+      const drag = async (sel, dx) => {
+        const box = await notebook.locator(sel).boundingBox();
+        await notebook.mouse.move(box.x + box.width / 2, box.y + 200);
+        await notebook.mouse.down();
+        await notebook.mouse.move(box.x + box.width / 2 + dx, box.y + 200, { steps: 6 });
+        await notebook.mouse.up();
+      };
+      await notebook.waitForTimeout(300);
+      const [side0, assist0, main0] = [await width('.side'), await width('#assist'), await width('#main')];
+      await drag('#sideResize', 90);
+      await drag('#assistResize', -120);
+      const [side1, assist1, main1] = [await width('.side'), await width('#assist'), await width('#main')];
+      if (Math.abs(side1 - side0 - 90) > 3 || Math.abs(assist1 - assist0 - 120) > 3) problems.push(`拖動後寬度不對：左側 ${side0}→${side1}，助理 ${assist0}→${assist1}`);
+      if (Math.abs(main0 - main1 - 210) > 6) problems.push(`兩邊拉寬後中間應該跟著變窄：${main0}→${main1}`);
+      await shot(notebook, 'notes-resized.png');
+      const stored = await notebook.evaluate(() => [localStorage.getItem('notes.sideWidth'), localStorage.getItem('notes.assistWidth')]);
+      if (Number(stored[0]) !== side1 || Number(stored[1]) !== assist1) problems.push('拖動後的寬度沒有記下來：' + JSON.stringify(stored));
+      await drag('#sideResize', -900);
+      if ((await width('.side')) !== 180) problems.push('左側面板應該有最小寬度 180：' + await width('.side'));
+      await notebook.locator('#sideResize').dblclick();
+      await notebook.locator('#assistResize').dblclick();
+      if ((await width('.side')) !== side0 || (await width('#assist')) !== assist0) problems.push('點兩下沒有恢復預設寬度');
+    }
     await notebook.waitForSelector('#assist:not([hidden]) .assist-empty', { timeout: 5000 }).catch(() => problems.push('按了筆記助理，面板沒有打開'));
     if (!(await notebook.locator('.assist-empty').innerText()).includes('按「寫入」才會存進筆記')) problems.push('助理的面板要先說明修改不會直接生效');
     await shot(notebook, 'assist-empty.png');

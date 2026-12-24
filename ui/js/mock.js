@@ -298,6 +298,7 @@
     }),
     chat_ready: async () => ({ sessionId: new URLSearchParams(location.search).get('session') }),
     interrupt: async () => true,
+    session_state: async () => ({ running: false, lastSeq: 0, draftChars: 0, pushStuckSeconds: 0 }),
     report_error: async (payload) => (!payload.note.trim() ? { ok: false, message: '請寫下哪裡有錯、正確的是什麼' } : payload.note.includes('唯讀') ? { ok: false, readonly: true, message: '「DB1 UART 範例知識庫」在這台電腦上是唯讀的，不能直接修改。擁有者是 kevin，請直接找他更正。' } : { ok: true, message: '已送去更正「DB1 UART 範例知識庫」。整理完成後到「整理進度」看改了什麼，確認才會合併。' }),
     page_facts: async (reads) => ({ ok: true, pages: reads.length ? [{ kb: 'sample-uart', title: 'DB1 UART 範例知識庫', page: 'uart/baud-rate', date: '2025-08-14', old: true }, { kb: 'sample-uart', title: 'DB1 UART 範例知識庫', page: 'uart/controller', date: '2026-12-17', old: false }] : [], notes: ['「DB1 UART 範例知識庫」的共享位置有 2 筆更新還沒取回，這裡讀到的可能不是最新的。到設定頁的知識庫分頁按「更新」。'] }),
     known_links: async (hrefs) => hrefs.filter((href) => href.startsWith('sample-uart/') || href.startsWith('raw/')),

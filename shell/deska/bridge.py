@@ -42,6 +42,9 @@ class Api:
     def interrupt(self, session_id: str) -> bool:
         return self._core.interrupt(str(session_id))
 
+    def session_state(self, session_id: str) -> dict[str, Any]:
+        return self._core.session_state(str(session_id))
+
     def chat_ready(self) -> dict[str, Any]:
         return {"sessionId": self._core._chat_session}  # noqa: SLF001 - 同一個套件內的轉接
 

@@ -206,6 +206,23 @@ def test_interrupt_stops_task(rig_factory):
     assert rig.coordinator.task(session_id).status != STATUS_RUNNING
 
 
+def test_interrupt_stops_an_answer_that_stalled_halfway(rig_factory):
+    """模型回答到一半就不動了（連線還開著）：按停止要馬上停，不能等到模型端逾時。"""
+    import time
+
+    rig = rig_factory(lambda body, index: {"text": "寫到一半的回答，後面就沒有了", "hang": 60})
+    session_id = rig.coordinator.submit("x")
+    while not rig.fake.requests:
+        threading.Event().wait(0.05)
+    threading.Event().wait(1.5)   # 等前半段的文字送到
+    started = time.monotonic()
+    assert rig.coordinator.interrupt(session_id) is True
+    rig.wait()
+    assert time.monotonic() - started < 5
+    assert rig.finished[-1][1] == STATUS_STOPPED
+    assert rig.coordinator.task(session_id).status != STATUS_RUNNING
+
+
 def test_unconfigured_model_gives_actionable_error():
     coordinator = Coordinator(AgentService(), Settings)
     with pytest.raises(ServiceError, match="設定頁"):

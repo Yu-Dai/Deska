@@ -21,7 +21,7 @@ from .notes.core import WINDOWS as NOTE_WINDOWS, NotesCore
 from .service import AgentService, ServiceError
 from .settings import AFTER_SEND_ORB, AFTER_SEND_STAY, Settings
 from .outbox import Outbox
-from .tasks import STATUS_FAILED, Coordinator, Task
+from .tasks import STATUS_FAILED, STATUS_RUNNING, Coordinator, Task
 
 log = logging.getLogger("deska")
 
@@ -500,6 +500,17 @@ class ShellCore:
                 self._chat_session = None
             self._publish_activity()
         return {"ok": ok, "message": message}
+
+    def session_state(self, session_id: str) -> dict[str, Any]:
+        """對話視窗自己來問「這段對話現在怎樣」：畫面沒收到更新時，靠這個分辨是模型沒有輸出，還是畫面漏接了。
+        不經過推送更新的那條路（outbox），所以那條路卡住時這裡照樣答得出來。"""
+        task = self.coordinator.task(session_id)
+        return {
+            "running": bool(task and task.status == STATUS_RUNNING),
+            "lastSeq": task.last_seq if task else 0,
+            "draftChars": len(task.draft) if task else 0,
+            "pushStuckSeconds": round(self.outbox.stuck_seconds()),
+        }
 
     def interrupt(self, session_id: str) -> bool:
         try:

@@ -102,8 +102,17 @@ body.sticky { display: flex; flex-direction: column; background: var(--surface);
 body.sticky.dragover { outline: 3px solid var(--blue); outline-offset: -3px; }
 
 /* ================= 筆記本 ================= */
-body.notebook { display: grid; grid-template-columns: 264px minmax(0, 1fr); }
-.side { background: var(--navy); color: var(--on-navy); display: flex; flex-direction: column; min-height: 0; }
+/* 左側面板與筆記助理的寬度可以拖邊緣調整（--side-w、--assist-w 由 notebook.js 設定並記住）。視窗窄的時候各自最多佔一部分，中間才不會被擠沒 */
+body.notebook { --side-w: 264px; --assist-w: 380px; --side-col: min(var(--side-w), 34vw); --assist-col: min(var(--assist-w), 46vw); display: grid; grid-template-columns: var(--side-col) minmax(0, 1fr); }
+.side { background: var(--navy); color: var(--on-navy); display: flex; flex-direction: column; min-height: 0; min-width: 0; position: relative; }
+.resizer { position: absolute; top: 0; bottom: 0; width: 7px; cursor: col-resize; z-index: 5; touch-action: none; }
+.resizer::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background .12s; }
+.resizer:hover::after, .resizer.is-dragging::after, .resizer:focus-visible::after { background: var(--blue); }
+.resizer:focus-visible { outline: none; }
+.side > .resizer { right: -4px; }
+.assist > .resizer { left: -4px; }
+body.is-resizing { cursor: col-resize; user-select: none; }
+body.is-resizing iframe, body.is-resizing .main { pointer-events: none; }
 .side-head { display: flex; align-items: center; gap: 10px; padding: 16px 16px 12px; font-weight: 600; font-size: 15px; }
 .side-search { margin: 0 12px 10px; position: relative; }
 .side-search .icon { position: absolute; left: 9px; top: 9px; width: 16px; height: 16px; color: var(--on-navy-2); }
@@ -192,7 +201,6 @@ body.settings { overflow-y: auto; }
 .settings-foot .msg.is-ok { color: var(--ok); }
 
 @media (max-width: 720px) {
-  body.notebook { grid-template-columns: 200px minmax(0, 1fr); }
   .sheet { padding: 22px 20px 32px; }
   .topbar, .band, .footbar, .scroll { padding-left: 14px; padding-right: 14px; }
 }
@@ -278,9 +286,9 @@ body.alert .sticky-bar { padding-left: 10px; gap: 6px; }
 .side ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--on-navy) 55%, transparent); background-clip: content-box; }
 
 /* ---------- 筆記助理（右側面板） ---------- */
-body.notebook.assist-on { grid-template-columns: 264px minmax(0, 1fr) minmax(300px, 380px); }
-body.notebook.assist-on.side-collapsed { grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); }
-.assist { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--surface); border-left: 1px solid var(--line); }
+body.notebook.assist-on { grid-template-columns: var(--side-col) minmax(0, 1fr) var(--assist-col); }
+body.notebook.assist-on.side-collapsed { grid-template-columns: minmax(0, 1fr) var(--assist-col); }
+.assist { position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--surface); border-left: 1px solid var(--line); }
 .assist[hidden] { display: none; }
 .assist-open { margin-right: -8px; }
 body.notebook.assist-on .assist-open { display: none; }
@@ -343,6 +351,3 @@ body.notebook.assist-on .assist-open { display: none; }
 .diff-gone .milkdown .ProseMirror { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--bad) 55%, transparent); }
 .diff-same { color: var(--ink-3); font-size: 12.5px; padding: 2px 12px; }
 .diff-same summary { cursor: pointer; }
-@media (max-width: 900px) {
-  body.notebook.assist-on { grid-template-columns: 200px minmax(0, 1fr) 300px; }
-}

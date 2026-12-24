@@ -149,6 +149,19 @@ const server = http.createServer((req, res) => {
   await page.evaluate(() => { const sid = new URLSearchParams(location.search).get('session'); Deska.emit('session-event', { sessionId: sid, event: { seq: 9999, type: 'turn.finished', reason: 'interrupted', ts: new Date().toISOString() } }); });
   const subStopped = await page.locator('.step-sub').first().innerText();
   if (!subStopped.startsWith('沒有完成：已停止')) problems.push('這一輪結束後分頭查詢還在計時：' + subStopped);
+  // 按「停止回答」：馬上有反應；就算停止的通知沒有送到畫面，畫面也會自己去讀現在的狀況，不會一直停在「正在處理」。
+  const startTurn = () => page.evaluate(() => { const sid = new URLSearchParams(location.search).get('session'); Deska.emit('session-event', { sessionId: sid, event: { type: 'turn.started' } }); });
+  await startTurn();
+  await page.click('#btn-stop');
+  await page.waitForTimeout(200);
+  if (!(await page.locator('#working-text').innerText()).includes('正在停止') || !(await page.locator('#btn-stop').isDisabled())) problems.push('按了停止回答，畫面沒有馬上顯示正在停止');
+  await page.waitForFunction(() => document.getElementById('working').hidden, null, { timeout: 8000 }).catch(() => problems.push('停止的通知沒送到時，畫面一直停在處理中'));
+  // 回答進行中卻很久沒有任何更新：畫面要自己去問。模型真的沒輸出就寫出等了多久；其實已經結束就重新讀取。
+  await page.evaluate(() => { window.__realState = window.DeskaMock.session_state; window.DeskaMock.session_state = async () => ({ running: true, lastSeq: 0, draftChars: 0, pushStuckSeconds: 0 }); });
+  await startTurn();
+  await page.waitForFunction(() => /模型已經 \d+ 秒沒有新的輸出/.test(document.getElementById('working-text').textContent), null, { timeout: 40000 }).catch(() => problems.push('模型很久沒有輸出時，畫面沒有說明等了多久'));
+  await page.evaluate(() => { window.DeskaMock.session_state = window.__realState; });
+  await page.waitForFunction(() => document.getElementById('working').hidden, null, { timeout: 15000 }).catch(() => problems.push('回答其實已經結束、畫面沒收到通知時，沒有自己重新讀取'));
   // 複製按鈕：每則回答一個、每個程式碼區塊一個；按了要真的複製到 Markdown 原文
   if (await page.locator('.msg-actions .copy-btn').count() < 1) problems.push('回答底下沒有複製按鈕');
   await page.evaluate(() => { window.__copied = null; navigator.clipboard.writeText = async (text) => { window.__copied = text; }; });

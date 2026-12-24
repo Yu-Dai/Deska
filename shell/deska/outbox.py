@@ -15,6 +15,7 @@ log = logging.getLogger("deska.outbox")
 
 BATCH_PAUSE_SECONDS = 0.05
 SLOW_SEND_SECONDS = 0.5
+STUCK_SEND_SECONDS = 10   # 送一筆更新超過這麼久還沒回來：視窗多半卡住了，後面的更新都在排隊
 MERGED_EVENT_TYPES = ("text.delta", "reasoning.delta")
 
 Send = Callable[[str, str, Any], None]
@@ -57,6 +58,8 @@ class Outbox:
         self._items: list[tuple[str, str, Any, str]] = []
         self._wake = threading.Condition()
         self._busy = False
+        self._sending_since = 0.0   # 正在送的那一筆是什麼時候開始的；0 表示現在沒有在送
+        self._stuck_logged = False
         self._stopped = False
         threading.Thread(target=self._run, name="deska-outbox", daemon=True).start()
 
@@ -77,6 +80,19 @@ class Outbox:
                 self._wake.wait(left)
         return True
 
+    def stuck_seconds(self) -> float:
+        """目前這一筆更新已經送了多久還沒回來（視窗沒有在處理）。沒卡住回傳 0。第一次發現時記進紀錄檔。"""
+        since = self._sending_since
+        waited = time.time() - since if since else 0.0
+        if waited < STUCK_SEND_SECONDS:
+            return 0.0
+        if not self._stuck_logged:
+            self._stuck_logged = True
+            with self._wake:
+                queued = len(self._items)
+            log.warning("畫面更新卡住：有一筆送了 %.0f 秒還沒回來，後面還排著 %d 筆", waited, queued)
+        return waited
+
     def stop(self) -> None:
         with self._wake:
             self._stopped = True
@@ -96,10 +112,12 @@ class Outbox:
                 self._busy = True
             started = time.time()
             for window, event, payload in compact(batch):
+                self._sending_since = time.time()
                 try:
                     self._send(window, event, payload)
                 except Exception:  # noqa: BLE001 - 一筆更新失敗不能讓後面的都送不出去
                     log.exception("送出畫面更新失敗：%s %s", window, event)
+            self._sending_since, self._stuck_logged = 0.0, False
             took = time.time() - started
             if took >= SLOW_SEND_SECONDS:
                 log.warning("畫面更新變慢：這一批 %d 筆花了 %.1f 秒", len(batch), took)

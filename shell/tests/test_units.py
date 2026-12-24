@@ -579,3 +579,26 @@ def test_read_pages_are_listed_with_ingest_date_and_old_ones_are_marked(tmp_path
         ("gpio/pin-mux", "", False),                 # 沒有入庫紀錄的頁面照列，不標日期
     ]
     assert found["pages"][0]["title"] == "DB1 UART 範例知識庫" and found["notes"] == []
+
+
+def test_outbox_reports_when_the_window_stops_taking_updates(monkeypatch):
+    """視窗不處理更新時（送出去就不回來），要查得到卡了多久：對話視窗靠這個知道該自己重新讀取。"""
+    import threading
+
+    from deska import outbox as outbox_module
+
+    monkeypatch.setattr(outbox_module, "STUCK_SEND_SECONDS", 0.3)
+    release = threading.Event()
+    box = outbox_module.Outbox(lambda window, event, payload: release.wait(5))
+    try:
+        assert box.stuck_seconds() == 0
+        box.post("chat", "session-event", {"n": 1})
+        box.post("chat", "session-event", {"n": 2})
+        threading.Event().wait(0.8)
+        assert box.stuck_seconds() >= 0.3
+        release.set()
+        assert box.flush(3)
+        assert box.stuck_seconds() == 0
+    finally:
+        release.set()
+        box.stop()

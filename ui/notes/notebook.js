@@ -103,6 +103,53 @@ function setCollapsed(on) {
 }
 const collapsed = () => document.body.classList.contains('side-collapsed');
 
+// 左側面板與筆記助理的寬度：拖邊緣調整，點兩下恢復預設，方向鍵一次動一點。記在這台電腦上，下次打開還是一樣。
+// side 是面板在視窗的哪一邊：左邊的往右拖變寬，右邊的往左拖變寬。
+function resizable(handle, { variable, key, min, max, side }) {
+  const root = document.body;
+  const apply = (width) => {
+    const value = Math.round(Math.min(max, Math.max(min, width)));
+    root.style.setProperty(variable, value + 'px');
+    return value;
+  };
+  const current = () => handle.parentElement.getBoundingClientRect().width;
+  const save = (value) => { try { localStorage.setItem(key, String(value)); } catch {} };
+  const reset = () => { root.style.removeProperty(variable); try { localStorage.removeItem(key); } catch {} };
+  try {
+    const saved = Number(localStorage.getItem(key));
+    if (saved) apply(saved);
+  } catch {}
+  handle.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = current();
+    let value = startWidth;
+    handle.setPointerCapture(e.pointerId);
+    handle.classList.add('is-dragging');
+    root.classList.add('is-resizing');
+    const move = (ev) => { value = apply(startWidth + (side === 'left' ? ev.clientX - startX : startX - ev.clientX)); };
+    const up = () => {
+      handle.removeEventListener('pointermove', move);
+      handle.classList.remove('is-dragging');
+      root.classList.remove('is-resizing');
+      if (Math.abs(value - startWidth) >= 1) save(value);
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', up, { once: true });
+    handle.addEventListener('pointercancel', up, { once: true });
+  });
+  handle.addEventListener('dblclick', reset);
+  handle.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const wider = (e.key === 'ArrowRight') === (side === 'left');
+    save(apply(current() + (wider ? 16 : -16)));
+  });
+}
+resizable($('sideResize'), { variable: '--side-w', key: 'notes.sideWidth', min: 180, max: 520, side: 'left' });
+resizable($('assistResize'), { variable: '--assist-w', key: 'notes.assistWidth', min: 280, max: 900, side: 'right' });
+
 function navItem(active, iconName, title, extra, onClick) {
   return el('button', { class: 'nav-item' + (active ? ' is-active' : ''), onclick: onClick }, iconName ? el('span', { html: icon(iconName) }) : null, el('span', { class: 't', textContent: title }), extra || null);
 }
