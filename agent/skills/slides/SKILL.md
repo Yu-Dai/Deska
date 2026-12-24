@@ -59,7 +59,8 @@ description: 使用者要簡報、投影片，或要把內容做成可以拿去�
 
 **數據圖表**（比較數字、看趨勢）：只寫資料，圖會自動畫。
 `<script type="application/json" class="chart">{"type":"bar","title":"圖的標題","unit":"單位","labels":["甲","乙","丙"],"series":[{"name":"數列名稱","values":[12,30,7]}]}</script>`
-- `type`：`bar` 長條圖（比較大小），`line` 折線圖（隨時間或順序的變化）。
+- `type`：`bar` 長條圖（比較大小），`line` 折線圖（隨時間或順序的變化），`pie` 圓餅圖（一組數字各佔多少，2 到 6 項；series 只放一組，values 不能是負數）。
+- 圖表打開時會自動播進場動畫，不用也不要自己寫動畫。
 - `values` 只能放數字，個數要和 `labels` 一樣。要比較兩組數字就放兩個 series。
 - 只有兩三個數字時不用畫圖，寫在文字或表格裡。
 

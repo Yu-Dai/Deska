@@ -126,7 +126,41 @@
     });
   }
 
-  // 數據圖表：{type:'bar'|'line', title, unit, labels:[…], series:[{name, values:[…]}]}
+  // 圖表第一次畫出來、而且捲到看得見時才播進場動畫；之後因為視窗大小改變而重畫就不再播。
+  const seen = typeof IntersectionObserver === 'function' ? new IntersectionObserver((entries) => { for (const e of entries) if (e.isIntersecting) { e.target.classList.add('go'); seen.unobserve(e.target); } }, { threshold: 0.35 }) : null;
+  function animate(fig, out) { if (out.dataset.done) return; fig.classList.add('anim'); if (seen) seen.observe(fig); else fig.classList.add('go'); }
+
+  // 圓餅圖：一組數字各佔多少。labels 是每一塊的名稱，series 只取第一組。
+  function pie(data, fig, out) {
+    const labels = data.labels, values = data.series[0].values;
+    if (values.some((v) => v < 0)) throw new Error('圓餅圖的 values 不能是負數');
+    const total = values.reduce((a, b) => a + b, 0);
+    if (total <= 0) throw new Error('圓餅圖的 values 加起來要大於 0');
+    const row = el('div', 'pie-row'), size = 220, r = 78, c = size / 2, id = 'kpm' + Math.random().toString(36).slice(2, 8);
+    const svg = svgEl('svg', { viewBox: `0 0 ${size} ${size}`, width: size, height: size, role: 'img', class: 'pie' });
+    const mask = svgEl('mask', { id, maskUnits: 'userSpaceOnUse', x: 0, y: 0, width: size, height: size }); mask.appendChild(svgEl('circle', { cx: c, cy: c, r, fill: 'none', stroke: '#fff', 'stroke-width': 46, pathLength: 100, 'stroke-dasharray': 100, class: 'pie-sweep', transform: `rotate(-90 ${c} ${c})` }));
+    svg.appendChild(mask);
+    const ring = svgEl('g', { mask: `url(#${id})` });
+    let at = 0;
+    values.forEach((v, i) => {
+      const share = v / total * 100;
+      if (share > 0) ring.appendChild(svgEl('circle', { cx: c, cy: c, r, fill: 'none', stroke: 'currentColor', 'stroke-width': 44, pathLength: 100, 'stroke-dasharray': `${Math.max(0, share - 0.6)} ${100 - Math.max(0, share - 0.6)}`, 'stroke-dashoffset': -at, class: 's' + (i % 6), transform: `rotate(-90 ${c} ${c})` }));
+      at += share;
+    });
+    svg.appendChild(ring);
+    svg.appendChild(svgEl('text', { x: c, y: c - 2, 'text-anchor': 'middle', class: 'pie-total' }, fmt(total)));
+    svg.appendChild(svgEl('text', { x: c, y: c + 17, 'text-anchor': 'middle', class: 'tick' }, data.unit ? `合計（${data.unit}）` : '合計'));
+    row.appendChild(svg);
+    const list = el('ul', 'pie-list');
+    values.forEach((v, i) => {
+      const item = el('li', 's' + (i % 6)); item.style.setProperty('--i', i);
+      item.append(el('i'), el('span', 'pie-name', String(labels[i])), el('b', '', fmt(v)), el('span', 'pie-share', (v / total * 100).toFixed(v / total >= 0.1 ? 0 : 1) + '%'));
+      list.appendChild(item);
+    });
+    row.appendChild(list); fig.appendChild(row); animate(fig, out);
+  }
+
+  // 數據圖表：{type:'bar'|'line'|'pie', title, unit, labels:[…], series:[{name, values:[…]}]}
   function niceMax(v) { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))), m = v / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p; }
   function chart(data, out) {
     const labels = data.labels, series = data.series;
@@ -138,6 +172,7 @@
     const fig = el('figure', 'chart');
     if (data.title) fig.appendChild(el('figcaption', '', data.title + (data.unit ? `（${data.unit}）` : '')));
     out.appendChild(fig);
+    if (data.type === 'pie') { pie(data, fig, out); return; }
     const W = Math.max(320, Math.round(fig.clientWidth) || 640), H = 280, L = 56, R = 14, T = 20, B = 34;
     const values = series.flatMap((s) => s.values), top = niceMax(Math.max(...values, 0)), low = Math.min(...values, 0), bottom = low < 0 ? -niceMax(-low) : 0;
     const y = (v) => T + (H - T - B) * (1 - (v - bottom) / (top - bottom));
@@ -161,19 +196,19 @@
       const group = svgEl('g', { class: 's' + (j % 6) });
       if (data.type === 'line') {
         const points = s.values.map((v, i) => [L + band * (i + 0.5), y(v)]);
-        group.appendChild(svgEl('path', { d: 'M' + points.map((p) => p.join(' ')).join('L'), fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linejoin': 'round' }));
-        points.forEach((p, i) => { group.appendChild(svgEl('circle', { cx: p[0], cy: p[1], r: 3.5, fill: 'currentColor' })); if (few) group.appendChild(svgEl('text', { x: p[0], y: p[1] - 9, 'text-anchor': 'middle', class: 'value' }, fmt(s.values[i]))); });
+        group.appendChild(svgEl('path', { d: 'M' + points.map((p) => p.join(' ')).join('L'), fill: 'none', stroke: 'currentColor', 'stroke-width': 2.2, 'stroke-linejoin': 'round', pathLength: 1, class: 'line' }));
+        points.forEach((p, i) => { group.appendChild(svgEl('circle', { cx: p[0], cy: p[1], r: 3.5, fill: 'currentColor', class: 'dot', style: `--i:${i}` })); if (few) group.appendChild(svgEl('text', { x: p[0], y: p[1] - 9, 'text-anchor': 'middle', class: 'value' }, fmt(s.values[i]))); });
       } else {
         const width = band * 0.72 / series.length;
         s.values.forEach((v, i) => {
           const x = L + band * i + band * 0.14 + width * j, y0 = y(0), y1 = y(v);
-          group.appendChild(svgEl('rect', { x, y: Math.min(y0, y1), width: Math.max(1, width - 3), height: Math.max(1, Math.abs(y1 - y0)), rx: 2, fill: 'currentColor' }));
+          group.appendChild(svgEl('rect', { x, y: Math.min(y0, y1), width: Math.max(1, width - 3), height: Math.max(1, Math.abs(y1 - y0)), rx: 2, fill: 'currentColor', class: v < 0 ? 'bar down' : 'bar', style: `--i:${i}` }));
           if (few) group.appendChild(svgEl('text', { x: x + (width - 3) / 2, y: (v < 0 ? Math.max(y0, y1) + 14 : Math.min(y0, y1) - 6), 'text-anchor': 'middle', class: 'value' }, fmt(v)));
         });
       }
       svg.appendChild(group);
     });
-    fig.appendChild(svg);
+    fig.appendChild(svg); animate(fig, out);
     if (series.length > 1) {
       const legend = el('div', 'chart-legend');
       series.forEach((s, j) => { const item = el('span', 's' + (j % 6)); item.append(el('i'), el('span', '', s.name || `第 ${j + 1} 組`)); legend.appendChild(item); });
