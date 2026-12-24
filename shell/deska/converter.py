@@ -334,6 +334,9 @@ def _look_at_pictures(documents: list[tuple[Path, Path, str]], model: ModelSetti
             if stats["ai_skipped"]:
                 parts.append(f"{stats['ai_skipped']} 張太小或格式不能看，略過")
             messages.append(f"[看圖] {name}：" + "，".join(parts))
+        else:
+            # 選了精準卻一張都沒看，要講出來：不講的話看起來和「看過了」沒有分別
+            messages.append(f"[看圖] {name}：這份文件裡沒有找到需要請模型看的圖")
         messages += [f"  [警告] {warning}" for warning in warnings]
     return messages
 
