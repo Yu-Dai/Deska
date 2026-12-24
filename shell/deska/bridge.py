@@ -363,6 +363,9 @@ class Api:
     def ingest_summary(self) -> dict[str, Any]:
         return self._core.ingest_summary()
 
+    def preview_job_page(self, job_id: str, page: str) -> dict[str, Any]:
+        return self._core.preview_job_page(str(job_id), str(page))
+
     def ingest_action(self, action: str, job_id: str, name: str = "") -> dict[str, Any]:
         try:
             return self._core.ingest_action(str(action), str(job_id), str(name or ""))

@@ -311,6 +311,21 @@ class IngestManager:
         with self._lock:
             return [job.as_dict() for job in sorted(self._jobs.values(), key=lambda j: j.created_at)]
 
+    def page_preview(self, job_id: str, page: str) -> dict[str, Any] | None:
+        """這筆工作整理出來的某一頁現在放在哪裡，讓使用者合併前先看內容。
+        等確認合併時頁面只存在這筆工作的工作區；合併之後在知識庫裡。其他狀態沒有可以看的成品，回傳 None。"""
+        job = self._get(job_id)
+        parts = [part for part in str(page).replace("\\", "/").split("/") if part]
+        if job is None or not parts or any(part in (".", "..") for part in parts):
+            return None
+        root = job.worktree if job.state == STATE_READY else job.kb_root if job.state == STATE_MERGED else ""
+        if not root:
+            return None
+        file = Path(root, "wiki", *parts[:-1], parts[-1] + ".md")
+        if not file.is_file():
+            return None
+        return {"file": file, "kb": job.kb_name, "title": job.kb_title, "merged": job.state == STATE_MERGED}
+
     def _count(self, *states: str) -> int:
         with self._lock:
             return sum(1 for job in self._jobs.values() if job.state in states)

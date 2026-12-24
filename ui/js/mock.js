@@ -366,6 +366,7 @@
       else Object.assign(item, { how: action, note: `你選擇整個採用${action === 'mine' ? '本機' : '共享位置'}的版本。` });
       return { ok: true, message: '已更新。', state: addState };
     },
+    preview_job_page: async () => ({ ok: true, message: '' }),
     ingest_action: async (action, id) => { const job = addState.jobs.find((j) => j.id === id);
       if (action === 'stop') { Object.assign(job, { state: 'stopped', step: '已停止', stop_reason: '你按了停止' }); return { ok: true, message: '已停止。', state: addState }; }
       if (action === 'resume' || action === 'retry') { Object.assign(job, { state: 'queued', step: '排隊中', queue_note: '同時整理的數量已達上限（5），下一個就輪到' }); return { ok: true, message: '', state: addState }; }

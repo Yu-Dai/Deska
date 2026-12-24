@@ -811,6 +811,21 @@ class ShellCore:
         self._add_paths = []
         return {"ok": True, "state": self.add_state()}
 
+    def preview_job_page(self, job_id: str, page: str) -> dict[str, Any]:
+        """入庫結果裡的頁面：在檢視視窗打開整理好的內容，使用者看過再決定要不要合併。"""
+        found = self.ingest.page_preview(job_id, page)
+        if found is None:
+            return {"ok": False, "message": f"現在看不到「{page}」：這一頁還沒整理好，或這筆工作已經放棄。"}
+        file: Path = found["file"]
+        try:
+            text = file.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as err:
+            return {"ok": False, "message": f"讀不到這一頁：{err}"}
+        title = f"{found['title']}／{page}" + ("" if found["merged"] else "（還沒合併）")
+        self.open_viewer({"kind": "page", "title": title, "content": text, "kb": found["kb"], "path": f"wiki/{page}.md", "canReveal": True})
+        self._view_file = file
+        return {"ok": True, "message": ""}
+
     def ingest_action(self, action: str, job_id: str, name: str = "") -> dict[str, Any]:
         if action == "retry_source":
             ok, message = self.ingest.retry_source(job_id, name)

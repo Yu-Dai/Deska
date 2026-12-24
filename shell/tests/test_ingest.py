@@ -418,6 +418,28 @@ def test_mail_files_are_converted_with_their_pictures_and_attachments(lab, tmp_p
     assert len(list((kb_root / "assets").rglob("*.png"))) == 1, "信裡的圖要搬到 assets"
 
 
+def test_pages_can_be_previewed_before_and_after_merge(lab):
+    """整理完成、還沒合併時就能看每一頁的內容（在工作區）；合併後看的是知識庫裡的那一份。看不到時回傳 None，不拿別的版本頂替。"""
+    kb_root, source, make = lab
+    manager, _, _ = make(good_model)
+    job_id = manager.submit([str(source)], str(kb_root), "fast").id
+    job = wait_for(manager, job_id)
+    assert job["state"] == STATE_READY, job
+
+    found = manager.page_preview(job_id, "uart/baud")
+    assert found is not None and found["merged"] is False
+    assert found["file"] == Path(job["worktree"]) / "wiki" / "uart" / "baud.md" and found["file"].is_file()
+    assert not (kb_root / "wiki" / "uart").exists(), "還沒合併：知識庫裡沒有這一頁，看的是工作區的"
+    assert manager.page_preview(job_id, "uart/missing") is None
+    assert manager.page_preview(job_id, "../SCHEMA") is None and manager.page_preview(job_id, "") is None
+    assert manager.page_preview("no-such-job", "uart/baud") is None
+
+    ok, message = manager.merge(job_id)
+    assert ok, message
+    merged = manager.page_preview(job_id, "uart/baud")
+    assert merged is not None and merged["merged"] is True and merged["file"] == kb_root / "wiki" / "uart" / "baud.md"
+
+
 def test_images_in_a_folder_reach_assets_after_merge(lab, tmp_path):
     """選一個含圖片的資料夾，走完整理與合併：被文件引用的圖片要出現在知識庫的 assets，沒被引用的不能留下。"""
     import re

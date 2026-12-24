@@ -421,7 +421,27 @@ if (!isFolder && before) row.appendChild(node('span', 'status info', '之前加�
           line.append(node('span', 'status ' + (source.ok ? 'ok' : (source.error ? 'bad' : 'info')), source.ok ? '已完成' : (source.error ? '沒有成功' : '處理中')));
           row.appendChild(line);
           const pages = [].concat(source.pages_added.map((page) => `新增 ${page}`), source.pages_modified.map((page) => `修改 ${page}`), (source.pages_deleted || []).map((page) => `刪除 ${page}`));
-          if (pages.length > 0) row.appendChild(node('span', 'item-note mono', pages.join('、')));
+          // 等確認合併與已合併的工作：頁面名稱可以點，在檢視視窗看整理好的內容（刪除的頁面沒有內容可看）。
+          const viewable = ['ready', 'merged'].includes(job.state);
+          if (pages.length > 0 && !viewable) row.appendChild(node('span', 'item-note mono', pages.join('、')));
+          if (pages.length > 0 && viewable) {
+            const list = node('span', 'item-note mono');
+            const entries = [].concat(source.pages_added.map((page) => ['新增', page, true]), source.pages_modified.map((page) => ['修改', page, true]), (source.pages_deleted || []).map((page) => ['刪除', page, false]));
+            entries.forEach(([verb, page, canOpen], index) => {
+              if (index > 0) list.append('、');
+              list.append(verb + ' ');
+              if (!canOpen) { list.append(page); return; }
+              const link = node('button', 'page-link', page);
+              link.type = 'button';
+              link.setAttribute('aria-label', `查看 ${page} 的內容`);
+              link.addEventListener('click', async () => {
+                const result = await Deska.call('preview_job_page', job.id, page);
+                if (result && result.ok === false && result.message) SAM.toast(result.message, 8000);
+              });
+              list.append(link);
+            });
+            row.appendChild(list);
+          }
           if (source.merged.length > 0) row.appendChild(node('span', 'item-note', `和其他來源寫到同一頁，已合成一頁：${source.merged.join('、')}`));
           if (source.error) row.appendChild(node('span', 'item-note', source.error));
           const rescuing = job.rescue && job.rescue.name;
