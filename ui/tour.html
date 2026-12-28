@@ -31,12 +31,14 @@ body{display:flex;flex-direction:column;height:100vh;overflow:hidden;background:
 .plan b{display:block;font-size:14px}
 .plan span{font-size:13px;color:var(--ink-2)}
 .tour-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
-#step-5 .tour-cards{grid-template-columns:repeat(2,1fr)}
+#step-6 .tour-cards{grid-template-columns:repeat(2,1fr)}
 .tour-card{display:flex;flex-direction:column;gap:6px;padding:14px;border:1px solid var(--line);border-radius:var(--r-box);background:var(--surface);font-size:13px;color:var(--ink-2);text-align:left}
 .tour-card b{font-size:14px;color:var(--ink)}
 .tour-card .icon{width:18px;height:18px;color:var(--blue-strong)}
 button.tour-card{cursor:pointer}
 button.tour-card:hover{border-color:var(--blue-solid)}
+.tour-list{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:8px;font-size:14px;line-height:1.6;color:var(--ink-2)}
+.tour-list b{color:var(--ink)}
 .tour-kbd{display:inline-block;padding:1px 6px;border:1px solid var(--line-strong);border-radius:4px;background:var(--surface);font-family:var(--font-mono);font-size:12px;color:var(--ink)}
 .picks{display:flex;flex-direction:column;margin:0;padding:0;list-style:none;border:1px solid var(--line);border-radius:var(--r-box);background:var(--surface);max-height:260px;overflow-y:auto}
 .picks li{padding:10px 14px;border-top:1px solid var(--line)}
@@ -84,7 +86,7 @@ button.tour-card:hover{border-color:var(--blue-solid)}
 </svg>
 <div class="brand-bar"></div>
 <header class="tour-head"><div class="logo-chip"><div class="logo-slot"><img src="assets/logo.png" alt=""></div></div><b>歡迎使用 Deska</b><span id="tour-version"></span></header>
-<div class="tour-dots" id="dots" hidden><i></i><i></i><i></i><i></i><span id="dots-text"></span></div>
+<div class="tour-dots" id="dots" hidden><i></i><i></i><i></i><i></i><i></i><span id="dots-text"></span></div>
 
 <main class="tour-body">
   <section class="tour-step" id="step-0">
@@ -99,7 +101,7 @@ button.tour-card:hover{border-color:var(--blue-solid)}
   </section>
 
   <section class="tour-step" id="step-1" hidden>
-    <h1><small>第 1 步，共 4 步</small>連上模型</h1>
+    <h1><small>第 1 步，共 5 步</small>連上模型</h1>
     <p>Deska 用公司的模型回答問題。這裡的欄位和設定頁「模型」分頁是同一份；位址和模型名稱通常已經填好，你只需要填自己的 API Key。</p>
     <div class="field">
       <span class="label">API 格式</span>
@@ -120,7 +122,7 @@ button.tour-card:hover{border-color:var(--blue-solid)}
   </section>
 
   <section class="tour-step" id="step-2" hidden>
-    <h1><small>第 2 步，共 4 步</small>團隊共享位置</h1>
+    <h1><small>第 2 步，共 5 步</small>團隊共享位置</h1>
     <p>同事整理好的知識庫通常放在一個共享資料夾。把那個資料夾告訴 Deska，它會列出裡面有哪些知識庫。</p>
     <ul class="roots" id="t-roots"></ul>
     <div class="row-fields">
@@ -132,7 +134,7 @@ button.tour-card:hover{border-color:var(--blue-solid)}
   </section>
 
   <section class="tour-step" id="step-3" hidden>
-    <h1><small>第 3 步，共 4 步</small>挑幾個知識庫</h1>
+    <h1><small>第 3 步，共 5 步</small>挑幾個知識庫</h1>
     <p>勾選想查的知識庫。這是唯讀的連結：你查得到內容，但不會改到同事的東西；之後隨時可以在設定頁加入或關掉。</p>
     <ul class="picks" id="t-picks"></ul>
     <div class="empty" id="t-picks-empty" hidden><svg class="icon"><use href="#i-book"/></svg><b>共享位置上還沒有可以加入的知識庫</b><span class="muted">可以先略過。之後到設定頁的「團隊的知識庫」再挑，或自己建立一個。</span></div>
@@ -140,7 +142,7 @@ button.tour-card:hover{border-color:var(--blue-solid)}
   </section>
 
   <section class="tour-step" id="step-4" hidden>
-    <h1><small>第 4 步，共 4 步</small>設定你的熱鍵</h1>
+    <h1><small>第 4 步，共 5 步</small>設定你的熱鍵</h1>
     <p>在任何程式裡按下熱鍵，就能叫出 Deska。點一下欄位，再直接在鍵盤上按想用的組合鍵；用預設的也可以，直接按「儲存並繼續」。</p>
     <div class="field"><label class="label" for="t-hotkey">叫出提問框</label><input class="input mono" id="t-hotkey" aria-label="叫出提問框的熱鍵" autocomplete="off" spellcheck="false"><span class="hint">按一下就跳出輸入框，問完自動收起來。</span></div>
     <div class="field"><label class="label" for="t-note-hotkey">叫出隨手記</label><input class="input mono" id="t-note-hotkey" aria-label="叫出隨手記的熱鍵" autocomplete="off" spellcheck="false"><span class="hint">跳出一張便條，想到什麼先寫下來。不想用熱鍵的話，之後從系統匣選單開。</span></div>
@@ -149,6 +151,20 @@ button.tour-card:hover{border-color:var(--blue-solid)}
   </section>
 
   <section class="tour-step" id="step-5" hidden>
+    <h1><small>第 5 步，共 5 步</small>如果 Deska 被防毒軟體攔下</h1>
+    <p>Deska 是內部自己打包的程式，沒有數位簽章，Windows 的防毒偶爾會把它誤判成威脅並刪掉。遇到時 Deska 會突然關閉、打不開，或系統匣圖示不見。照下面的步驟就能恢復，知識庫與筆記不會受影響。</p>
+    <ol class="tour-list">
+      <li>開啟 <b>Windows 安全性</b> → <b>病毒與威脅防護</b> → <b>保護歷程記錄</b>。</li>
+      <li>點開最上面那一筆，確認「受影響的項目」是 <span class="mono">Deska.exe</span>。</li>
+      <li>按右下角的 <b>動作</b>：有 <b>還原</b> 就先按還原，把檔案放回來。</li>
+      <li>再按一次 <b>動作</b>，選 <b>允許在裝置上</b>。只按還原、沒有允許的話，之後還會再被刪一次。</li>
+      <li>重新對 <span class="mono">Deska.exe</span> 按兩下啟動。</li>
+    </ol>
+    <div class="alert info"><svg class="icon"><use href="#i-info"/></svg><div>「動作」裡沒有這兩個選項，或按了沒有作用，代表公司的設定不允許自行處理，請聯絡 IT 協助放行。還原之後開機沒有自動啟動時，到設定把「登入 Windows 時自動啟動 Deska」關掉再打開一次。</div></div>
+    <p class="hint">這一頁之後還找得到：設定 → 關於與支援 → 重新開始導覽。</p>
+  </section>
+
+  <section class="tour-step" id="step-6" hidden>
     <h1>設定好了，可以開始用</h1>
     <p>Deska 會待在系統匣（螢幕右下角）。下面是最常用的四件事，點一下可以直接打開。</p>
     <div class="tour-cards">

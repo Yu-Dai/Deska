@@ -1,9 +1,9 @@
-/* 初次導覽：連上模型、團隊共享位置、挑知識庫、設定熱鍵。每一步都可以略過。筆記的介紹放在完成頁。 */
+/* 初次導覽：連上模型、團隊共享位置、挑知識庫、設定熱鍵、被防毒攔下時怎麼處理。每一步都可以略過。筆記的介紹放在完成頁。 */
 (function () {
   'use strict';
   const el = (id) => document.getElementById(id);
-  const LAST_STEP = 5;
-  const NEXT_TEXT = ['開始', '儲存並繼續', '繼續', '', '儲存並繼續', '開始使用'];
+  const LAST_STEP = 6;
+  const NEXT_TEXT = ['開始', '儲存並繼續', '繼續', '', '儲存並繼續', '知道了，繼續', '開始使用'];
   let step = 0;
   let team = { roots: [], entries: [], problems: [], scanning: false };
   let hotkeysReady = false;
@@ -33,12 +33,12 @@
   function show(target) {
     step = target;
     for (let index = 0; index <= LAST_STEP; index += 1) el(`step-${index}`).hidden = index !== step;
-    const inSteps = step >= 1 && step <= 4;
+    const inSteps = step >= 1 && step <= 5;
     el('dots').hidden = !inSteps;
     el('dots').querySelectorAll('i').forEach((dot, index) => {
       dot.className = index + 1 < step ? 'is-done' : index + 1 === step ? 'is-now' : '';
     });
-    el('dots-text').textContent = inSteps ? `第 ${step} 步，共 4 步` : '';
+    el('dots-text').textContent = inSteps ? `第 ${step} 步，共 5 步` : '';
     el('t-back').hidden = step === 0 || step === LAST_STEP;
     el('t-skip').hidden = !(step >= 1 && step <= 4);
     // 「全部略過」只在還沒開始時提供；開始之後每一步有自己的略過。
