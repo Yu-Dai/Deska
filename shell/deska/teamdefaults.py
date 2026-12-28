@@ -1,6 +1,6 @@
 """團隊預設設定：打包時附上的一份檔案，讓新安裝的 Deska 一開始就有公司的模型位址、模型名稱與團隊共享位置。
 
-檔案是 team-defaults.json，放在 Deska.exe 旁邊（優先）或安裝包的資源資料夾：
+檔案是 team-defaults.json，放在安裝包的資源資料夾（打包後是 Deska.exe 旁邊的 _internal 資料夾）：
 
     {
       "model": { "base_url": "http://模型主機/v1", "model": "模型名稱", "api_format": "openai" },
@@ -14,7 +14,6 @@ git_installer_dir 不會抄進使用者的設定：每次要用時直接讀這�
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -25,10 +24,7 @@ _MODEL_KEYS = ("base_url", "model", "api_format", "api_key_header")
 
 
 def _candidates() -> list[Path]:
-    found = [paths.resource_root() / FILE_NAME]
-    if getattr(sys, "frozen", False):
-        found.insert(0, Path(sys.executable).parent / FILE_NAME)
-    return found
+    return [paths.resource_root() / FILE_NAME]
 
 
 def _raw() -> tuple[dict[str, Any], Path | None]:

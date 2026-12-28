@@ -133,17 +133,20 @@ if ($LASTEXITCODE -ne 0) { Fail "PyInstaller 打包失敗，請把上面的錯�
 if (-not (Test-Path (Join-Path $Root "dist\Deska\Deska.exe"))) { Fail "打包結束了，但找不到 dist\Deska\Deska.exe" }
 
 # 打包時間：版本號相同的兩份打包靠它分辨新舊，會顯示在導覽與設定頁的版本旁邊。
+# 這兩個檔案放在 dist\Deska\_internal（程式的資源資料夾），Deska.exe 旁邊保持乾淨。
+$Internal = Join-Path $Root "dist\Deska\_internal"
+if (-not (Test-Path $Internal -PathType Container)) { Fail "找不到 dist\Deska\_internal，打包出來的資料夾結構和預期的不同" }
 $Built = Get-Date -Format "yyyy-MM-dd HH:mm"
-[System.IO.File]::WriteAllText((Join-Path $Root "dist\Deska\build-info.json"), "{`"built`": `"$Built`"}", (New-Object System.Text.UTF8Encoding $false))
+[System.IO.File]::WriteAllText((Join-Path $Internal "build-info.json"), "{`"built`": `"$Built`"}", (New-Object System.Text.UTF8Encoding $false))
 Write-Host "已記下打包時間：$Built"
 
-# 團隊預設設定：有 packaging\team-defaults.json 就放到 Deska.exe 旁邊，同事第一次啟動時會自動帶入
+# 團隊預設設定：有 packaging\team-defaults.json 就放進 dist\Deska\_internal，同事第一次啟動時會自動帶入
 # 模型位址、模型名稱、團隊共享位置與 Git 安裝程式的位置（金鑰不放在這裡，每個人自己填）。格式見 team-defaults.example.json。
 $TeamDefaults = Join-Path $PSScriptRoot "team-defaults.json"
 if (Test-Path $TeamDefaults) {
     & $Py -c "import json, sys; json.load(open(sys.argv[1], encoding='utf-8-sig'))" $TeamDefaults
     if ($LASTEXITCODE -ne 0) { Fail "packaging\team-defaults.json 不是正確的 JSON，請對照 team-defaults.example.json 修正" }
-    Copy-Item $TeamDefaults (Join-Path $Root "dist\Deska\team-defaults.json") -Force
+    Copy-Item $TeamDefaults (Join-Path $Internal "team-defaults.json") -Force
     Write-Host "已附上團隊預設設定 team-defaults.json"
 } else {
     Write-Host "沒有 packaging\team-defaults.json，這次不附團隊預設設定（同事要自己填模型位址）"
