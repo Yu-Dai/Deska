@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
-from . import __version__, converter, kbmanager, paths
+from . import __version__, buildinfo, converter, gitsetup, kbmanager, paths
 from .modeltest import test_model
 from .settings import Settings
 
@@ -113,9 +113,9 @@ def _notes_row(notes: Any) -> dict[str, str]:
 
 
 def _git_row() -> dict[str, str]:
-    git = shutil.which("git")
+    git = gitsetup.find_git()
     if not git:
-        return row("git", "git", BAD, "找不到 git", "共享知識庫與「加入我的知識庫」需要它，請安裝 Git for Windows")
+        return row("git", "git", BAD, "找不到 git", "共享知識庫與「加入我的知識庫」需要它。安裝方式見：設定 → 關於與支援 → 重新開始導覽")
     return row("git", "git", OK, git)
 
 
@@ -143,9 +143,10 @@ def status_rows(core: Any) -> list[dict[str, str]]:
 
 def about(core: Any) -> dict[str, Any]:
     return {
-        "version": __version__,
+        "version": buildinfo.label(),
         "kbFormat": kbmanager.supported_format(),
-        "installDir": str(Path(sys.executable).parent if getattr(sys, "frozen", False) else paths.resource_root()),
+        "installDir": str(paths.install_dir()),
+        "built": buildinfo.built(),
         "dataDir": str(paths.data_dir()),
         "system": platform.platform(),
     }

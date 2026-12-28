@@ -254,6 +254,21 @@
     open_tour: async () => { window.__tourOpened = true; },
     tour_state: async () => ({ ok: true, version: '0.1.0', seen: false, hotkey: 'Ctrl+Alt+Space', noteHotkey: 'Alt+`', defaultHotkey: 'Ctrl+Alt+Space', defaultNoteHotkey: 'Alt+`',
       model: { baseUrl: 'http://llm.corp.example/v1', model: 'qwen3.6-35b', hasKey: false, apiFormat: 'openai', apiKeyHeader: 'api-key' } }),
+    // 導覽的 git 頁：?git=none 沒裝、?git=noid 裝了沒設定身分、不帶就是都好了。?nodir 表示沒有設定安裝程式的位置。
+    git_state: async () => {
+      const mode = window.__gitMode !== undefined ? window.__gitMode : new URLSearchParams(location.search).get('git');
+      const dir = new URLSearchParams(location.search).has('nodir') ? '' : '\\\\fileserver\\software\\git';
+      if (mode === 'none') return { ok: true, ready: false, installed: false, name: '', email: '', installerDir: dir };
+      if (mode === 'noid') return { ok: true, ready: false, installed: true, name: '', email: '', installerDir: dir };
+      return { ok: true, ready: true, installed: true, name: '王小明', email: 'ming@example.com', installerDir: dir };
+    },
+    git_set_identity: async (name, email) => {
+      if (!String(name).trim()) return { ok: false, message: '請填名字' };
+      if (!String(email).includes('@')) return { ok: false, message: 'Email 的格式不對，要像 name@example.com 這樣' };
+      window.__gitIdentity = { name, email }; window.__gitMode = null;
+      return { ok: true };
+    },
+    git_open_installer: async () => { window.__gitOpened = true; return { ok: true }; },
     tour_finish: async (action) => { window.__tourFinished = action || 'done'; return { ok: true }; },
     tour_try_note: async () => ({ ok: true }),
     show_input: async () => {}, open_notebook: async () => {}, open_settings: async () => {}, hide_window: async () => {},

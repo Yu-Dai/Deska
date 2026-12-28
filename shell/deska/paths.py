@@ -22,6 +22,13 @@ def resource_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
+def install_dir() -> Path:
+    """使用者看得到的安裝資料夾：打包後是 Deska.exe 所在的資料夾，開發時是倉庫。"""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).parent
+    return resource_root()
+
+
 def ui_dir() -> Path:
     return resource_root() / "ui"
 

@@ -4,5 +4,6 @@
     "model": "qwen3.6-35b",
     "api_format": "openai"
   },
-  "team_roots": ["\\\\fileserver\\share\\kb"]
+  "team_roots": ["\\\\fileserver\\share\\kb"],
+  "git_installer_dir": "\\\\fileserver\\software\\git"
 }

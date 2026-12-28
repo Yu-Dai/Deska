@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import __version__, artifacts, autostart, catalog, citations, contextmenu, converter, exttools, ingest, kbmanager, links, nothink, packmap, paths, removal, scope as scope_module, skills as skills_module, sourcelist, support, teamdir, versions
+from . import __version__, artifacts, autostart, buildinfo, gitsetup, catalog, citations, contextmenu, converter, exttools, ingest, kbmanager, links, nothink, packmap, paths, removal, scope as scope_module, skills as skills_module, sourcelist, support, teamdir, versions
 from . import settings as settings_module
 from .client import ApiError
 from .modeltest import test_model
@@ -915,7 +915,7 @@ class ShellCore:
     def state(self) -> dict[str, Any]:
         tab, self._initial_tab = self._initial_tab, None
         return {
-            "version": __version__, "settings": self.settings.public_dict(), "initialTab": tab,
+            "version": buildinfo.label(), "settings": self.settings.public_dict(), "initialTab": tab,
             "defaultHotkey": settings_module.DEFAULT_HOTKEY, "defaultNoteHotkey": settings_module.DEFAULT_NOTE_HOTKEY,
             "serviceError": self._service_error, "warnings": list(self.service.warnings), "hotkeyError": self._hotkey_error,
             "noteHotkeyError": self.notes.hotkey_error,
@@ -1146,12 +1146,22 @@ class ShellCore:
     def tour_state(self) -> dict[str, Any]:
         model = self.settings.model
         return {
-            "ok": True, "version": __version__, "seen": self.settings.window.tour_seen,
+            "ok": True, "version": buildinfo.label(), "seen": self.settings.window.tour_seen,
             "model": {"baseUrl": model.base_url, "model": model.model, "hasKey": bool(model.api_key), "apiFormat": model.api_format,
                       "apiKeyHeader": model.api_key_header},
             "hotkey": self.settings.window.hotkey, "noteHotkey": self.settings.notes.hotkey,
             "defaultHotkey": settings_module.DEFAULT_HOTKEY, "defaultNoteHotkey": settings_module.DEFAULT_NOTE_HOTKEY,
         }
+
+    def git_state(self) -> dict[str, Any]:
+        """導覽第一步之前的檢查：git 裝了沒、名字與 Email 設了沒。"""
+        return gitsetup.state()
+
+    def git_set_identity(self, name: str, email: str) -> dict[str, Any]:
+        return gitsetup.set_identity(name, email)
+
+    def git_open_installer(self) -> dict[str, Any]:
+        return gitsetup.open_installer_dir()
 
     def tour_finish(self, action: str = "") -> dict[str, Any]:
         """導覽結束（走完或略過）：記下看過了，之後不再自動出現。action 是結束後要順便開的東西。"""

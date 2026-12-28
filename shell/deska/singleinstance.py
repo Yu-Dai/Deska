@@ -23,6 +23,7 @@ _HANDOFF_WAIT_SECONDS = 20
 _RETRY_SECONDS = 0.25
 _MAX_MESSAGE_BYTES = 256 * 1024
 _lock_handle: Any = None
+PING = "ping"  # 只確認對方活著，不做任何事
 
 
 def _info_file():
@@ -60,6 +61,23 @@ def _send(command: dict) -> bool:
         return False
 
 
+def running_install_dir(wait_seconds: float = _HANDOFF_WAIT_SECONDS) -> str | None:
+    """已經在執行的那一個 Deska 是從哪個資料夾啟動的。等它準備好再回答；等不到回傳 None。
+
+    用途：使用者從另一個資料夾啟動（例如解壓了新版但舊版還在背景執行）時，要讓他知道，
+    不能默默把工作交給舊的那一份。"""
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        if _send({"action": PING}):
+            try:
+                return str(json.loads(_info_file().read_text(encoding="utf-8")).get("installDir") or "") or None
+            except (OSError, ValueError, AttributeError):
+                return None
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(_RETRY_SECONDS)
+
+
 def hand_off(command: dict, wait_seconds: float = _HANDOFF_WAIT_SECONDS) -> bool:
     """把指令交給已在執行的 Deska。它可能還在啟動，所以會重試一段時間。"""
     deadline = time.monotonic() + wait_seconds
@@ -77,7 +95,7 @@ def listen(on_command: Callable[[dict], None]) -> None:
     server.bind(("127.0.0.1", 0))
     server.listen(16)
     secret = secrets.token_hex(16)
-    _info_file().write_text(json.dumps({"port": server.getsockname()[1], "secret": secret}), encoding="utf-8")
+    _info_file().write_text(json.dumps({"port": server.getsockname()[1], "secret": secret, "installDir": str(paths.install_dir())}), encoding="utf-8")
 
     def serve() -> None:
         while True:
@@ -92,7 +110,8 @@ def listen(on_command: Callable[[dict], None]) -> None:
                     if message.pop("secret", None) != secret:
                         continue
                     connection.sendall(b"ok\n")
-                    on_command(message)
+                    if message.get("action") != PING:
+                        on_command(message)
                 except (OSError, ValueError):
                     continue
 

@@ -15,7 +15,7 @@ import subprocess
 import sys
 from typing import Callable
 
-from . import __version__, converter, kbmanager, paths, secretstore
+from . import __version__, converter, gitsetup, kbmanager, paths, secretstore
 from .hotkey import HotkeyListener
 from .service import AgentService, ServiceError
 from .settings import DEFAULT_HOTKEY, Settings, apply_update
@@ -97,7 +97,7 @@ def check_converter() -> str:
 
 
 def check_git() -> str:
-    git = shutil.which("git")
+    git = gitsetup.find_git()
     if not git:
         raise Failed("找不到 git。共享知識庫與「加入我的知識庫」需要 git，請先安裝 Git for Windows")
     return _run(git, "--version")

@@ -37,6 +37,11 @@ body{display:flex;flex-direction:column;height:100vh;overflow:hidden;background:
 .tour-card .icon{width:18px;height:18px;color:var(--blue-strong)}
 button.tour-card{cursor:pointer}
 button.tour-card:hover{border-color:var(--blue-solid)}
+.git-part{display:flex;flex-direction:column;gap:10px;padding:14px;border:1px solid var(--line);border-radius:var(--r-box);background:var(--surface)}
+.git-part>.row b{font-size:15px}
+.git-part [hidden]{display:none}
+.git-part>div:not(.row):not([hidden]){display:flex;flex-direction:column;gap:12px}
+.git-part .row-fields{margin-top:2px}
 .tour-list{margin:0;padding-left:22px;display:flex;flex-direction:column;gap:8px;font-size:14px;line-height:1.6;color:var(--ink-2)}
 .tour-list b{color:var(--ink)}
 .tour-kbd{display:inline-block;padding:1px 6px;border:1px solid var(--line-strong);border-radius:4px;background:var(--surface);font-family:var(--font-mono);font-size:12px;color:var(--ink)}
@@ -99,6 +104,36 @@ button.tour-card:hover{border-color:var(--blue-solid)}
       <li><span class="n">4</span><div><b>設定你的熱鍵</b><span>選好叫出提問框和隨手記的按鍵，直接在鍵盤上按就能設定。</span></div></li>
       <li><span class="n">5</span><div><b>被防毒軟體攔下時怎麼處理</b><span>Deska 偶爾會被防毒誤判並刪掉，先知道怎麼還原與放行。</span></div></li>
     </ol>
+  </section>
+
+  <section class="tour-step" id="step-git" hidden>
+    <h1><small>開始之前</small>先把 git 準備好</h1>
+    <p>Deska 用 git 這個工具取得同事的知識庫，也用它記錄你加入的內容是誰整理的。其他需要的東西 Deska 都自己帶了，只有 git 要裝在電腦上。</p>
+
+    <div class="git-part" id="g-install">
+      <div class="row"><b>1. 安裝 git</b><span class="status" id="g-install-status"></span></div>
+      <div id="g-install-todo">
+        <ol class="tour-list">
+          <li id="g-where">按「開啟安裝程式的資料夾」，位置是 <span class="mono" id="g-dir"></span>。</li>
+          <li>對裡面的 Git 安裝程式按兩下，每一頁都直接按「Next」用預設值，直到安裝完成。</li>
+          <li>回到這裡按右下角的「重新檢查」。</li>
+        </ol>
+        <div class="row"><button type="button" class="btn btn-secondary" id="g-open">開啟安裝程式的資料夾</button></div>
+        <div class="alert warn" id="g-no-dir" hidden><svg class="icon"><use href="#i-alert"/></svg><div>這份 Deska 沒有設定 Git 安裝程式的位置。請向 IT 或提供 Deska 的同事要 Git for Windows 的安裝程式，裝好後回來按「重新檢查」。</div></div>
+      </div>
+    </div>
+
+    <div class="git-part" id="g-identity">
+      <div class="row"><b>2. 設定你的名字與 Email</b><span class="status" id="g-identity-status"></span></div>
+      <div id="g-identity-todo">
+        <p class="hint">你加入知識庫的內容會標上這個名字，同事才知道是誰整理的。填好按「儲存並繼續」，Deska 會幫你寫進 git 的設定。</p>
+        <div class="row-fields">
+          <div class="field"><label class="label" for="g-name">名字</label><input class="input" id="g-name" autocomplete="off" spellcheck="false"><span class="hint">同事認得出來的名字，中英文都可以。</span></div>
+          <div class="field"><label class="label" for="g-email">Email</label><input class="input mono" id="g-email" autocomplete="off" spellcheck="false"><span class="hint">公司的 Email。</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="alert bad" id="g-error" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="g-error-text"></div></div>
   </section>
 
   <section class="tour-step" id="step-1" hidden>

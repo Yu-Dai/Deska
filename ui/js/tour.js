@@ -1,4 +1,4 @@
-/* 初次導覽：連上模型、團隊共享位置、挑知識庫、設定熱鍵、被防毒攔下時怎麼處理。每一步都可以略過。筆記的介紹放在完成頁。 */
+/* 初次導覽：開始之前先確認 git（沒裝好才顯示）、連上模型、團隊共享位置、挑知識庫、設定熱鍵、被防毒攔下時怎麼處理。每一步都可以略過。筆記的介紹放在完成頁。 */
 (function () {
   'use strict';
   const el = (id) => document.getElementById(id);
@@ -7,6 +7,9 @@
   let step = 0;
   let team = { roots: [], entries: [], problems: [], scanning: false };
   let hotkeysReady = false;
+  // 「開始之前」那一頁（git）不算在五步裡，只有 git 沒裝好或身分沒設定時才出現。
+  let atGit = false;
+  let git = { ready: true, installed: true, name: '', email: '', installerDir: '' };
 
   function node(tag, className, text) {
     const created = document.createElement(tag);
@@ -32,6 +35,8 @@
 
   function show(target) {
     step = target;
+    atGit = false;
+    el('step-git').hidden = true;
     for (let index = 0; index <= LAST_STEP; index += 1) el(`step-${index}`).hidden = index !== step;
     const inSteps = step >= 1 && step <= 5;
     el('dots').hidden = !inSteps;
@@ -47,6 +52,73 @@
     document.querySelector('.tour-body').scrollTop = 0;
     if (step === 2 || step === 3) loadTeam();
   }
+
+  // ---- 開始之前：git ----
+
+  function gitError(message) {
+    el('g-error').hidden = !message;
+    el('g-error-text').textContent = message || '';
+  }
+
+  function mark(badge, done, todoText) {
+    badge.className = 'status ' + (done ? 'ok' : 'bad');
+    badge.textContent = done ? '已完成' : todoText;
+  }
+
+  function drawGit() {
+    mark(el('g-install-status'), git.installed, '還沒安裝');
+    el('g-install-todo').hidden = git.installed;
+    const hasDir = Boolean(git.installerDir);
+    el('g-where').hidden = !hasDir;
+    el('g-open').hidden = !hasDir;
+    el('g-no-dir').hidden = hasDir;
+    el('g-dir').textContent = git.installerDir || '';
+    const identityDone = Boolean(git.name && git.email);
+    mark(el('g-identity-status'), identityDone, git.installed ? '還沒設定' : '裝好 git 之後再設定');
+    // 還沒裝 git 時先不讓填：填了也存不進去。
+    el('g-identity-todo').hidden = identityDone || !git.installed;
+    if (!el('g-name').value) el('g-name').value = git.name || '';
+    if (!el('g-email').value) el('g-email').value = git.email || '';
+    el('t-next').textContent = git.installed ? '儲存並繼續' : '重新檢查';
+  }
+
+  function showGit() {
+    for (let index = 0; index <= LAST_STEP; index += 1) el(`step-${index}`).hidden = true;
+    atGit = true;
+    el('step-git').hidden = false;
+    el('dots').hidden = true;
+    el('t-back').hidden = false;
+    el('t-skip').hidden = false;
+    el('t-skip-all').hidden = true;
+    gitError('');
+    drawGit();
+    document.querySelector('.tour-body').scrollTop = 0;
+  }
+
+  // 按「開始」之後先檢查；都好了就直接進第 1 步，使用者不會看到這一頁。
+  async function enterSteps() {
+    git = await Deska.call('git_state');
+    if (git.ok && !git.ready) showGit(); else show(1);
+  }
+
+  async function gitNext() {
+    if (!git.installed) {
+      git = await Deska.call('git_state');
+      if (!git.installed) { drawGit(); gitError('還是找不到 git。安裝完成了嗎？裝好之後再按一次「重新檢查」；已經裝好卻還是找不到的話，把 Deska 結束再重新開啟。'); return; }
+      if (git.ready) { show(1); return; }
+      gitError('');
+      drawGit();
+      return;
+    }
+    const saved = await Deska.call('git_set_identity', el('g-name').value, el('g-email').value);
+    if (!saved.ok) { gitError(saved.message || '儲存失敗'); return; }
+    show(1);
+  }
+
+  el('g-open').addEventListener('click', () => busy(el('g-open'), async () => {
+    const opened = await Deska.call('git_open_installer');
+    gitError(opened.ok ? '' : opened.message);
+  }));
 
   // ---- 第 1 步：模型 ----
 
@@ -197,14 +269,16 @@
   const finish = (action) => Deska.call('tour_finish', action || '');
 
   el('t-next').addEventListener('click', () => busy(el('t-next'), async () => {
+    if (atGit) { await gitNext(); return; }
+    if (step === 0) { await enterSteps(); return; }
     if (step === 1 && !(await saveModel())) return;
     if (step === 3 && picked().length > 0 && !(await addPicked())) return;
     if (step === 4 && !(await saveHotkeys())) return;
     if (step === LAST_STEP) { await finish(''); return; }
     show(step + 1);
   }));
-  el('t-skip').addEventListener('click', () => show(step + 1));
-  el('t-back').addEventListener('click', () => show(step - 1));
+  el('t-skip').addEventListener('click', () => show(atGit ? 1 : step + 1));
+  el('t-back').addEventListener('click', () => show(atGit ? 0 : step - 1));
   // 全部略過：尊重使用者的選擇，直接關掉，不再多說。
   el('t-skip-all').addEventListener('click', () => finish(''));
   el('t-try-note').addEventListener('click', () => Deska.call('tour_try_note'));

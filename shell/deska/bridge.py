@@ -222,6 +222,15 @@ class Api:
     def tour_state(self) -> dict[str, Any]:
         return self._safe("tour_state", lambda: self._core.tour_state(), {"ok": False})
 
+    def git_state(self) -> dict[str, Any]:
+        return self._safe("git_state", lambda: self._core.git_state(), {"ok": False})
+
+    def git_set_identity(self, name: str = "", email: str = "") -> dict[str, Any]:
+        return self._safe("git_set_identity", lambda: self._core.git_set_identity(str(name or ""), str(email or "")), {"ok": False})
+
+    def git_open_installer(self) -> dict[str, Any]:
+        return self._safe("git_open_installer", lambda: self._core.git_open_installer(), {"ok": False})
+
     def tour_finish(self, action: str = "") -> dict[str, Any]:
         return self._safe("tour_finish", lambda: self._core.tour_finish(str(action or "")), {"ok": False})
 

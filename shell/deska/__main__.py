@@ -4,11 +4,26 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import sys
 from logging.handlers import RotatingFileHandler
 
 from . import __version__, paths, singleinstance
 
 LOG_MAX_BYTES = 1_000_000
+
+
+def _same_folder(first: str, second: str) -> bool:
+    return os.path.normcase(os.path.normpath(first)) == os.path.normcase(os.path.normpath(second))
+
+
+def _tell_user(text: str) -> None:
+    """還沒有任何視窗時要告訴使用者一件事：Windows 用系統的訊息方塊，其他系統印出來。"""
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, text, "Deska", 0x30 | 0x40000)  # 驚嘆號圖示、顯示在最上層
+    else:
+        print(text, file=sys.stderr)
 
 
 def main() -> int:
@@ -48,7 +63,17 @@ def main() -> int:
         command = {"action": "show"}
 
     if not singleinstance.acquire():
-        # 已經有一個 Deska 在執行（或正在啟動）：把要做的事交給它。
+        # 已經有一個 Deska 在執行（或正在啟動）。同一份：把要做的事交給它。
+        # 不同資料夾的另一份（常見於解壓了新版、舊版還在背景）：講清楚，不默默交給舊的。
+        running = singleinstance.running_install_dir()
+        if running and not _same_folder(running, str(paths.install_dir())):
+            _tell_user(
+                "另一個位置的 Deska 正在執行：\n\n"
+                f"    {running}\n\n"
+                "你現在開的這一份沒有啟動。\n"
+                "要改用這一份：先在右下角系統匣的 Deska 圖示按右鍵選「結束」，再開一次。\n\n"
+                f"這一份的位置：{paths.install_dir()}")
+            return 1
         singleinstance.hand_off(command)
         return 0
 
