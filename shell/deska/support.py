@@ -145,7 +145,7 @@ def about(core: Any) -> dict[str, Any]:
     return {
         "version": __version__,
         "kbFormat": kbmanager.supported_format(),
-        "installDir": str(Path(sys.executable).parent if getattr(sys, "frozen", False) else paths.resource_root()),
+        "installDir": str(paths.resource_root()),
         "dataDir": str(paths.data_dir()),
         "system": platform.platform(),
     }

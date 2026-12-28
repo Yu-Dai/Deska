@@ -1,4 +1,4 @@
-"""進入點：python -m deska（開發）或打包後的 Deska.exe。"""
+"""進入點：python -m deska（開發）或打包後的 Deska.bat（它用內附的 pythonw.exe 執行 run_deska.py）。"""
 from __future__ import annotations
 
 import argparse

@@ -6,7 +6,8 @@ Windows 11 上，這種方式加入的項目會出現在右鍵選單的「顯示
 from __future__ import annotations
 
 import sys
-from pathlib import Path
+
+from . import paths
 
 MENU_LABEL = "加入我的知識庫"
 _KEY_NAME = "DeskaAddToKnowledgeBase"
@@ -15,13 +16,8 @@ _PARENTS = (r"Software\Classes\*\shell", r"Software\Classes\Directory\shell")
 
 
 def launch_command() -> str:
-    """右鍵選單要執行的指令。打包後是 Deska.exe；開發時用不會跳出主控台視窗的 pythonw。"""
-    if getattr(sys, "frozen", False):
-        return f'"{sys.executable}" --add "%1"'
-    python = Path(sys.executable)
-    windowless = python.with_name("pythonw.exe")
-    runner = Path(__file__).resolve().parents[1] / "run_deska.py"
-    return f'"{windowless if windowless.exists() else python}" "{runner}" --add "%1"'
+    """右鍵選單要執行的指令：用 pythonw.exe 執行啟動檔，帶上被點的檔案。"""
+    return f'{paths.launch_prefix()} --add "%1"'
 
 
 def is_supported() -> bool:

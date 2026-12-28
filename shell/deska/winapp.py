@@ -97,6 +97,21 @@ def _on_any_screen(x: int, y: int, size: int) -> bool:
 app_icon = appicon.app_icon
 
 
+def _claim_taskbar_identity() -> None:
+    """告訴 Windows 這個程式是 Deska，不是「Python」。
+
+    Deska 由 pythonw.exe 執行，不做這一步的話，工作列會把它和電腦上其他用 Python 開的視窗疊在同一格、顯示 Python 的圖示。
+    只影響工作列的分組與圖示，失敗不影響功能。"""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Deska.KnowledgeAssistant")
+    except (OSError, AttributeError):
+        log.warning("無法設定工作列的程式識別", exc_info=True)
+
+
 def _show_without_focus(window: Any) -> bool:
     """顯示視窗但不把鍵盤焦點搶過來。pywebview 的 show() 一定會啟用視窗，使用者正在別處打字時會被打斷。"""
     if sys.platform != "win32":
@@ -530,6 +545,7 @@ def run_with_commands(pending: list[dict]) -> None:
 
     try:
         # 頁面用本機檔案載入；private_mode 關閉才能記住主題等偏好。
+        _claim_taskbar_identity()
         webview.start(after_start, private_mode=False, storage_path=str(paths.data_dir() / "webview"), icon=app_icon())
     finally:
         core.shutdown()

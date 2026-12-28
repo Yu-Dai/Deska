@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import logging
 import sys
-from pathlib import Path
+
+from . import paths
 
 log = logging.getLogger("deska")
 
@@ -12,12 +13,8 @@ _RUN_NAME = "Deska"
 
 
 def launch_command() -> str:
-    """開機時要執行的指令。打包後是 Deska.exe 本身；開發時用不會跳出黑色視窗的 pythonw 執行啟動檔。"""
-    if getattr(sys, "frozen", False):
-        return f'"{sys.executable}"'
-    runner = Path(sys.executable).with_name("pythonw.exe")
-    script = Path(__file__).resolve().parents[1] / "run_deska.py"
-    return f'"{runner if runner.exists() else sys.executable}" "{script}"'
+    """開機時要執行的指令：用 pythonw.exe 執行啟動檔。"""
+    return paths.launch_prefix()
 
 
 def apply(enabled: bool) -> str | None:

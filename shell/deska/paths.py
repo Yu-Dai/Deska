@@ -1,6 +1,8 @@
 """所有路徑集中在這裡決定，其他模組不自己拼路徑。
 
-開發時資源在倉庫裡；打包後在安裝資料夾裡。使用者資料一律放在使用者目錄，不放安裝資料夾。
+開發時資源在倉庫裡；打包後在安裝資料夾裡，兩邊的資料夾結構相同（shell/、ui/、agent/、runtime/）。
+打包後不是單一執行檔：安裝資料夾帶一份官方的 Python（python/），由它執行 shell/run_deska.py。
+使用者資料一律放在使用者目錄，不放安裝資料夾。
 """
 from __future__ import annotations
 
@@ -17,9 +19,21 @@ def resource_root() -> Path:
     override = os.environ.get("DESKA_RESOURCE_ROOT")
     if override:
         return Path(override)
-    if getattr(sys, "frozen", False):
-        return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
     return Path(__file__).resolve().parents[2]
+
+
+def launcher_script() -> Path:
+    """啟動 Deska 的 Python 檔。開機自動啟動與右鍵選單都執行它。"""
+    return Path(__file__).resolve().parents[1] / "run_deska.py"
+
+
+def launch_prefix() -> str:
+    """啟動 Deska 的指令開頭（已加引號），後面可以再接參數。
+
+    用不會跳出黑色視窗的 pythonw.exe；-I 讓它不受這台電腦的 PYTHONPATH 與使用者自己裝的套件影響。"""
+    python = Path(sys.executable)
+    windowless = python.with_name("pythonw.exe")
+    return f'"{windowless if windowless.exists() else python}" -I "{launcher_script()}"'
 
 
 def ui_dir() -> Path:

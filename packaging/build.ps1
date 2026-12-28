@@ -1,5 +1,6 @@
 ﻿<#
 Deska 打包腳本。在可以連網路的 Windows 電腦上執行，產生可以直接帶走使用的 dist\Deska 資料夾與 zip。
+不產生自己的 exe：帶走這台電腦上官方的 Python（有數位簽章），由它執行 Deska 的程式。
 
 最簡單的用法：在檔案總管對 packaging\build.bat 按兩下（視窗會停在最後，不會自己關掉）。
 要帶走的兩個套件已經放在 packages\ 裡（llm-wiki 與 to-markdown），不用另外指定位置。
@@ -8,7 +9,7 @@ Deska 打包腳本。在可以連網路的 Windows 電腦上執行，產生可�
 也可以自己下指令：
   powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 
-需要先裝好：Python 3.11 以上、Node.js 22.18 以上、git。
+需要先裝好：python.org 安裝版的 Python 3.11 以上（不能是 Microsoft Store 版或 conda）、Node.js 22.18 以上、git。
 #>
 param(
     [string]$Python = "python"
@@ -118,21 +119,59 @@ New-Item -ItemType Directory -Force $TomdDir | Out-Null
 Copy-Tree (Join-Path $ToMarkdownPath "scripts") (Join-Path $TomdDir "scripts") @("__pycache__")
 Write-Host "已帶入轉檔腳本"
 
-# ---- 4. 打包 ----
-Step "4/5 安裝 Python 套件並打包（需要幾分鐘）"
-$Venv = Join-Path $Root "build\venv"
-if (-not (Test-Path (Join-Path $Venv "Scripts\python.exe"))) {
-    & $Python -m venv $Venv
-    if ($LASTEXITCODE -ne 0) { Fail "建立 Python 虛擬環境失敗。請確認已安裝 Python 3.11 以上，而且 python 指令可以用" }
+# ---- 4. 組合 ----
+# 不產生自己的執行檔：帶走這台電腦上官方的 Python（有 Python Software Foundation 的數位簽章），由它執行 Deska 的程式。
+# 自己打包出來、沒有簽章的 exe 容易被防毒當成來路不明的程式刪掉。
+Step "4/5 帶入 Python 並組合（需要幾分鐘）"
+$PyHome = (& $Python -c "import sys; print(sys.base_prefix)").Trim()
+if ($LASTEXITCODE -ne 0 -or -not $PyHome) { Fail "無法執行 $Python。請確認已安裝 Python 3.11 以上，而且 python 指令可以用" }
+& $Python -c "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)"
+if ($LASTEXITCODE -ne 0) { Fail "這台電腦的 Python 太舊，需要 3.11 以上" }
+if ($PyHome -like "*WindowsApps*") { Fail "這台電腦的 Python 是從 Microsoft Store 安裝的，不能帶走。請到 python.org 下載安裝版，安裝後再執行一次" }
+foreach ($Name in @("python.exe", "pythonw.exe")) {
+    $Exe = Join-Path $PyHome $Name
+    if (-not (Test-Path $Exe)) { Fail "在 $PyHome 找不到 $Name。請用 python.org 的安裝版 Python（不要用 conda 或虛擬環境裡的 python 來執行打包）" }
+    $Signature = Get-AuthenticodeSignature $Exe
+    if ($Signature.Status -ne "Valid") { Fail "$Exe 沒有有效的數位簽章（狀態：$($Signature.Status)）。請改用 python.org 的官方安裝版，帶沒有簽章的 Python 出去一樣會被防毒攔" }
+    Write-Host "$Name 的簽章有效：$($Signature.SignerCertificate.Subject)"
 }
-$Py = Join-Path $Venv "Scripts\python.exe"
-# pip 會自己比對：已經裝好而且版本符合的套件不會重裝。
-Pip-Install $Py @("-r", "shell\requirements-dev.txt", "-r", "packages\to-markdown\requirements-pdf.txt")
-& $Py -m PyInstaller packaging\deska.spec --noconfirm --distpath dist --workpath build\pyinstaller
-if ($LASTEXITCODE -ne 0) { Fail "PyInstaller 打包失敗，請把上面的錯誤訊息回報" }
-if (-not (Test-Path (Join-Path $Root "dist\Deska\Deska.exe"))) { Fail "打包結束了，但找不到 dist\Deska\Deska.exe" }
+if (-not (Test-Path (Join-Path $PyHome "Lib\os.py"))) { Fail "在 $PyHome 找不到 Lib\os.py，這份 Python 不完整" }
 
-# 團隊預設設定：有 packaging\team-defaults.json 就放到 Deska.exe 旁邊，同事第一次啟動時會自動帶入
+$Out = Join-Path $Root "dist\Deska"
+if (Test-Path $Out) { Remove-Item $Out -Recurse -Force }
+New-Item -ItemType Directory -Force $Out | Out-Null
+
+# Python 本體：執行檔、DLL、標準函式庫。這台電腦另外裝的套件（site-packages）、測試、tkinter 不帶。
+$PyOut = Join-Path $Out "python"
+New-Item -ItemType Directory -Force $PyOut | Out-Null
+Get-ChildItem $PyHome -File | Where-Object { $_.Extension -in @(".exe", ".dll") -or $_.Name -eq "LICENSE.txt" } | Copy-Item -Destination $PyOut
+Copy-Tree (Join-Path $PyHome "DLLs") (Join-Path $PyOut "DLLs") @("__pycache__")
+Copy-Tree (Join-Path $PyHome "Lib") (Join-Path $PyOut "Lib") @("site-packages", "__pycache__", "test", "tests", "idlelib", "tkinter", "turtledemo", "ensurepip", "venv")
+$BundledPy = Join-Path $PyOut "python.exe"
+
+# Deska 用到的 Python 套件，直接裝進帶走的這一份 Python 裡。
+$SitePackages = Join-Path $PyOut "Lib\site-packages"
+New-Item -ItemType Directory -Force $SitePackages | Out-Null
+Pip-Install $Python @("--target", $SitePackages, "--no-compile", "-r", "shell\requirements.txt", "-r", "packages\to-markdown\requirements-pdf.txt")
+
+# Deska 的程式與資源，和開發時相同的資料夾結構。
+Copy-Tree (Join-Path $Root "shell\deska") (Join-Path $Out "shell\deska") @("__pycache__")
+Copy-Item (Join-Path $Root "shell\run_deska.py") (Join-Path $Out "shell\run_deska.py")
+Copy-Tree (Join-Path $Root "ui") (Join-Path $Out "ui") @(".git")
+Copy-Tree (Join-Path $Root "agent") (Join-Path $Out "agent") @("sessions", "test", "node_modules", ".git")
+Copy-Tree (Join-Path $Root "runtime") (Join-Path $Out "runtime") @(".git", "__pycache__")
+Copy-Item (Join-Path $PSScriptRoot "launch\Deska.bat") $Out
+Copy-Item (Join-Path $PSScriptRoot "launch\Deska-check.bat") $Out
+
+# 用帶走的這一份 Python 實際載入一次，確認套件齊全（-I：不看這台電腦的環境變數與使用者自己裝的套件，和同事電腦上的情況一樣）。
+& $BundledPy -I (Join-Path $Out "shell\run_deska.py") --version
+if ($LASTEXITCODE -ne 0) { Fail "組合好的 Deska 無法啟動（run_deska.py --version 失敗），原因在上面的訊息裡" }
+& $BundledPy -I -c "import webview, pystray, PIL, pdfplumber, pypdfium2; import webview.platforms.winforms"
+if ($LASTEXITCODE -ne 0) { Fail "組合好的 Deska 少了套件（上面的訊息有寫是哪一個）" }
+Write-Host "組合好的 Deska 可以載入"
+$Py = $BundledPy
+
+# 團隊預設設定：有 packaging\team-defaults.json 就放到 Deska.bat 旁邊，同事第一次啟動時會自動帶入
 # 模型位址、模型名稱與團隊共享位置（金鑰不放在這裡，每個人自己填）。格式見 team-defaults.example.json。
 $TeamDefaults = Join-Path $PSScriptRoot "team-defaults.json"
 if (Test-Path $TeamDefaults) {
@@ -146,7 +185,7 @@ if (Test-Path $TeamDefaults) {
 
 # ---- 5. 壓縮 ----
 Step "5/5 壓縮"
-$Version = (& $Py -c "import sys; sys.path.insert(0, 'shell'); import deska; print(deska.__version__)").Trim()
+$Version = (& $Py -I (Join-Path $Out "shell\run_deska.py") --version).Trim()
 $Zip = Join-Path $Root "dist\Deska-$Version.zip"
 if (Test-Path $Zip) { Remove-Item $Zip -Force }
 Compress-Archive -Path (Join-Path $Root "dist\Deska") -DestinationPath $Zip
@@ -154,5 +193,5 @@ Compress-Archive -Path (Join-Path $Root "dist\Deska") -DestinationPath $Zip
 Write-Host "`n打包完成" -ForegroundColor Green
 Write-Host "  資料夾：$(Join-Path $Root 'dist\Deska')"
 Write-Host "  壓縮檔：$Zip"
-Write-Host "`n使用方式：把 Deska 資料夾（或 zip 解壓後）放到任何位置，執行裡面的 Deska.exe。"
-Write-Host "第一次建議先執行  Deska.exe --check  看環境檢查報告。目標電腦需要自行安裝 git。"
+Write-Host "`n使用方式：把 Deska 資料夾（或 zip 解壓後）放到任何位置，對裡面的 Deska.bat 按兩下。"
+Write-Host "第一次建議先對 Deska-check.bat 按兩下，看環境檢查報告。目標電腦需要自行安裝 git。"

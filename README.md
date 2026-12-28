@@ -13,7 +13,7 @@ Agent 本體沿用 AgentCreator 骨幹，介面風格依 sam-brand。
 | 殼層核心：設定、金鑰加密、服務管理、任務協調、知識庫掛載 | 可用，193 項測試通過（含真實啟動服務與 wiki MCP 的端到端測試） |
 | 介面：輸入框、呼吸圖示、聊天面板、放大檢視、設定頁 | 可用，已在瀏覽器實測（示範資料與真實後端各一輪） |
 | Windows 視窗、系統匣、全域熱鍵（`winapp.py`、`hotkey.py`） | 已在 Windows 11 實際使用過 |
-| 打包（`packaging/build.bat`） | PyInstaller 設定已在 Linux 試打包成功；**Windows 的打包腳本尚未執行過** |
+| 打包（`packaging/build.bat`） | 改成帶官方 Python、不產生自己的 exe；**這個做法尚未在 Windows 上執行過** |
 | 加入我的知識庫：轉檔、獨立 worktree 入庫、確認後合併 | 可用，端到端測試通過（真的 kb 與 git，模型用假端點照劇本呼叫工具），也用真實模型走通過 |
 | 同時整理多份文件、整包一起看（規劃、分組、流程走查、總檢查） | 端到端測試通過（模型用假端點）。**尚未用真實模型跑過** |
 | 檔案總管右鍵選單（`contextmenu.py`） | **已寫好，尚未在 Windows 上執行過** |
@@ -575,20 +575,25 @@ node tools\ui-check\notes-check.js python執行檔 輸出資料夾   筆記頁�
 
 ## 打包
 
-在可以連網路的 Windows 電腦上，對 `packaging\build.bat` 按兩下即可。視窗會停在最後，成功或失敗都看得到訊息。需要先裝好 Python 3.11 以上、Node.js 22.18 以上、git。
+在可以連網路的 Windows 電腦上，對 `packaging\build.bat` 按兩下即可。視窗會停在最後，成功或失敗都看得到訊息。需要先裝好 Python 3.11 以上（要用 python.org 的安裝版，不能是 Microsoft Store 版或 conda）、Node.js 22.18 以上、git。
 
 - 不用指定任何資料夾：要帶走的 llm-wiki 與 to-markdown 就是 `packages\` 裡的那兩份。
 - 腳本會先檢查它們的相依套件，缺了才裝：llm-wiki 用 `npm install`（裝在 `packages\llm-wiki\node_modules`），
-  to-markdown 的 PDF 套件和 Deska 自己的 Python 套件一起用 `pip` 裝進獨立的環境（`build\venv`）。
+  to-markdown 的 PDF 套件和 Deska 自己的 Python 套件一起用 `pip` 裝進要帶走的那一份 Python（`dist\Deska\python\Lib\site-packages`）。
 - 公司網路會替換憑證，所以 `npm` 一律用 `--strict-ssl=false` 安裝；`pip` 一律用 `--trusted-host pypi.org --trusted-host files.pythonhosted.org` 安裝。
-- 接著把這台電腦的 `node.exe`、llm-wiki（含相依套件）、轉檔腳本帶進來，用 PyInstaller 打包。
+- 接著把這台電腦的 `node.exe`、llm-wiki（含相依套件）、轉檔腳本帶進來。
+- **不產生自己的 exe**：把這台電腦上官方的 Python（`python.exe`、`pythonw.exe`、標準函式庫）複製到 `dist\Deska\python\`，由它執行 `shell\run_deska.py`。
+  官方的 Python 有 Python Software Foundation 的數位簽章；自己打包、沒有簽章的 exe 會被防毒依行為誤判成木馬刪掉（實際發生過）。
+  腳本會檢查簽章，無效就停下來。
 - 產物是 `dist\Deska\`（約 250 MB）與 `dist\Deska-<版本>.zip`。
 
-**團隊預設設定**：把 `packaging\team-defaults.example.json` 複製成 `packaging\team-defaults.json`，填上公司的模型位址、模型名稱與團隊共享位置，打包時會放到 `Deska.exe` 旁邊。同事第一次啟動時這些欄位就已經填好，導覽裡只需要填自己的金鑰（金鑰不放在這個檔案裡）。這個檔案只在還沒有設定檔時套用一次，之後以每個人自己的設定為準；它不會進版本控制。
+**團隊預設設定**：把 `packaging\team-defaults.example.json` 複製成 `packaging\team-defaults.json`，填上公司的模型位址、模型名稱與團隊共享位置，打包時會放到 `Deska.bat` 旁邊。同事第一次啟動時這些欄位就已經填好，導覽裡只需要填自己的金鑰（金鑰不放在這個檔案裡）。這個檔案只在還沒有設定檔時套用一次，之後以每個人自己的設定為準；它不會進版本控制。
 
-使用的人只要解壓、執行 `Deska.exe`，不需要安裝 Python、Node 或設定環境變數；只有 git 要自行安裝。第一次建議先執行 `Deska.exe --check`。
+使用的人只要解壓、對 `Deska.bat` 按兩下，不需要安裝 Python、Node 或設定環境變數；只有 git 要自行安裝。第一次建議先對 `Deska-check.bat` 按兩下看環境檢查報告。
 
-這份打包設定在 Linux 上試過（打包出來的程式可以啟動，內附的 Node、llm-wiki、轉檔腳本都載得到），**`build.ps1` 本身尚未在 Windows 上執行過**。
+因為是由 `pythonw.exe` 執行，工作管理員、「啟動應用程式」清單與「其他系統匣圖示」的設定裡，Deska 會顯示成 Python；系統匣圖示、視窗標題與工作列圖示仍然是 Deska。
+
+這個「帶官方 Python」的打包方式**尚未在 Windows 上執行過**：Linux 上只驗證了啟動檔在隔離模式（`-I`）下能載入 Deska。
 
 ## 對 AgentCreator 骨幹的修改
 
@@ -598,7 +603,7 @@ node tools\ui-check\notes-check.js python執行檔 輸出資料夾   筆記頁�
 ## 已知限制
 
 - `ui/assets/logo.png` 是 sam-brand 內附的圖檔，目前是空白的佔位圖，所以 Logo 的位置顯示成白色方塊。換成正式圖檔即可。
-- 視窗標題列、工作列與 `Deska.exe` 的圖示都從 `ui/assets/logo.png` 自動轉成 .ico，不用自己轉檔。換了 `logo.png` 後重新啟動（exe 的圖示要重新打包）。
+- 視窗標題列與工作列的圖示都從 `ui/assets/logo.png` 自動轉成 .ico，不用自己轉檔。換了 `logo.png` 後重新啟動即可。`Deska.bat` 本身在檔案總管裡是一般批次檔的圖示。
 - 呼吸圖示預設是白色圓底加 Logo。想換成去背的品牌圖，把透明背景的 PNG（建議 192×192）存成 `ui/assets/orb.png`，就會改用那張圖、不畫圓底。
 - 呼吸圖示預設在主螢幕右下角，可以按住拖曳到任何位置，位置會記住。
 - 提問時的文字附件只接受 UTF-8；PDF、Office 檔不能直接附在問題裡，要先加入知識庫。

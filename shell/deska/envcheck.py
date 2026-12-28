@@ -1,6 +1,6 @@
 """環境檢查（第 0 階段）：確認這台電腦具備 Deska 需要的東西，並把結果寫成報告。
 
-    python -m deska.envcheck        或打包後的  Deska.exe --check
+    python -m deska.envcheck        或打包後按兩下 Deska-check.bat
 
 每一項都會寫「通過」或「未通過」，未通過時附上原因與處理方式。
 視窗相關的項目（透明視窗、系統匣圖示、熱鍵叫出輸入框）要實際啟動 Deska 用眼睛確認，清單在報告最後。
@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 from typing import Callable
 
 from . import __version__, converter, kbmanager, paths, secretstore
@@ -168,7 +169,7 @@ MANUAL_ITEMS = [
     "圓形圖示與輸入框都不會在工作列多出按鈕",
     "聊天面板與設定頁的文字清晰，沒有因為螢幕縮放（125%、150%）而模糊或位置跑掉",
     "系統匣右鍵選「加入我的知識庫」會開啟視窗；在設定頁打開右鍵選單後，檔案總管對檔案按右鍵（Windows 11 要先點「顯示其他選項」）看得到「加入我的知識庫」",
-    "防毒或應用程式管制沒有攔下 Deska.exe 與 runtime\\node\\node.exe",
+    "防毒或應用程式管制沒有攔下 python\\pythonw.exe 與 runtime\\node\\node.exe",
 ]
 
 
@@ -197,8 +198,8 @@ def main() -> int:
         print(report)
         print(f"報告已存到：{target}")
     except (OSError, ValueError, AttributeError):
-        pass  # 打包成沒有主控台的程式時沒有地方可以印
-    if getattr(sys, "frozen", False) and os.name == "nt":
+        pass  # 用 pythonw.exe 執行時沒有主控台，沒有地方可以印
+    if os.name == "nt" and Path(sys.executable).name.lower() == "pythonw.exe":
         os.startfile(target)  # noqa: S606 - 用記事本開啟剛寫好的報告
     return 0 if passed else 1
 
